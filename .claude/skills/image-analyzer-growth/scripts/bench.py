@@ -1,0 +1,267 @@
+"""答えの分かっている絵で、画像解析の部品が「何割見つけ、何回間違えて知らせるか」を数で言う台。
+
+    python bench.py make  <素材フォルダ> [--seed 1] [--fields xray,ct,surface,cel]
+    python bench.py run   <素材フォルダ> --detector <部品.py>:<関数> [-o 結果.json]
+    python bench.py check <前の結果.json> <今の結果.json>          悪くなった分野があれば、戻り値 1
+
+素材は make で一度に作り、run では作らない（素材を見ながら部品を合わせ込まないため）。
+seed 1 は作る時に使ってよい組。seed 1001 以上は「合格の判定だけ」に使う組で、これを見て値を直さない。
+
+部品の約束：関数(基準の絵のパス, 調べる絵のパス) -> [{"box": [x, y, 幅, 高さ], "score": 数（無くてもよい）}, …]
+絵はパスで渡す。読み込みで階調を失う間違いも、いっしょに測るため。
+
+分野（どれも合成。本物の代わりにはならない。最初のふるいに使う）：
+  xray     16 bit。厚みのむらと溶接の盛り上がりがあり、丸い空洞が暗く写る
+  ct       12 bit の値を 16 bit の入れ物に入れた物。0 = -1024 HU。丸い病変が少し明るい
+  surface  8 bit。ざらついた面に、細いひび
+  cel      8 bit。平らな色と線の絵。色の違う斑点（元のソフトの得意な所。比べる相手）
+傷の強さ cnr = 傷とまわりの差 ÷ 雑音の標準偏差。大きさ size = 直径（ひびは長さ）px。
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+FIELDS = ("xray", "ct", "surface", "cel")
+PAIRS, CLEAN, PER = 16, 6, 5          # 傷のある組、傷の無い組、1 枚の傷の数：分野ごとに 80 個（当たり外れの POD は 60 個以上が目安）
+SIDE = 512
+CNR = (1.0, 60.0)                     # 強さは対数で均等に振る
+WIDE = 25.0                           # 傷の外枠の何倍までの知らせを、当たりと認めるか（画面全体を囲んで当てるのを防ぐ）
+NEAR = 3                              # px：知らせの枠の外、ここまでは当たり
+
+
+def _noise(rng, sigma, blur=0.7):
+    n = cv2.GaussianBlur(rng.normal(0, 1, (SIDE, SIDE)).astype(np.float32), (0, 0), blur)
+    return n * (sigma / n.std())
+
+
+def _scene(field, rng):
+    """(雑音の無い絵, 雑音の標準偏差, 入れ物の型, 上限, 傷の向き)"""
+    y, x = np.mgrid[:SIDE, :SIDE].astype(np.float32) / SIDE
+    if field == "xray":
+        s = 24000 + 9000 * x + 3000 * y
+        at = .5 + .03 * np.sin(2 * np.pi * (3 * x + rng.random()))
+        s = s - 7000 * np.exp(-((y - at) / .09) ** 2)
+        for _ in range(6):                                  # 位置合わせの手がかり（刻印・IQI のような物）
+            cx, cy = rng.integers(20, SIDE - 60, 2)
+            m = np.zeros((SIDE, SIDE), np.uint8)            # OpenCV 5 の putText は 8 bit にしか書けない
+            cv2.putText(m, str(rng.integers(10, 99)), (int(cx), int(cy) + 20), cv2.FONT_HERSHEY_SIMPLEX, .8, 255, 2, cv2.LINE_AA)
+            s = s + (14000. - s) * (m / np.float32(255))
+        return s, 300., np.uint16, 65535, -1
+    if field == "ct":
+        s = np.full((SIDE, SIDE), 24., np.float32)          # 空気 -1000 HU
+        cv2.ellipse(s, (256, 256), (220, 170), 0, 0, 360, 1024. - 90, -1, cv2.LINE_AA)
+        cv2.ellipse(s, (256, 256), (200, 150), 0, 0, 360, 1024. + 50, -1, cv2.LINE_AA)
+        cv2.circle(s, (256, 350), 26, 1024. + 700, -1, cv2.LINE_AA)
+        for _ in range(5):
+            cv2.circle(s, tuple(int(v) for v in rng.integers(150, 330, 2)), int(rng.integers(5, 12)), 1024. + 130, -1, cv2.LINE_AA)
+        return s, 12., np.uint16, 4095, 1
+    if field == "surface":
+        s = 140 + 18 * cv2.GaussianBlur(rng.normal(0, 1, (SIDE, SIDE)).astype(np.float32), (0, 0), 12) * 12
+        for _ in range(60):
+            cv2.circle(s, tuple(int(v) for v in rng.integers(0, SIDE, 2)), int(rng.integers(1, 4)), float(rng.integers(70, 110)), -1, cv2.LINE_AA)
+        return s, 3., np.uint8, 255, -1
+    s = np.full((SIDE, SIDE), 235., np.float32)
+    for _ in range(9):
+        a, b = (tuple(int(v) for v in rng.integers(20, SIDE - 20, 2)) for _ in range(2))
+        cv2.rectangle(s, a, b, float(rng.integers(90, 220)), -1)
+        cv2.rectangle(s, a, b, 30., 2)
+    return s, 1., np.uint8, 255, -1
+
+
+def _room(field, x, y, r):
+    if field == "ct":
+        return ((x - 256) / (200 - r - 6)) ** 2 + ((y - 256) / (150 - r - 6)) ** 2 < 1
+    return r + 12 < x < SIDE - r - 12 and r + 12 < y < SIDE - r - 12
+
+
+def _plant(field, base, sigma, sign, rng):
+    add, truth = np.zeros_like(base), []
+    for _ in range(400):
+        if len(truth) == PER:
+            break
+        size = float(rng.uniform(4, 18)) if field != "surface" else float(rng.uniform(25, 70))
+        cnr = float(np.exp(rng.uniform(*np.log(CNR))))
+        x, y = (float(v) for v in rng.uniform(20, SIDE - 20, 2))
+        if not _room(field, x, y, size / 2) or any(np.hypot(x - t["at"][0], y - t["at"][1]) < 70 for t in truth):
+            continue
+        m = np.zeros_like(base)
+        if field == "surface":
+            th, n = rng.uniform(0, np.pi), 9
+            along = np.linspace(-size / 2, size / 2, n)
+            off = np.cumsum(rng.normal(0, 1.2, n))
+            p = np.stack([x + along * np.cos(th) - off * np.sin(th), y + along * np.sin(th) + off * np.cos(th)], 1)
+            cv2.polylines(m, [np.int32(p * 16)], False, 1., 2, cv2.LINE_AA, 4)
+        else:
+            cv2.circle(m, (int(x * 16), int(y * 16)), int(size * 8), 1., -1, cv2.LINE_AA, 4)
+        ys, xs = np.nonzero(m > .3)
+        if not len(xs):
+            continue
+        real = float(min(cnr * sigma, base[ys, xs].min() * .9 if sign < 0 else 1e9))      # 0 より暗くはならない
+        add += sign * real * m
+        truth.append({"at": [round(x, 2), round(y, 2)], "size": round(size, 2), "cnr": round(real / sigma, 3),
+                      "box": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1]})
+    return base + add, truth
+
+
+def make(out: Path, seed: int, fields) -> None:
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} は空ではありません。新しいフォルダにしてください（前の素材を残すため）")
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for f in fields:
+        for i in range(PAIRS + CLEAN):
+            rng = np.random.default_rng([seed, FIELDS.index(f), i])
+            base, sigma, kind, top, sign = _scene(f, rng)
+            with_it, truth = _plant(f, base, sigma, sign, rng) if i < PAIRS else (base, [])
+            moved = i % 2 == 1                               # 半分は、置き直した時のずれ・回りが入る
+            M = np.eye(2, 3)
+            if moved:
+                M = cv2.getRotationMatrix2D((SIDE / 2, SIDE / 2), float(rng.uniform(-.6, .6)), 1.)
+                M[:, 2] += rng.uniform(-4, 4, 2)
+                ref_scene = cv2.warpAffine(base, M, (SIDE, SIDE), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            else:
+                ref_scene = base
+            names = []
+            for tag, scene in (("ref", ref_scene), ("test", with_it)):
+                pic = np.clip(np.rint(scene + _noise(rng, sigma)), 0, top).astype(kind)
+                names.append(f"{f}_{i:02d}_{tag}.png")
+                cv2.imencode(".png", pic)[1].tofile(str(out / names[-1]))      # imwrite は Windows で日本語のフォルダに書けない
+            rows.append({"field": f, "no": i, "ref": names[0], "test": names[1], "moved": moved, "truth": truth})
+    (out / "truth.json").write_text(json.dumps({"seed": seed, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(rows)} 組・傷 {sum(len(r['truth']) for r in rows)} 個 → {out}")
+
+
+def _load(spec: str):
+    path, name = spec.rsplit(":", 1)
+    m = importlib.util.spec_from_file_location("detector_under_test", path)
+    mod = importlib.util.module_from_spec(m)
+    sys.path.insert(0, str(Path(path).resolve().parent))
+    m.loader.exec_module(mod)
+    return getattr(mod, name)
+
+
+def _one(job):
+    spec, folder, row = job
+    cv2.setNumThreads(1)
+    t = time.perf_counter()
+    try:
+        got, error = list(_load(spec)(Path(folder) / row["ref"], Path(folder) / row["test"])), None
+    except Exception as e:                                   # 落ちた組も「見逃し」として数え、理由を残す
+        got, error = [], f"{type(e).__name__}: {e}"
+    took = time.perf_counter() - t
+    free, hits = list(range(len(got))), []
+    for i, d in enumerate(row["truth"]):                     # 知らせ一つは、傷一つにだけ当てる
+        x, y = d["at"]
+        near = []
+        for k in free:
+            bx, by, bw, bh = got[k]["box"]
+            if bx - NEAR <= x <= bx + bw + NEAR and by - NEAR <= y <= by + bh + NEAR and bw * bh <= WIDE * d["box"][2] * d["box"][3]:
+                near.append((bw * bh, k))
+        if near:
+            free.remove(min(near)[1])
+        hits.append(bool(near))
+    return {"field": row["field"], "no": row["no"], "moved": row["moved"], "hits": hits, "false": len(free), "error": error, "seconds": took}
+
+
+def _fit(x, hit, ridge=1e-3):
+    """当たり外れを、強さの対数のロジスティックで。戻り値 (切片, 傾き)"""
+    A, b = np.stack([np.ones_like(x), x], 1), np.zeros(2)
+    for _ in range(60):
+        p = 1 / (1 + np.exp(-np.clip(A @ b, -30, 30)))
+        step = np.linalg.solve(A.T @ (A * (p * (1 - p))[:, None]) + ridge * np.eye(2), A.T @ (hit - p) - ridge * b)
+        b = b + np.clip(step, -3, 3)
+        if np.abs(step).max() < 1e-6:
+            break
+    return b
+
+
+def pod(cnr, hit, tries=400):
+    """(c90, c90/95)：9 割見つかる強さと、その 95 % 上限（組み直し 400 回）。言えない時は None"""
+    x, hit = np.log(np.asarray(cnr)), np.asarray(hit, float)
+    if hit.sum() < 5 or (1 - hit).sum() < 3:
+        return None, None
+    at = lambda b: float(np.exp((np.log(9) - b[0]) / b[1])) if b[1] > .05 else np.inf           # noqa: E731
+    rng = np.random.default_rng(0)
+    many = [at(_fit(x[k], hit[k])) for k in (rng.integers(0, len(x), len(x)) for _ in range(tries)) if 0 < hit[k].sum() < len(k)]
+    c, top = at(_fit(x, hit)), float(np.percentile(many, 95))
+    ok = lambda v: round(v, 2) if v <= CNR[1] else None                                         # 試した範囲の外は言わない   # noqa: E731
+    return ok(c), ok(top)
+
+
+def run(folder: Path, spec: str, out: Path | None) -> dict:
+    data = json.loads((folder / "truth.json").read_text(encoding="utf-8"))
+    truth = {(r["field"], r["no"]): r["truth"] for r in data["rows"]}
+    with ProcessPoolExecutor() as pool:
+        rows = list(pool.map(_one, [(spec, str(folder), r) for r in data["rows"]]))
+    res = {"detector": spec, "seed": data["seed"], "fields": {}}
+    print(f"{'分野':<9}{'見つけた':>10}{'割合':>7}{'余計/枚':>9}{'c90':>8}{'c90/95':>8}{'ずれ無':>8}{'ずれ有':>8}{'秒/組':>8}{'落ちた':>7}")
+    for f in dict.fromkeys(r["field"] for r in rows):
+        mine = [r for r in rows if r["field"] == f]
+        hit = [h for r in mine for h in r["hits"]]
+        cnr = [t["cnr"] for r in mine for t in truth[f, r["no"]]]
+        part = lambda m: float(np.mean([h for r in mine if r["moved"] == m for h in r["hits"]] or [0]))      # noqa: E731
+        c90, c9095 = pod(cnr, hit)
+        bands = {}
+        for lo, hi in ((1, 3), (3, 10), (10, 60.01)):
+            b = [h for h, c in zip(hit, cnr) if lo <= c < hi]
+            bands[f"{lo}-{hi:g}"] = [int(sum(b)), len(b)]
+        res["fields"][f] = {"found": int(sum(hit)), "of": len(hit), "pod": round(float(np.mean(hit)), 3), "false_per_picture": round(float(np.mean([r["false"] for r in mine])), 2),
+                            "c90": c90, "c90_95": c9095, "bands": bands, "still": round(part(False), 3), "moved": round(part(True), 3),
+                            "seconds": round(float(np.median([r["seconds"] for r in mine])), 3), "errors": [r["error"] for r in mine if r["error"]]}
+        v = res["fields"][f]
+        say = lambda c: "―" if c is None else f"{c:g}"                                       # noqa: E731
+        print(f"{f:<11}{v['found']:>6}/{v['of']:<4}{v['pod']:>8.0%}{v['false_per_picture']:>10.2f}{say(c90):>9}{say(c9095):>8}{v['still']:>9.0%}{v['moved']:>10.0%}{v['seconds']:>10.2f}{len(v['errors']):>7}")
+        print("           強さ別 " + "　".join(f"{k}: {a}/{b}" for k, (a, b) in bands.items()) + (f"　理由の例: {v['errors'][0]}" if v["errors"] else ""))
+    print("c90＝9 割見つかる強さ（小さいほど良い）。―＝試した範囲では 9 割に届かないか、言えない。合成の絵での値で、現場の合格の証明ではない")
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    return res
+
+
+def check(old: Path, new: Path) -> int:
+    a, b = (json.loads(p.read_text(encoding="utf-8")) for p in (old, new))
+    if a["seed"] != b["seed"]:
+        print("素材（seed）が違うので比べられません")
+        return 2
+    bad = 0
+    for f, v in a["fields"].items():
+        w = b["fields"].get(f)
+        if w is None:
+            print(f"{f}：今の結果に無い")
+            bad += 1
+            continue
+        lost = w["found"] < v["found"] or w["false_per_picture"] > v["false_per_picture"] + .1
+        bad += lost
+        print(f"{f}：{v['found']}→{w['found']} / {v['of']}　余計 {v['false_per_picture']}→{w['false_per_picture']}　{'悪くなった' if lost else 'よい'}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = p.add_subparsers(dest="do", required=True)
+    q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(FIELDS))
+    q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path)
+    q = s.add_parser("check"); q.add_argument("old", type=Path); q.add_argument("new", type=Path)
+    a = p.parse_args()
+    if a.do == "make":
+        fields = a.fields.split(",")
+        if bad := [f for f in fields if f not in FIELDS]:
+            raise SystemExit(f"無い分野：{bad}（{'・'.join(FIELDS)}）")
+        make(a.folder, a.seed, fields)
+    elif a.do == "run":
+        run(a.folder, a.detector, a.out)
+    else:
+        sys.exit(check(a.old, a.new))
