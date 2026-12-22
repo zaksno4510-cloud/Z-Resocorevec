@@ -25,10 +25,14 @@ FINE = .02               # 値の幅の 2 %：節の間をまっすぐつなぐ�
 BENT = .15               # px：これより小さい「ゆるやかなずれ」は、無いとみなす
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
+LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描き直し・縮小・圧縮で、これくらいは合わない
+PARTS = 8                # 誤差を出す時に、絵を 8×8 の区画に分ける
 SLACK = .1               # px
 COARSE = 128             # px：いちばん小さい段
 PEAKS = 4                # 回りと大きさの候補の数
 NEAR = 20.               # 度：ふつうに探す回りの幅
+MARKS = 1500             # 目印の数
+AGREED = 12              # 同じ動きだと言う目印が、これより少なければ使わない
 LIKE = .35               # 重ねても形の似かたがこれより低ければ、合ったとは言わない
 
 
@@ -113,6 +117,26 @@ def _turn_size(a: np.ndarray, b: np.ndarray) -> list[tuple[float, float]]:
     return out
 
 
+def _marks(a: np.ndarray, b: np.ndarray):
+    """目印（角や線の端のまわりの模様）どうしを結んで出した、調べる絵 → 基準 の 2×3。決め手が足りなければ None。
+
+    全体の似かたを見る方法は、まわりが白くて細長い絵（人物の全身など）で、大きさと回りが同時に変わると外す。目印は、物のある所だけを見る。
+    目印を探すのと、外れを除くのは OpenCV（Apache-2.0）の ORB と RANSAC を呼ぶ"""
+    orb = cv2.ORB_create(MARKS, fastThreshold=8)
+    sharp = [np.uint8(np.clip(g, 0, 1) * 255) for g in (a, b)]
+    (ka, da), (kb, db) = (orb.detectAndCompute(g, None) for g in sharp)
+    if da is None or db is None or min(len(ka), len(kb)) < AGREED:
+        return None
+    pair = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(db, da)
+    if len(pair) < AGREED:
+        return None
+    P, Q = np.float32([kb[m.queryIdx].pt for m in pair]), np.float32([ka[m.trainIdx].pt for m in pair])
+    M, ok = cv2.estimateAffinePartial2D(P, Q, method=cv2.RANSAC, ransacReprojThreshold=3., maxIters=5000, confidence=.999)
+    if M is None or int(ok.sum()) < AGREED or not np.isfinite(M).all():
+        return None
+    return M
+
+
 def _light(W: np.ndarray, T: np.ndarray, w: np.ndarray) -> tuple[float, float]:
     """T ≒ 倍 × W + 足し、の重みつきの当てはめ"""
     s = w.sum() + 1e-12
@@ -141,7 +165,9 @@ def _refine(ref, test, ok_ref, ok_test, p, turns=30, only_shift=False):
         k, b = _light(W, T, np.ones_like(T))
         e = T - k * W - b
         few = e[::max(1, len(e) // 20000)]
-        s = 1.4826 * np.median(np.abs(few - np.median(few))) + 1e-6
+        mid = np.median(few)                                                            # 大半の画素が合う明るさを基準に。引かないと、一色のまわりが丸ごと「変わった所」に数えられ、間違った明るさで固まる
+        s = max(1.4826 * np.median(np.abs(few - mid)), LEAST)
+        e = e - mid
         wt = 1 / (1 + e * e / (9 * s * s + (3 * slack * k) ** 2 * (X * X + Y * Y))) ** 2       # 変わった所には、引っぱられない
         k, b = _light(W, T, wt)
         e = T - k * W - b
@@ -156,7 +182,14 @@ def _refine(ref, test, ok_ref, ok_test, p, turns=30, only_shift=False):
             inv[2:, 2:] = np.linalg.inv(A[2:, 2:] + 1e-12 * np.trace(A) * np.eye(4))
         step = inv @ (J.T @ (wt * e))
         p = p + step[:4]
-        cov = inv[:4, :4] * float((wt * e * e).sum() / wt.sum())
+        cov = inv[:4, :4] * float((wt * e * e).sum() / wt.sum()) * 16                   # 16：隣どうしの画素の雑音はつながっているので、独立な数だけの時より誤差は大きい（なました広さの分）
+        if slack == SLACK:
+            # 区画ごとの言い分の食い違い。線の太さや明るさのむらのように、雑音でない合わなさがある時は、こちらが大きい
+            area = ((ys + c[1]) * PARTS / h).astype(int) * PARTS + ((xs + c[0]) * PARTS / w).astype(int)
+            pull = np.stack([np.bincount(area, J[:, j] * wt * e, PARTS ** 2) for j in range(6)], 1)
+            cov = cov, (inv @ (pull.T @ pull) @ inv)[:4, :4]
+        else:
+            cov = cov, 0 * cov
         cw, ct = W - W.mean(), T - T.mean()
         agree = float((cw * ct).sum() / (np.sqrt((cw ** 2).sum() * (ct ** 2).sum()) + 1e-12))
         if slack == SLACK and np.abs(step[:2]).max() * far < .002 and np.abs(step[2:4]).max() < .002:
@@ -168,6 +201,35 @@ def _unlike(e: np.ndarray, s: float) -> float:
     """重ねても合わない分。大きく違う所は、どれだけ違っても同じ数え方（変わった物に、全体が引っぱられない）。"""
     q = (e / s) ** 2
     return float((q / (1 + q / 9)).mean()) if len(e) else np.inf
+
+
+def _one_place(ra, tb, oa, ob, slid, full, s) -> bool:
+    """回りと大きさを足して良くなった分が、一か所（たて・よこ 3/8 の中）だけから来ているか。
+
+    物が一つ太った・動いただけの時、絵全体の拡大や回りで合わせると、その物は少し合うが、ほかの物はずれる。全体が本当に回ったのなら、離れた所でも良くなる。
+    ほかに手がかりの無い絵（物が一つだけ）では、見分けられないので False"""
+    maps, clue = [], None
+    for p in (slid[0], full[0]):
+        M = _matrix(p, tb.shape, ra.shape)
+        W = cv2.warpAffine(ra, M, tb.shape[::-1], flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+        see = (cv2.warpAffine(oa, M, tb.shape[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0.) > .99) & ob
+        k, b = _light(W[see], tb[see], np.ones(int(see.sum())))
+        for _ in range(3):
+            e = tb - k * W - b
+            e = e - np.median(e[see])
+            k, b = _light(W[see], tb[see], (1 / (1 + (e / (3 * s)) ** 2) ** 2)[see])
+        q = ((tb - k * W - b) / s) ** 2
+        maps.append(np.where(see, q / (1 + q / 9), np.nan))
+    gx, gy = cv2.Sobel(tb, cv2.CV_32F, 1, 0, scale=1 / 8), cv2.Sobel(tb, cv2.CV_32F, 0, 1, scale=1 / 8)
+    clue = np.maximum(gx * gx + gy * gy - s * s, 0)
+    sums = lambda v: cv2.filter2D(cv2.resize(np.nan_to_num(v).astype(np.float32), (PARTS, PARTS), interpolation=cv2.INTER_AREA), -1, np.ones((3, 3)), borderType=cv2.BORDER_CONSTANT)      # noqa: E731
+    small = lambda v: float(cv2.resize(np.nan_to_num(v).astype(np.float32), (PARTS, PARTS), interpolation=cv2.INTER_AREA).sum())                                                   # noqa: E731
+    better = maps[0] - maps[1]
+    gain, best = small(better), sums(better)
+    at = np.unravel_index(int(best.argmax()), best.shape)
+    if small(clue) - sums(clue)[at] < .2 * small(clue):
+        return False
+    return gain - best[at] < .2 * gain
 
 
 def _matrix(p, test_shape, ref_shape):
@@ -213,6 +275,12 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
         t = np.float64([[p[0], -p[1]], [p[1], p[0]]]) @ np.float64([dx, dy])
         return np.float64([p[0], p[1], *t])
     tries.append(slid(still))
+    mark = _marks(a, b)
+    if mark is not None:
+        q = np.float64([mark[0, 0], mark[1, 0]])
+        t, z = abs(np.degrees(np.arctan2(q[1], q[0]))), float(np.hypot(*q)) / still[0]
+        c, d = (np.float64([(v.shape[1] - 1) / 2, (v.shape[0] - 1) / 2]) for v in (b, a))
+        mark = np.concatenate([q, mark[:, :2] @ c + mark[:, 2] - d]) if (t < NEAR and .8 < z < 1.25) or (far and .4 < z < 2.5) else None
     for turn, size in _turn_size(square(ra), square(tb)):
         for sign in (1, -1):
             t, z = (sign * turn + 180) % 360 - 180, size ** sign
@@ -220,24 +288,47 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
                 q = np.radians(t)
                 tries.append(slid(np.float64([z * np.cos(q), z * np.sin(q), 0, 0])))
     best = max((_refine(ra, tb, oa, ob, p, 25) for p in tries), key=lambda r: r[2])
-    ways = [best[0]]
+    ways = [best[0]]                                                                      # 回りと大きさも動かす答え
+    if mark is not None:
+        ways.append(_refine(ra, tb, oa, ob, mark * np.float64([1, 1, s, s]), 25)[0])
+    free = len(ways)
     if same and not far:
         ways.append(max((_refine(ra, tb, oa, ob, p, 25, True) for p in tries[:2]), key=lambda r: r[2])[0])        # ずれだけの答え
-    for level in levels[1:]:
+
+    def apart(p, q):                                                                      # 四隅で、どれだけ違うか（px）
+        return float(np.hypot(*(p - q)[:2]) * np.hypot(*tb.shape) / 2 + np.hypot(*(p - q)[2:]))
+    done = []
+    for level in levels[1:] or levels:
         ra, tb, oa, ob, s2 = at(level)
         ways = [p * np.float64([1, 1, s2 / s, s2 / s]) for p in ways]
         s = s2
-        done = [_refine(ra, tb, oa, ob, p, 12, k == 1) for k, p in enumerate(ways)]
+        if free == 2 and apart(ways[0], ways[1]) < 1:                                     # 二つの始め方が同じ答えに着いたら、一つでよい
+            ways, free = ways[1:], 1
+        done = [_refine(ra, tb, oa, ob, p, 12, k == free) for k, p in enumerate(ways)]
         ways = [d[0] for d in done]
-    if len(levels) == 1:
-        done = [_refine(ra, tb, oa, ob, p, 12, k == 1) for k, p in enumerate(ways)]
-    if len(ways) == 2 and all(d[1] is not None for d in done):
-        done.append(_refine(ra, tb, oa, ob, done[1][0], 12))                              # ずれだけの答えから、回りと大きさも動かす
-        sd = min(1.4826 * float(np.median(np.abs(d[3]))) for d in done) + 1e-9
-        cost = [_unlike(d[3], sd) for d in done]
-        full = 0 if cost[0] < cost[2] else 2
+        if level != levels[-1] and len(ways) > 1 and all(d[1] is not None for d in done):     # 次の段は 4 倍の手間。はっきり負けている始め方は、ここで落とす
+            lose = [_unlike(d[3], FINE) for d in done]
+            top = int(np.argmin(lose))
+            keep = [k for k in range(len(ways)) if k == top or lose[k] < 2 * lose[top] + .2 or apart(ways[k], ways[top]) < 2]
+            free = sum(k < free for k in keep)
+            ways = [ways[k] for k in keep]
+    good = [d for d in done if d[1] is not None]
+    if len(good) == len(done) and len(done) > free:
+        done.append(_refine(ra, tb, oa, ob, done[free][0], 12))                           # ずれだけの答えから、回りと大きさも動かす
+        good = [d for d in done if d[1] is not None]
+    if good:
+        sd = min(1.4826 * float(np.median(np.abs(d[3]))) for d in good) + 1e-9
+        costs = lambda sd: [_unlike(d[3], sd) if d[1] is not None else np.inf for d in done]                                            # noqa: E731
+        # 離れた答えどうしを選ぶ時は、値の幅の 2 % までの差を数えない。まわりが一色の絵では、物が丸ごと外れていても残りの雑音が 0 に見え、
+        # 正しい答えに残るわずかな明るさの差の方が、大きな外れに数えられてしまう
+        rough, fine = costs(max(sd, FINE)), costs(max(sd, LEAST))
+        pick = int(np.argmin(rough))
+        near = [k for k, d in enumerate(done) if d[1] is not None and apart(d[0], done[pick][0]) < 1]                                   # 同じ答えに着いた物どうし
+        pick = min((k for k in near if k != free or len(done) == free), key=fine.__getitem__, default=pick)
         # 回りと大きさを足すのは、雑音で説明できないほど良くなる時だけ（16：なました画素のつながりの分）
-        pick = full if (cost[1] - cost[full]) * len(done[1][3]) / 16 > 12 else 1
+        if len(done) > free and done[free][1] is not None and (free in near or apart(done[-1][0], done[pick][0]) < 1):
+            if (fine[free] - fine[pick]) * len(done[free][3]) / 16 <= 12 or _one_place(ra, tb, oa, ob, done[free], done[pick], max(sd, LEAST)):
+                pick = free
         p, cov, agree, _ = done[pick]
     else:
         p, cov, agree, _ = done[0]
@@ -245,8 +336,7 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", np.inf, agree)
     h, w = b.shape
     corner = np.float64([[x, -y, 1, 0] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)] + [[y, x, 0, 1] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)])
-    # 隣どうしの画素の雑音はつながっているので、独立な数だけの時より誤差は大きい（なました広さの分、約 4 倍）
-    error = 4 * float(np.sqrt(np.einsum("ij,jk,ik->i", corner, cov, corner).max()))
+    error = max(float(np.sqrt(np.einsum("ij,jk,ik->i", corner, q, corner).max())) for q in cov)
     moved = float(np.abs(corner @ (p - still)).max())
     far_turn = abs(np.degrees(np.arctan2(p[1], p[0]))) > NEAR
     if error > LOST or agree < (2 * LIKE if far_turn else LIKE):
@@ -341,7 +431,9 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         k, c = _light(W, T, np.ones_like(T))
         for _ in range(3):
             e = T - k * W - c
-            s = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-6
+            mid = np.median(e)
+            s = 1.4826 * np.median(np.abs(e - mid)) + 1e-6
+            e = e - mid
             wt = 1 / (1 + e * e / (9 * s * s + (3 * k) ** 2 * (gx * gx + gy * gy) * max(.1, .5 ** turn) ** 2)) ** 2
             k, c = _light(W, T, wt)
         e = T - k * W - c

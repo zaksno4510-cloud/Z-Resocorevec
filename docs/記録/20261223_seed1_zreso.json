@@ -1,0 +1,246 @@
+{
+ "detector": "/tmp/claude-0/s/681648197198/scratchpad/frozen8/.claude/skills/image-analyzer-growth/scripts/engine.py:detect",
+ "seed": 1,
+ "fields": {
+  "xray": {
+   "found": 70,
+   "of": 80,
+   "pod": 0.875,
+   "false_per_picture": 0.05,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 2.91,
+   "c90_95": 3.17,
+   "bands": {
+    "1-3": [
+     5,
+     15
+    ],
+    "3-10": [
+     29,
+     29
+    ],
+    "10-60.01": [
+     36,
+     36
+    ]
+   },
+   "still": 0.85,
+   "moved": 0.9,
+   "seconds": 11.473,
+   "errors": []
+  },
+  "ct": {
+   "found": 64,
+   "of": 80,
+   "pod": 0.8,
+   "false_per_picture": 0.05,
+   "false_on_clean": [
+    1,
+    6
+   ],
+   "c90": 3.62,
+   "c90_95": 3.88,
+   "bands": {
+    "1-3": [
+     1,
+     17
+    ],
+    "3-10": [
+     24,
+     24
+    ],
+    "10-60.01": [
+     39,
+     39
+    ]
+   },
+   "still": 0.85,
+   "moved": 0.75,
+   "seconds": 7.417,
+   "errors": []
+  },
+  "surface": {
+   "found": 63,
+   "of": 80,
+   "pod": 0.787,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 2.84,
+   "c90_95": 3.22,
+   "bands": {
+    "1-3": [
+     8,
+     25
+    ],
+    "3-10": [
+     21,
+     21
+    ],
+    "10-60.01": [
+     34,
+     34
+    ]
+   },
+   "still": 0.825,
+   "moved": 0.75,
+   "seconds": 11.615,
+   "errors": []
+  },
+  "cel": {
+   "found": 61,
+   "of": 80,
+   "pod": 0.762,
+   "false_per_picture": 0.09,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 4.3,
+   "c90_95": 6.91,
+   "bands": {
+    "1-3": [
+     8,
+     26
+    ],
+    "3-10": [
+     26,
+     26
+    ],
+    "10-60.01": [
+     27,
+     28
+    ]
+   },
+   "still": 0.85,
+   "moved": 0.675,
+   "seconds": 3.913,
+   "errors": []
+  },
+  "photon": {
+   "found": 74,
+   "of": 80,
+   "pod": 0.925,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 1.87,
+   "c90_95": 2.11,
+   "bands": {
+    "1-3": [
+     18,
+     24
+    ],
+    "3-10": [
+     25,
+     25
+    ],
+    "10-60.01": [
+     31,
+     31
+    ]
+   },
+   "still": 0.95,
+   "moved": 0.9,
+   "seconds": 4.865,
+   "errors": []
+  },
+  "thermal": {
+   "found": 66,
+   "of": 80,
+   "pod": 0.825,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 3.78,
+   "c90_95": 4.46,
+   "bands": {
+    "1-3": [
+     7,
+     21
+    ],
+    "3-10": [
+     27,
+     27
+    ],
+    "10-60.01": [
+     32,
+     32
+    ]
+   },
+   "still": 0.85,
+   "moved": 0.8,
+   "seconds": 4.012,
+   "errors": []
+  },
+  "colour": {
+   "found": 64,
+   "of": 80,
+   "pod": 0.8,
+   "false_per_picture": 0.05,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 4.38,
+   "c90_95": 5.13,
+   "bands": {
+    "1-3": [
+     7,
+     19
+    ],
+    "3-10": [
+     27,
+     31
+    ],
+    "10-60.01": [
+     30,
+     30
+    ]
+   },
+   "still": 0.8,
+   "moved": 0.8,
+   "seconds": 5.955,
+   "errors": []
+  },
+  "weave": {
+   "found": 49,
+   "of": 80,
+   "pod": 0.613,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    6
+   ],
+   "c90": 8.75,
+   "c90_95": 10.51,
+   "bands": {
+    "1-3": [
+     0,
+     20
+    ],
+    "3-10": [
+     9,
+     20
+    ],
+    "10-60.01": [
+     40,
+     40
+    ]
+   },
+   "still": 0.675,
+   "moved": 0.55,
+   "seconds": 3.824,
+   "errors": []
+  }
+ }
+}

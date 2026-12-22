@@ -15,6 +15,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 SURE = 3.0                   # 誤差の何倍違えば、変わったと言うか
+NEAR = 2                     # 画素：境の、この幅の中の違いは、物の出入りに数えない
 LEAST = 12                   # 画素：これより小さい群は、となりに入れる
 
 
@@ -188,11 +189,22 @@ def measure(v: np.ndarray, lab: np.ndarray, no: int, sigma: float, spacing=None,
             size = float(frac.sum())
             ni, no_ = max(int(core.sum()), 1), max(int((ring).sum() * even), 1)
             err = float(sigma / abs(contrast) * np.sqrt(blurred.sum() + blurred.sum() ** 2 * (1 / ni + 1 / no_)) + .001 * size)
+            # 中の値と外の値の間に入らない画素が縁にあれば、そこは「中と外の混ざり」でなく別の物（輪郭線など）。割合で数えると、何倍にも、マイナスにもなる
+            apart = np.abs(frac[blurred] - .5) > .75 + 4 * sigma / abs(contrast)
+            if size <= 0 or apart.mean() > .05:
+                size, err, frac = float(m.sum()), float(np.sqrt((m & ~core).sum()) + .1 * (m & ~core).sum()), m.astype(float)
+                row["notes"].append("縁に、中とも外とも違う値（線など）があるので、画素の数で測った")
+    if size != m.sum():                                       # 割合で数えた大きさと画素の数が大きく違うほど、となりの物の混ざりが疑わしい（線の切れ端など）
+        err = float(np.hypot(err, max(0., .2 * (abs(size - m.sum()) - .5 * np.sqrt((wide & ~core).sum())))))
     at = np.indices(m.shape).reshape(dim, -1)
     w = np.clip(frac, 0, 1).ravel()
     mid = (at * w).sum(1) / w.sum()
+    # 値の誤差：雑音の分と、「どこまでを中と数えるか」で変わる分。雑音の無い絵では、後の方だけが残る
+    deep = ndimage.binary_erosion(core, full)
+    lean = abs(float(x[deep].mean()) - inside) if deep.sum() >= 8 else .25 * float(x[core].std()) if not tiny else .5 * float(x[m].std())
+    value_error = float(np.hypot(sigma / np.sqrt(max(core.sum(), 1)), lean)) + (0. if np.isnan(out) else .001 * abs(inside - out))
     row.update(size=round(size, 3), size_error=round(err, 3), at=[round(float(c + s.start), 3) for c, s in zip(mid, box)],
-               value=round(float(inside), 4), value_error=round(sigma / np.sqrt(max(core.sum(), 1)), 5), around=None if np.isnan(out) else round(out, 4))
+               value=round(float(inside), 4), value_error=round(float(value_error), 5), around=None if np.isnan(out) else round(out, 4))
     if spacing is not None:
         unit = float(np.prod(gap))
         row["mm2" if dim == 2 else "mm3"] = [round(size * unit, 4), round(err * unit, 4)]
@@ -220,8 +232,22 @@ def _urchin(frac, mid, u, gap) -> dict:
     return {"mean": round(mean, 4), "shares": [round(float(x), 4) for x in long / max(mean, 1e-9)]}
 
 
-def match(A: np.ndarray, B: np.ndarray, rows_a: list, rows_b: list) -> dict:
-    """前の番号と今の番号の対応（位置を合わせた後の、番号の絵どうし）。{今の番号: 前の番号}、分かれた・くっついた・消えた・新しい。"""
+def _by_the_edge(n: int, lab: np.ndarray, own: np.ndarray, other: np.ndarray, room: float) -> bool:
+    """その物の画素のほとんどが、もう一方の絵の NEAR 画素の中にある値で説明できるか（境の切れ方・輪郭線の切れ端の違い）"""
+    where = ndimage.find_objects(np.asarray(lab == n, np.int8))
+    if not where:
+        return False
+    box = tuple(slice(max(0, s.start - NEAR), s.stop + NEAR) for s in where[0])
+    m, x, y = lab[box] == n, own[box], other[box]
+    low, high = ndimage.minimum_filter(y, 2 * NEAR + 1), ndimage.maximum_filter(y, 2 * NEAR + 1)
+    return float(((x >= low - room) & (x <= high + room))[m].mean()) > .8
+
+
+def match(A: np.ndarray, B: np.ndarray, rows_a: list, rows_b: list, values: tuple | None = None) -> dict:
+    """前の番号と今の番号の対応。{今の番号: 前の番号}、分かれた・くっついた・消えた・新しい。
+
+    A・B は、位置と明るさを合わせた後の番号の絵（合わせるのは ledger.follow がする。合わせずに渡すと、ずれた分だけ「新しい」「消えた」が増える）。
+    values に、同じ場所に置いた (前の値の絵, 今の値の絵) を渡すと、境の 2 画素の中だけの違いを edge_new・edge_gone に分ける。"""
     ia, ib = [r["no"] for r in rows_a], [r["no"] for r in rows_b]
     na, nb = np.bincount(A.ravel(), minlength=max(ia, default=0) + 1), np.bincount(B.ravel(), minlength=max(ib, default=0) + 1)
     both = np.zeros((len(ia), len(ib)))
@@ -249,7 +275,15 @@ def match(A: np.ndarray, B: np.ndarray, rows_a: list, rows_b: list) -> dict:
               and abs(rows_a[int(both[:, pb[b]].argmax())]["value"] - rows_b[pb[b]]["value"]) < .3 * abs(rows_a[int(both[:, pb[b]].argmax())]["value"] - rows_a[int(both[:, pb[b]].argmax())]["around"])}
     joined = {a: ib[int(both[pa[a]].argmax())] for a in ia if a not in taken and both.size and both[pa[a]].max() > .6 * na[a] and rows_b[int(both[pa[a]].argmax())]["around"] is not None
               and abs(rows_b[int(both[pa[a]].argmax())]["value"] - rows_a[pa[a]]["value"]) < .3 * abs(rows_b[int(both[pa[a]].argmax())]["value"] - rows_b[int(both[pa[a]].argmax())]["around"])}
-    return {"pairs": pairs, "parted": parted, "joined": joined, "gone": [a for a in ia if a not in taken and a not in joined], "new": [b for b in ib if b not in pairs and b not in parted]}
+    out = {"pairs": pairs, "parted": parted, "joined": joined, "gone": [a for a in ia if a not in taken and a not in joined], "new": [b for b in ib if b not in pairs and b not in parted], "edge_gone": [], "edge_new": []}
+    if values is not None:
+        va, vb = values
+        for new, edge, lab, own, other, rows in (("gone", "edge_gone", A, va, vb, rows_a), ("new", "edge_new", B, vb, va, rows_b)):
+            for r in rows:
+                if r["no"] in out[new] and _by_the_edge(r["no"], lab, own, other, .1 * abs(r["value"] - (r["around"] if r["around"] is not None else r["value"])) + 3 * r["value_error"]):
+                    out[new].remove(r["no"])
+                    out[edge].append(r["no"])
+    return out
 
 
 def changed(old: dict, new: dict, place_error: float = 0.) -> dict:

@@ -23,6 +23,8 @@ LONG = ((1., 5.), (1., 10.))             # px：細長い窓の（太さ, 長さ
 WAYS = 8
 NEARBY = 4.                              # 大きさの何倍までの近さなら、同じ物が動いたとみなすか
 JOIN = 10.                               # px：切れ端どうしのすき間が、長さの半分（ただしここまで）なら、一つの物
+TRACE = 3.                               # 線をたどる時、雑音の何倍までを「続いている」とみなすか
+LINES = .01                              # 傷の無い絵 1 枚あたり、偶然の線を何回まで許すか
 ENDS = 8                                 # いちばん暗い段と明るい段を、さらに分ける数
 EVEN = 1.                                # px：明るさを合わせる時の、ならし
 PLAIN = 5.                               # 雑音の何倍までを、雑音を測るのに使うか
@@ -363,6 +365,7 @@ def _compare(ref, test, rules, leave, far) -> dict:
     reach = max(k.shape[0] for k in KERNELS) // 2
     if hot > WIDE:
         return {**cannot(f"見える所の {hot:.0%} が違います。別の物か、位置が合っていません", place_matters=True), "_": {"ref": A, "see": see}}
+    whole = Z.copy() if C == 1 else None                       # 線をたどるのは、取り出す前の差で
     fresh = True
     line = K                                                  # 先に「確か」を全部取り出し、その後で「候補」の高さまで下げる
     while len(rows) + len(maybe) + small < MOST:
@@ -418,6 +421,11 @@ def _compare(ref, test, rules, leave, far) -> dict:
         now[taken[box] | ~use[box]] = 0                       # 取り出した所は、二度数えない
         best[box] = now
     more = float(best.max()) > line
+    if whole is not None and min(h, w) >= 32:
+        lines = _trace(whole[..., 0], R, use, soft, unit, down, rows, K, _heavy(LINES, int(use.sum())))
+        for r in lines:                                       # 線として見つかった所に重なる候補は、二度言わない
+            maybe = [m for m in maybe if not (m["where"] & cv2.dilate(r["where"].astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)).any()]
+        rows += lines
     base["limit"] = _limits(sig, use, unit, K, test)
     out = _places(rows, A, first, b0, R, sig, see, test, numbers)
     busy = np.zeros((h, w), np.uint8)
@@ -483,6 +491,70 @@ def _kind(m, A, B, see, busy) -> str:
     return "増えた" if abs(was) < .35 and now > .65 else "消えた" if abs(now) < .35 and was < -.65 else "変わった"
 
 
+def _heavy(times: float, pixels: int) -> float:
+    """雑音だけの絵で、線のつながりの重さが偶然に超える回数が、1 枚あたり times 回になる重さ（雑音のつながり方 3 通り、180 枚で確かめた値。重い方に合わせた）"""
+    return 56 + np.log(max(1., pixels / 512 ** 2 / times)) / .08
+
+
+def _trace(z, R, use, soft, unit, down, rows, K, heavy) -> list:
+    """線をたどる：短い線の窓 8 方向のどれかで「続いている」と見える所をつなぐ。
+
+    * もう見つけた切れ端が同じ線の上にあれば、一つにまとめる（rows の "line" に同じ番号を書く）
+    * 一か所ずつは弱くて言えなくても、長く続いていれば、線として見つける。戻り値は、その新しい線"""
+    first = len(ROUND)
+    F = np.stack([_filter(z, KERNELS[first + k]) / down[first + k] for k in range(WAYS)])
+    fine = _filter(z, KERNELS[0])
+    out, no = [], 0
+    for sign in (1, -1):
+        L = np.where(use, (F * sign).max(0), 0)
+        lab, n = ndimage.label(L > TRACE, np.ones((3, 3)))
+        if not n:
+            continue
+        mass = ndimage.sum(L - TRACE, lab, np.arange(1, n + 1))
+        spots = ndimage.find_objects(lab)
+        mine: dict = {}
+        for r in rows:
+            if np.sign(r["diff"][0]) == sign and not _round(r["where"]):
+                ids = np.unique(lab[r["where"]])
+                for k in ids[ids > 0]:
+                    mine.setdefault(int(k), []).append(r)
+        touched = {int(k) for r in rows for k in np.unique(lab[r["where"]]) if k}
+        for k in range(1, n + 1):
+            group = mine.get(k, [])
+            if (k in touched and not group) or (not group and mass[k - 1] < heavy):
+                continue
+            s = spots[k - 1]
+            m = lab[s] == k
+            f = fine[s] * sign
+            seen = np.any([r["where"][s] for r in group], 0) & m if group else m
+            level = .5 * float(np.median(f[seen])) if group else .5 * float(np.quantile(f[m], .85))
+            ridge = m & (f > max(level, 1.5 * unit[0]))        # 線の窓は太くぼけるので、幅は細かい窓で決める
+            if not group and (ridge.sum() < 8 or _round(m)):
+                continue
+            where = np.zeros(z.shape, bool)
+            where[s] = ridge
+            no += 1
+            if group:
+                for r in group:
+                    r["line"] = r.get("line", (sign, no))
+                for r in rows:                                 # 切れ端の間を埋める。ほかの違いの場所は取らない
+                    where &= ~r["where"]
+                group[0]["where"] = group[0]["where"] | where
+            else:
+                y, x = np.unravel_index(int(np.where(where, L, 0).argmax()), z.shape)
+                out.append({"where": where, "strength": round(float(K * mass[k - 1] / heavy), 2), "diff": np.median(R[where], 0), "at": (y, x), "line": (sign, no)})
+    return out
+
+
+def _round(m) -> bool:
+    """丸い・かたまりの物か（線の切れ端でない）"""
+    y, x = np.nonzero(m)
+    if len(y) < 12:
+        return False
+    a, b = np.sqrt(np.maximum(np.linalg.eigvalsh(np.cov(np.stack([y, x]))), 0) + 1 / 12)
+    return b < 2 * a
+
+
 def _joined(rows) -> list:
     """同じ向きの差で、すき間が小さい物は一つとみなす（薄いひびは、途切れて見つかる）。戻り値は、まとまりの番号"""
     edge = []
@@ -499,6 +571,9 @@ def _joined(rows) -> list:
     for i in range(len(rows)):
         for j in range(i):
             gap = max(2., min(JOIN, .5 * max(max(_box(rows[k]["where"])[2:]) for k in (i, j))))
+            if rows[i].get("line", 0) and rows[i].get("line", 0) == rows[j].get("line", 1):
+                own[top(i)] = top(j)
+                continue
             if float(rows[i]["diff"] @ rows[j]["diff"]) > 0 and np.abs(edge[i].mean(0) - edge[j].mean(0)).max() < 600 \
                     and np.sqrt(((edge[i][:, None] - edge[j][None]) ** 2).sum(-1).min()) <= gap:
                 own[top(i)] = top(j)

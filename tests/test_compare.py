@@ -291,3 +291,15 @@ def test_nothing_is_bent_when_nothing_bends():
     v = balls((400, 400), many_things(), 1000)
     got = compare(P(noisy(v, 12)), P(noisy(v, 12, 2)))
     assert "bend_px" not in got["place"] and got["place"]["how"] == "そのまま" and not got["eased"]
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_long_weak_line_is_traced(seed):
+    """一か所ずつは雑音に近い線でも、長く続いていれば見つける。一本は一つと数える"""
+    a, b = np.full((300, 360), 1000.), np.full((300, 360), 1000.)
+    p = np.stack([np.linspace(60, 300, 25), 150 + 25 * np.sin(np.linspace(0, 5, 25))], 1)
+    line = np.zeros(a.shape, np.float32)
+    cv2.polylines(line, [np.int32(p * 16)], False, 1., 2, cv2.LINE_AA, 4)
+    b -= 1.8 * 6 * line
+    got = compare(P(noisy(a, seed=seed)), P(noisy(b, seed=seed + 40)))["changes"]
+    assert len(got) == 1 and got[0]["kind"] == "増えた" and got[0]["box"][2] > 220             # 前の版は、7 つに切れる事があった

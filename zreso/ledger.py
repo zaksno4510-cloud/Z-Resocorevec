@@ -17,6 +17,8 @@ from .volume import Volume, shift
 
 HOLD = 200                   # 一度に測る物の上限
 
+EDGE = "境の分かれ方だけの違い（物の出入りに数えない）"
+
 
 class LedgerError(ValueError):
     pass
@@ -91,7 +93,7 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
         to_first = lambda at: np.float64(at)                                              # noqa: E731
         if first is None:
             first = got
-            seen = lab
+            seen, seen_values = lab, got["values"]
         elif all(solid):
             s, err = shift(first["values"], got["values"])
             sure = np.isfinite(err) and err < 1
@@ -102,7 +104,8 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
             told = {"how": how, "shift": [round(float(q), 3) for q in s], "error_px": round(err, 3) if np.isfinite(err) else None}
             err = min(err, 1.)
             to_first = lambda at, s=s: np.float64(at) + s                                 # noqa: E731
-            seen = ndimage.shift(lab, s, order=0, mode="constant")                        # 番号の絵だけを、最初の場所へ
+            seen = ndimage.shift(lab, s, order=0, mode="constant")                        # 番号の絵を、最初の場所へ
+            seen_values = ndimage.shift(got["values"], s, order=1, mode="nearest") if s.any() else got["values"]
         else:
             laid = AL.align(first["values"], got["values"], first["missing"], got["missing"])
             told, err = laid.told, min(laid.error, 1.)
@@ -119,6 +122,7 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
             to_first = lambda at, M=M: (M[:, :2] @ np.float64(at)[::-1] + M[:, 2])[::-1]  # noqa: E731
             h, w = first["labels"].shape
             seen = cv2.warpAffine(lab.astype(np.float32), M, (w, h), flags=cv2.INTER_NEAREST).astype(np.int32)
+            seen_values = cv2.warpAffine(got["values"].astype(np.float32), M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         now = []
         for r in rows:
             q = {**r, "at": [round(float(c), 3) for c in to_first(r["at"])]}
@@ -144,11 +148,12 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
             own = {r["no"]: k + 1 for k, r in enumerate(rows)}
             last_no = len(rows)
         else:
-            links = T.match(before["labels"], seen, before["rows"], now)
+            seen_values = seen_values * times_ + plus if (times_, plus) != (1., 0.) else seen_values
+            links = T.match(before["labels"], seen, before["rows"], now, (before["values"], seen_values) if before["values"].shape == seen_values.shape else None)
             own = {b: before["own"][a] for b, a in links["pairs"].items()}
-            for b in links["new"] + list(links["parted"]):
+            for b in links["new"] + links["edge_new"] + list(links["parted"]):
                 r = next(q for q in now if q["no"] == b)
-                back = [n for n, e in book.items() if e["last"] < t - 1 or e["state"] == "消えた"
+                back = [n for n, e in book.items() if e["last"] < t - 1 or e["state"] in ("消えた", "境に入った")
                         if n not in own.values() and np.linalg.norm(np.subtract(e["rows"][-1]["at"], r["at"])) < .5 * r["diameter"]
                         and abs(e["rows"][-1]["value"] - r["value"]) < .3 * abs(r["value"] - (r["around"] if r["around"] is not None else 0))]
                 if back:
@@ -163,11 +168,11 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
                 book[n] = {"no": n, "since": t, "last": t, "state": "ある", "rows": [], "events": []}
                 if t:
                     whose = links["parted"].get(q["no"])
-                    event = [f"{before['own'][whose]} 番から分かれた" if whose else "新しく現れた"]
+                    event = [f"{before['own'][whose]} 番から分かれた" if whose else EDGE if q["no"] in links["edge_new"] else "新しく現れた"]
             else:
                 e = book[n]
-                if e["state"] == "消えた":
-                    event = ["また現れた"]
+                if e["state"] in ("消えた", "境に入った"):
+                    event = ["また現れた" if e["state"] == "消えた" else EDGE]
                 step, whole = T.changed(e["rows"][-1], q, err), T.changed(e["rows"][0], q, err)
                 e["events"].append({"time": names[t], "from_before": step, "from_first": whole, "say": event + step["say"], "say_from_first": whole["say"]})
                 event = []
@@ -177,16 +182,16 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
             e["rows"].append({"time": names[t], **{k: v for k, v in q.items() if k != "no"}})
             e["last"], e["state"] = t, "ある"
         if t:
-            for a in links["gone"]:
+            for a in links["gone"] + links["edge_gone"]:
                 n = before["own"][a]
-                book[n]["state"] = "消えた"
-                book[n]["events"].append({"time": names[t], "say": ["消えた"]})
+                book[n]["state"] = "消えた" if a in links["gone"] else "境に入った"
+                book[n]["events"].append({"time": names[t], "say": ["消えた" if a in links["gone"] else EDGE]})
             for a, b in links["joined"].items():
                 n = before["own"][a]
                 book[n]["state"] = "くっついた"
                 book[n]["events"].append({"time": names[t], "say": [f"{own[b]} 番にくっついた"]})
         times.append({"time": names[t], "place": told, "light": {"times": round(times_, 5), "plus": round(plus, 4), "sure": sure_light}, "noise": round(got["noise"], 5), "things": len(rows), "left_out": got["left_out"]})
-        before = {"labels": seen, "rows": now, "own": own, "raw": got, "M": np.eye(2, 3) if t == 0 or all(solid) else M, "err": err}
+        before = {"labels": seen, "values": seen_values, "rows": now, "own": own, "raw": got, "M": np.eye(2, 3) if t == 0 or all(solid) else M, "err": err}
         times[-1]["_labels"] = np.asarray([0] + [own.get(n, 0) for n in range(1, int(lab.max()) + 1)], np.int32)[lab]
     dims = 3 if solid[0] else 2
     return {"dimensions": dims, "unit": next((p.unit for p in series if p.unit), None), "spacing_mm": series[0].spacing, "times": times, "things": list(book.values()),
