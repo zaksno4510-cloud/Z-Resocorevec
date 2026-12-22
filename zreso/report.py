@@ -85,6 +85,30 @@ def colour_picture(got: dict, test) -> np.ndarray:
     return img
 
 
+def solid_picture(got: dict, test) -> np.ndarray:
+    """違う所のある断面を、強い順に 9 枚まで並べた図"""
+    x, v = got["_"], test.values
+    lo, hi = (-160, 240) if test.unit == "HU" else np.percentile(v[x["see"]], (.5, 99.5))
+    show = list(dict.fromkeys(int(round(c["at"][2])) for c in got["changes"] + got["maybe"]))[:9] or [len(v) // 2]
+    tiles = []
+    for k in sorted(show):
+        img = look(v[k], lo, hi).astype(np.float32)
+        for c, a in [(c, .7) for c in got["changes"]] + [(c, .4) for c in got["maybe"]]:
+            m = x["marks"][k] == c["no"]
+            img[m] = (1 - a) * img[m] + a * np.float32(MARK[c["kind"]])
+        img = img.astype(np.uint8)
+        for c in got["changes"]:
+            bx, by, bz, w, h, d = c["box"]
+            if bz <= k < bz + d:
+                _number(img, c["no"], bx + w + 2, by + h // 2 + 4, (30, 30, 30))
+        cv2.rectangle(img, (0, 0), (img.shape[1] - 1, img.shape[0] - 1), (90, 90, 90), 1)
+        cv2.putText(img, f"{k + 1}/{len(v)}", (5, 15), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1, cv2.LINE_AA)
+        tiles.append(img)
+    n = min(3, len(tiles))
+    tiles += [np.zeros_like(tiles[0])] * (-len(tiles) % n)
+    return np.vstack([np.hstack(tiles[i:i + n]) for i in range(0, len(tiles), n)])
+
+
 def colour_of(n: int) -> tuple:
     """番号の色。番号から計算するので、同じ番号はいつも同じ色。"""
     h = (n * 0.61803398875) % 1
@@ -116,7 +140,9 @@ def say_changes(got: dict) -> str:
     unit = f" {got['unit']}" if got.get("unit") else ""
     out = [f"答え：{got['verdict']}" + (f"（{got['why']}）" if got.get("why") else f"（{len(got['changes'])} か所）" if got["changes"] else "")]
     p = got.get("place")
-    if p:
+    if p and "shift_mm" in p:
+        out.append(f"位置：{p['how']}" + (f"（ずれ {', '.join(f'{v:g}' for v in p['shift_mm'])} mm・傾き {p['turn']:g} 度・誤差 {p['error_px']} px）" if p["how"] == "重ねた" else ""))
+    elif p:
         out.append(f"位置：{p['how']}" + (f"（ずれ {p['shift'][0]:g}, {p['shift'][1]:g} px・回り {p['turn']:g} 度・大きさ {p['size']:g} 倍・誤差 {p['error_px']} px）" if p["how"] == "重ねた" else ""))
     if p and p.get("bend_px"):
         far = [e for e in got.get("eased", []) if e["px"] >= 30]
@@ -126,9 +152,10 @@ def say_changes(got: dict) -> str:
     for c in got["changes"]:
         d = c["difference"]
         d = f"{d:+g}{unit}" if not isinstance(d, list) else "色ごとに " + "・".join(f"{q:+g}" for q in d)
-        size = f"{c['px']} px" + (f"（{c['mm2']:g} mm²）" if "mm2" in c else "")
+        size = f"{c['px']} px" + (f"（{c['mm2']:g} mm²）" if "mm2" in c else f"（{c['mm3']:g} mm³" + (f"、直径 {c['diameter_mm']:g} mm の球に相当" if "diameter_mm" in c else "") + "）" if "mm3" in c else "")
+        deep = f"、断面 {c['box'][2] + 1}〜{c['box'][2] + c['box'][5]}" if len(c["box"]) == 6 else ""
         more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
-        out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
+        out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
     if got.get("maybe"):
         out.append(f"候補（弱くて言い切れない。人が見て決める所）：{len(got['maybe'])} か所　" + "　".join(f"({m['at'][0]:g}, {m['at'][1]:g})" for m in got["maybe"][:12]) + ("　…" if len(got["maybe"]) > 12 else ""))
     if got.get("small"):

@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, compare as C, ledger as L, normal as N, report as R, view as V
+from . import __version__, compare as C, ledger as L, normal as N, report as R, solid as S, view as V
 from .read import ReadError, read
-from .volume import read as read_volume
+from .volume import Volume, read as read_volume
 
 FIELDS = Path(__file__).parent / "fields"
 
@@ -58,6 +58,23 @@ def _out(a, stem, data, pictures):
     print(f"書き出し：{a.out}")
 
 
+def _solid(a, load) -> int:
+    """立体どうしの比較"""
+    if a.leave or str(a.ref).lower().endswith(".npz"):
+        raise C.CompareError("立体では、比べない範囲（--leave）と正常の台帳は、まだ使えません")
+    ref, test = load(a.ref), load(a.test)
+    if not isinstance(ref, Volume):
+        raise C.CompareError("立体と平面は比べられません。両方に、断面のフォルダを渡してください")
+    got = S.compare(ref, test, rules(a.field))
+    print(R.say_changes(got))
+    drawn = got["_"].get("marks") is not None
+    _out(a, "比べた答え", got, [("違う断面.png", R.solid_picture(got, test))] if drawn else [])
+    if a.out and drawn:
+        V.save_solid(got, ref, test, a.out / "見る画面.html")
+        print(f"ブラウザで開くと、断面を送って見られる：{a.out / '見る画面.html'}")
+    return {"同じ": 0, "違いは見つからない": 0, "違う所がある": 1}.get(got["verdict"], 2)
+
+
 def main(argv=None) -> int:
     top = argparse.ArgumentParser(prog="zreso", description="画像の構造と変化を測る（分野を選ばない・AI なし）。診断や合否の判断はしない")
     top.add_argument("--version", action="version", version=__version__)
@@ -80,8 +97,9 @@ def main(argv=None) -> int:
         q.add_argument("--spacing", type=float, help="画素の間隔 mm（ファイルに無い時）")
         q.add_argument("--unit", help="値の単位（ファイルに無い時）")
         q.add_argument("--page", type=int, help="何枚も入ったファイルの、何枚目か（0 から）")
-    for q in (t, f):
+    for q in (c, t, f):
         q.add_argument("--solid", action="store_true", help="立体として読む（断面のフォルダ・npy・複数枚の DICOM）")
+    for q in (t, f):
         q.add_argument("--apart", type=float, default=5., help="雑音の何倍違えば別の物か（既定 5）")
     a = top.parse_args(argv)
 
@@ -95,6 +113,8 @@ def main(argv=None) -> int:
         return read(path, a.page, a.spacing, a.unit)
     try:
         if a.what == "compare":
+            if a.solid or Path(a.test).is_dir():
+                return _solid(a, load)
             ref, test, leave = load(a.ref), read(a.test, a.page, a.spacing, a.unit), None
             if a.leave:
                 leave = read(a.leave).stored

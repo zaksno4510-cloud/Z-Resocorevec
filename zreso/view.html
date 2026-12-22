@@ -36,6 +36,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}dt{color:va
 <div id="stage"><canvas id="c" aria-label="絵。ドラッグで動かし、ホイールで拡大"></canvas></div>
 <aside>
 <h1 id="head"></h1><div class="files" id="files"></div>
+<div id="deep" hidden><h2>断面 <span id="slno"></span></h2><input type="range" id="slice" min="0" value="0" aria-label="断面"><p class="note">上下の矢印キーでも送れます。違う所を選ぶと、その断面へ移ります。</p><div class="seg" id="looks"></div></div>
 <h2>見る絵</h2>
 <div class="seg" id="which"><button data-p="old">過去</button><button data-p="now">今</button><button data-p="diff">差</button></div>
 <p class="note">スペースキーを押すたびに、過去と今が入れ替わります。</p>
@@ -49,25 +50,28 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}dt{color:va
 </aside>
 <script>
 const D=/*DATA*/null;
-const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),[W,H]=D.size,pic={},NAMES={new:'新しく出た・増えた',gone:'消えた・減った',shape:'場所や形が変わった',tone:'濃さや色が変わった',eased:'ずれを直したら合った所',usual:'ふだんの揺れの範囲',blind:'比べていない所'};
-let thick=178,show='now',pick=null,on={new:1,gone:1,shape:1,tone:1,eased:1,usual:0,blind:1},view=null,ids=null,over=document.createElement('canvas');over.width=W;over.height=H;
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),[W,H]=D.size,N=D.slices.length,cache={},NAMES={new:'新しく出た・増えた',gone:'消えた・減った',shape:'場所や形が変わった',tone:'濃さや色が変わった',eased:'ずれを直したら合った所',usual:'ふだんの揺れの範囲',blind:'比べていない所'};
+let pic={},sl=0,lk=0,thick=178,show='now',pick=null,on={new:1,gone:1,shape:1,tone:1,eased:1,usual:0,blind:1},view=null,ids=null,over=document.createElement('canvas');over.width=W;over.height=H;
 const css=k=>k==='blind'?'repeating-linear-gradient(45deg,#969696 0 2px,transparent 2px 5px)':`rgb(${D.colours[k]})`;
 const weakest=Math.min(1,...D.rows.map(r=>r.ratio)),sense=$('sense');
 sense.min=0;sense.max=100;sense.value=100;
 const line=()=>1.6-(1.6-weakest+.001)*sense.value/100,seen=()=>D.rows.filter(r=>r.ratio>=line()&&on[r.group]);
+const here=r=>!r.deep||(sl>=r.deep[0]&&sl<r.deep[0]+r.deep[1]);
 function paint(){
+ if(!ids)return;
  const o=over.getContext('2d'),im=o.createImageData(W,H),ok={};seen().forEach(r=>ok[r.no]=r);
  for(let i=0;i<W*H;i++){const n=ids[4*i]+256*ids[4*i+1],b=ids[4*i+2],r=ok[n],x=i%W,y=i/W|0;let c=null,a=0;
   if(r){c=D.colours[r.group];a=(r===pick?1:r.sure?.9:.6)*thick}else if(b===2&&on.blind&&(x+y)%8<2){c=[150,150,150];a=255}else if(b===3&&on.eased){c=D.colours.eased;a=.6*thick}else if(b===1&&on.usual){c=D.colours.usual;a=.6*thick}
   if(c){im.data[4*i]=c[0];im.data[4*i+1]=c[1];im.data[4*i+2]=c[2];im.data[4*i+3]=a}}
  o.putImageData(im,0,0);draw();list()}
 function draw(){
+ if(!pic.now)return;
  const k=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(cv.width!==w*k||cv.height!==h*k){cv.width=w*k;cv.height=h*k}
  if(!view){const z=Math.min(w/W,h/H)*.96;view={z,x:(w-W*z)/2,y:(h-H*z)/2}}
  g.setTransform(k,0,0,k,0,0);g.clearRect(0,0,w,h);g.imageSmoothingEnabled=view.z<2;
  g.drawImage(pic[show],view.x,view.y,W*view.z,H*view.z);g.drawImage(over,view.x,view.y,W*view.z,H*view.z);
  g.font='600 13px sans-serif';
- for(const r of seen()){const[x,y,a,b]=r.box,R=Math.max(a,b)/2*view.z+7,cx=view.x+(x+a/2)*view.z,cy=view.y+(y+b/2)*view.z;
+ for(const r of seen().filter(here)){const[x,y,a,b]=r.box,R=Math.max(a,b)/2*view.z+7,cx=view.x+(x+a/2)*view.z,cy=view.y+(y+b/2)*view.z;
   g.strokeStyle=css(r.group);g.lineWidth=r===pick?3:1.5;g.setLineDash(r.sure?[]:[4,3]);g.beginPath();g.arc(cx,cy,R,0,7);g.stroke();g.setLineDash([]);
   g.lineWidth=3;g.strokeStyle='#16191c';g.strokeText(r.no,cx+R*.75+2,cy-R*.75);g.fillStyle='#fff';g.fillText(r.no,cx+R*.75+2,cy-R*.75)}}
 function num(v){return Array.isArray(v)?v.map(num).join(' / '):(v>0?'+':'')+v}
@@ -80,29 +84,34 @@ function list(){
  const E=$('detail');E.replaceChildren();
  if(!pick){const p=document.createElement('p');p.className='note';p.textContent=rows.length?'絵の印か、上の一覧を選ぶと、数値と根拠が出ます。':'この感度では、違う所は見つかっていません。';E.append(p);return}
  const dl=document.createElement('dl'),r=pick,u=D.unit?' '+D.unit:'';
- row(dl,'変わり方',r.kind+(r.to?`（${r.to} 番へ）`:r.came_from?`（${r.came_from} 番から）`:''));row(dl,'場所',`${r.at[0]}, ${r.at[1]} px`);row(dl,'広さ',`${r.px} px`+(r.mm2?`（${r.mm2} mm²）`:''));
+ row(dl,'変わり方',r.kind+(r.to?`（${r.to} 番へ）`:r.came_from?`（${r.came_from} 番から）`:''));row(dl,'場所',`${r.at[0]}, ${r.at[1]} px`+(r.deep?`・断面 ${r.deep[0]+1}〜${r.deep[0]+r.deep[1]}`:''));row(dl,'広さ',`${r.px} px`+(r.mm2?`（${r.mm2} mm²）`:r.mm3?`（${r.mm3} mm³`+(r.diameter_mm?`、直径 ${r.diameter_mm} mm の球に相当`:'')+'）':''));
  const lv=v=>Array.isArray(v)?v.join(' / '):v;row(dl,'過去の値',lv(r.was)+u);row(dl,'今の値',lv(r.now)+u);row(dl,'差（明るさを合わせた後）',num(r.difference)+u+(!Array.isArray(r.now)&&r.now-r.difference>0&&!['HU','℃','度'].includes(D.unit)?`（${(100*r.difference/(r.now-r.difference)).toFixed(1)} %）`:''));if(r.move)row(dl,'動き',Math.hypot(...r.move).toFixed(1)+' px');
  row(dl,'根拠',`雑音と重ね残りから決めた線の ${r.ratio.toFixed(2)} 倍`);row(dl,'扱い',r.sure?'確か（偶然ではまず出ない）':'候補（偶然かもしれない。見て決める）');E.append(dl)}
-function choose(r,go){pick=r;if(r&&go&&view){const w=cv.clientWidth,h=cv.clientHeight;view.z=Math.max(view.z,3);view.x=w/2-r.at[0]*view.z;view.y=h/2-r.at[1]*view.z}paint()}
+function choose(r,go){pick=r;if(r&&go&&view){const w=cv.clientWidth,h=cv.clientHeight;view.z=Math.max(view.z,3);view.x=w/2-r.at[0]*view.z;view.y=h/2-r.at[1]*view.z}if(r&&go&&r.deep)to(Math.round(r.at[2]));else paint()}
 function sw(p){show=p;for(const b of $('which').children)b.setAttribute('aria-pressed',b.dataset.p===p);draw()}
 $('which').onclick=e=>e.target.dataset.p&&sw(e.target.dataset.p);sense.oninput=()=>{if(pick&&pick.ratio<line())pick=null;paint()};
-$('thick').oninput=e=>{thick=255*e.target.value/100;paint()};addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'&&e.target.type!=='checkbox'){e.preventDefault();sw(show==='old'?'now':'old')}});addEventListener('resize',()=>{view=null;draw()});
+$('thick').oninput=e=>{thick=255*e.target.value/100;paint()};addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'&&e.target.type!=='checkbox'){e.preventDefault();sw(show==='old'?'now':'old')}if(N>1&&(e.code==='ArrowUp'||e.code==='ArrowDown')){e.preventDefault();to(sl+(e.code==='ArrowUp'?-1:1))}});addEventListener('resize',()=>{view=null;draw()});
 const st=$('stage');let hold=null;
 st.onpointerdown=e=>{hold={x:e.clientX,y:e.clientY,vx:view.x,vy:view.y,far:0};st.setPointerCapture(e.pointerId);st.classList.add('drag')};
 st.onpointermove=e=>{if(!hold)return;const dx=e.clientX-hold.x,dy=e.clientY-hold.y;hold.far=Math.max(hold.far,Math.hypot(dx,dy));view.x=hold.vx+dx;view.y=hold.vy+dy;draw()};
 st.onpointerup=e=>{st.classList.remove('drag');if(hold&&hold.far<4){const b=cv.getBoundingClientRect(),x=(e.clientX-b.left-view.x)/view.z,y=(e.clientY-b.top-view.y)/view.z;
- choose(seen().map(r=>[Math.hypot(r.box[0]+r.box[2]/2-x,r.box[1]+r.box[3]/2-y)-Math.max(r.box[2],r.box[3])/2,r]).filter(q=>q[0]<12/Math.min(view.z,1)).sort((a,b)=>a[0]-b[0])[0]?.[1]||null)}hold=null};
+ choose(seen().filter(here).map(r=>[Math.hypot(r.box[0]+r.box[2]/2-x,r.box[1]+r.box[3]/2-y)-Math.max(r.box[2],r.box[3])/2,r]).filter(q=>q[0]<12/Math.min(view.z,1)).sort((a,b)=>a[0]-b[0])[0]?.[1]||null)}hold=null};
 st.addEventListener('wheel',e=>{e.preventDefault();const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,z=Math.min(40,Math.max(.1,view.z*Math.exp(-e.deltaY*.0015)));view.x=x-(x-view.x)*z/view.z;view.y=y-(y-view.y)*z/view.z;view.z=z;draw()},{passive:false});
 $('head').textContent=D.rows.some(r=>r.sure)?`違う所 ${D.rows.filter(r=>r.sure).length} か所・候補 ${D.rows.filter(r=>!r.sure).length} か所`:`はっきりした違いは無い・候補 ${D.rows.length} か所`;
 $('files').textContent=`${D.names[0]} → ${D.names[1]}`;
 for(const k in NAMES){const l=document.createElement('label'),c=document.createElement('input'),i=document.createElement('i'),s=document.createElement('span');l.className='k';c.type='checkbox';c.checked=!!on[k];c.onchange=()=>{on[k]=c.checked;if(pick&&!on[pick.group])pick=null;paint()};i.style.background=css(k);s.id='n_'+k;l.append(c,i,NAMES[k],s);$('keys').append(l)}
-{const dl=document.createElement('dl'),p=D.place;if(D.normals)row(dl,'基準',`正常 ${D.normals} 枚`);if(p)row(dl,'位置合わせ',p.how+(p.how==='重ねた'?`：ずれ ${p.shift.map(v=>v.toFixed(1)).join(', ')} px・回り ${p.turn}°・大きさ ${p.size} 倍`:''));if(p&&p.bend_px)row(dl,'なだらかなずれ',`最大 ${p.bend_px} px を直した（薄い黄の所）`);if(p&&p.error_px!=null)row(dl,'位置の誤差',p.error_px+' px');
+{const dl=document.createElement('dl'),p=D.place;if(D.normals)row(dl,'基準',`正常 ${D.normals} 枚`);if(p)row(dl,'位置合わせ',p.how+(p.shift_mm&&p.how==='重ねた'?`：ずれ ${p.shift_mm.map(v=>v.toFixed(1)).join(', ')} mm・傾き ${p.turn}°`:p.how==='重ねた'?`：ずれ ${p.shift.map(v=>v.toFixed(1)).join(', ')} px・回り ${p.turn}°・大きさ ${p.size} 倍`:''));if(p&&p.bend_px)row(dl,'なだらかなずれ',`最大 ${p.bend_px} px を直した（薄い黄の所）`);if(p&&p.error_px!=null)row(dl,'位置の誤差',p.error_px+' px');
  if(D.light)row(dl,'明るさ合わせ',D.light.map(l=>l.times+' 倍').join(' / '));row(dl,'比べた広さ',(100*D.seen).toFixed(1)+' %');if(D.clipped)row(dl,'振り切れ',(100*D.clipped).toFixed(1)+' %');
  for(const l of D.limit||[])row(dl,`直径 ${l.diameter_px} px`,`差 ${l.least_difference} より弱いと、見つからない事がある`);$('how').append(dl);
  for(const n of D.notes){const q=document.createElement('p');q.className='note';q.textContent='注意：'+n;$('how').append(q)}
  const q=document.createElement('p');q.className='note';q.textContent='色の無い所が「変化なし」とは限りません。異常かどうかは、見る人が決めます。';$('how').append(q)}
-Promise.all(['now','old','diff','ids'].map(k=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(pic[k]=i);i.onerror=no;i.src=D.pics[k]}))).then(()=>{
- const t=document.createElement('canvas');t.width=W;t.height=H;const q=t.getContext('2d',{willReadFrequently:true});q.drawImage(pic.ids,0,0);ids=q.getImageData(0,0,W,H).data;sw('now');paint()});
+async function get(k){                                   // 断面ひとつ分。見た物だけを開く
+ return cache[k]||=Promise.all(['now','old','diff','ids'].map(n=>new Promise((ok,no)=>{const i=new Image,v=D.slices[k][n];i.onload=()=>ok([n,i]);i.onerror=no;i.src=Array.isArray(v)?v[lk]:v}))).then(all=>{
+  const p=Object.fromEntries(all),t=document.createElement('canvas');t.width=W;t.height=H;const q=t.getContext('2d',{willReadFrequently:true});q.drawImage(p.ids,0,0);p.data=q.getImageData(0,0,W,H).data;return p})}
+async function to(k){sl=Math.max(0,Math.min(N-1,k));$('slice').value=sl;$('slno').textContent=`${sl+1} / ${N}`;const at=sl,p=await get(sl);if(at!==sl)return;pic=p;ids=p.data;paint();for(const n of[sl+1,sl-1])if(n>=0&&n<N)get(n);const old=Object.keys(cache);if(old.length>40)for(const n of old)if(Math.abs(n-sl)>15)delete cache[n]}
+if(N>1){$('deep').hidden=false;$('slice').max=N-1;$('slice').oninput=e=>to(+e.target.value);
+ if(D.looks.length>1)D.looks.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-pressed',i===0);b.onclick=()=>{lk=i;for(const q of $('looks').children)q.setAttribute('aria-pressed',q===b);for(const n in cache)delete cache[n];to(sl)};$('looks').append(b)});else $('looks').hidden=true}
+sw('now');to(D.rows.length&&D.rows[0].deep?Math.round(D.rows[0].at[2]):N>>1);
 </script>
 </body>
 </html>

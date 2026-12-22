@@ -2,6 +2,7 @@
 
     python bench.py make  <素材フォルダ> [--seed 1] [--fields xray,ct,surface,cel]
     python bench.py make  <素材フォルダ> --seed 2 --only-clean 32        余計な知らせだけを数える組
+    python bench.py make-solid <素材フォルダ> --seed 1                  断面を重ねた立体（CT に似せた物）
     python bench.py run   <素材フォルダ> --detector <部品.py>:<関数> [-o 結果.json]
     python bench.py check <前の結果.json> <今の結果.json>          悪くなった分野があれば、戻り値 1
 
@@ -268,6 +269,71 @@ def make_normal(out: Path, seed: int, fields, many: int = 10) -> None:
     print(f"{len(rows)} 組（正常は各 {many} 枚）・傷 {sum(len(r['truth']) for r in rows)} 個 → {out}")
 
 
+SOLID = {"thin": ((56, 144, 144), (1., 1., 1.)), "thick": ((28, 176, 176), (3., .8, .8))}       # 断面の数と画素, 間隔 mm（奥, たて, よこ）
+SOLID_CNR = (.5, 20.)                 # 立体では、1 画素あたりの雑音より弱い物まで試す
+
+
+def make_solid(out: Path, seed: int, only_clean: int = 0) -> None:
+    """断面を重ねた立体の組（CT に似せた値。HU）。体・臓器・血管の中に、丸い病変が増える。半分は、置き方のずれと 1 度までの傾き"""
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} は空ではありません")
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for f, (shape, gap) in SOLID.items():
+        gap = np.float64(gap)
+        half = np.float64(shape) * gap / 2
+        for i in range(only_clean or PAIRS + 8):
+            rng = np.random.default_rng([seed, 200 + list(SOLID).index(f), i])
+            balls = [(half * rng.uniform(-.6, .6, 3), half * rng.uniform(.18, .45, 3), float(rng.uniform(-90, 90))) for _ in range(6)]
+            tubes = []
+            for _ in range(10):
+                way = rng.normal(0, 1, 3)
+                tubes.append((half * rng.uniform(-.6, .6, 3), way / np.linalg.norm(way), float(rng.uniform(1.2, 4)), float(rng.uniform(80, 220))))
+            sigma, truth, spots = float(rng.uniform(12, 30)), [], []
+            while not only_clean and i < PAIRS and len(spots) < PER:
+                d, cnr = float(rng.uniform(4, 14)), float(np.exp(rng.uniform(*np.log(SOLID_CNR))))
+                at = half * rng.uniform(-.62, .62, 3)
+                if all(np.linalg.norm(at - q[0]) > d / 2 + q[1] / 2 + 8 for q in spots):
+                    spots.append((at, d, cnr * sigma * float(rng.choice([-1, 1])), cnr))
+            moved = bool(i % 2)
+            turn = np.radians(rng.uniform(-1, 1, 3)) if moved else np.zeros(3)
+            slide = rng.uniform(-2, 2, 3) * np.maximum(1, gap) if moved else np.zeros(3)
+            c, s_ = np.cos(turn), np.sin(turn)
+            spin = np.array([[1, 0, 0], [0, c[0], -s_[0]], [0, s_[0], c[0]]]) @ np.array([[c[1], 0, s_[1]], [0, 1, 0], [-s_[1], 0, c[1]]]) @ np.array([[c[2], -s_[2], 0], [s_[2], c[2], 0], [0, 0, 1]])
+
+            def scene(now):
+                fine = 3 if gap[0] > 2 else 1                 # 厚い断面は、厚みの中の平均
+                total = 0.
+                for sub in (np.arange(fine) - (fine - 1) / 2) / fine:
+                    z, y, x = np.meshgrid(*((np.arange(n) - (n - 1) / 2) * g for n, g in zip(shape, gap)), indexing="ij")
+                    P = np.stack([z + sub * gap[0], y, x]).reshape(3, -1)
+                    P = spin @ P + slide[:, None] if now else P
+                    soft = lambda d, w=.6: 1 / (1 + np.exp(np.clip(d / w, -40, 40)))                       # 端から外へ d mm   # noqa: E731
+                    v = -1000 + 1040 * soft((np.sqrt(((P / (half * [1.6, .9, .92])[:, None]) ** 2).sum(0)) - 1) * half[1])
+                    for at, r, h in balls:
+                        v += h * soft((np.sqrt((((P - at[:, None]) / r[:, None]) ** 2).sum(0)) - 1) * r.min())
+                    for at, way, r, h in tubes:
+                        q = P - at[:, None]
+                        v += h * soft(np.sqrt(np.maximum((q ** 2).sum(0) - (way @ q) ** 2, 0)) - r)
+                    if now:
+                        for at, d, h, _ in spots:
+                            v += h * soft(np.sqrt(((P - at[:, None]) ** 2).sum(0)) - d / 2, .35)
+                    total = total + v / fine
+                return total.reshape(shape).astype(np.float32)
+            for at, d, h, cnr in spots:                       # 今の絵での場所
+                k = (np.linalg.inv(spin) @ (at - slide)) / gap + (np.float64(shape) - 1) / 2
+                r = np.maximum(d / 2 / gap, .5)
+                truth.append({"at": [round(float(q), 1) for q in k[::-1]], "box": [int(q) for q in np.floor((k - r)[::-1])] + [int(np.ceil(2 * q)) + 1 for q in r[::-1]], "size": round(d, 1), "cnr": round(cnr, 3)})
+            names = [f"{f}_{i:02d}_{q}.npy" for q in ("ref", "test")]
+            for n, now in zip(names, (False, True)):
+                noise = np.stack([cv2.GaussianBlur(q, (0, 0), .7) for q in rng.normal(0, 1, shape).astype(np.float32)])
+                np.save(out / n, np.rint(scene(now) + noise * (sigma / noise.std())).astype(np.int16))
+            rows.append({"field": f, "no": i, "ref": names[0], "test": names[1], "moved": moved, "truth": truth, "spacing": list(gap)})
+            (out / f"{f}_{i:02d}.json").write_text(json.dumps({"spacing": list(gap)}))
+    (out / "truth.json").write_text(json.dumps({"seed": seed, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(rows)} 組・病変 {sum(len(r['truth']) for r in rows)} 個 → {out}")
+
+
 def _load(spec: str):
     path, name = spec.rsplit(":", 1)
     m = importlib.util.spec_from_file_location("detector_under_test", path)
@@ -288,12 +354,12 @@ def _one(job):
     took = time.perf_counter() - t
     free, hits = list(range(len(got))), []
     for i, d in enumerate(row["truth"]):                     # 知らせ一つは、傷一つにだけ当てる
-        x, y = d["at"]
+        n = len(d["at"])                                     # 平面は [x, y, 幅, 高さ]、立体は [x, y, 奥, 幅, 高さ, 厚み]
         near = []
         for k in free:
-            bx, by, bw, bh = got[k]["box"]
-            if bx - NEAR <= x <= bx + bw + NEAR and by - NEAR <= y <= by + bh + NEAR and bw * bh <= WIDE * d["box"][2] * d["box"][3]:
-                near.append((bw * bh, k))
+            low, size = got[k]["box"][:n], got[k]["box"][n:]
+            if all(a - NEAR <= q <= a + b + NEAR for q, a, b in zip(d["at"], low, size)) and np.prod(size) <= WIDE * np.prod(d["box"][n:]):
+                near.append((float(np.prod(size)), k))
         if near:
             free.remove(min(near)[1])
         hits.append(bool(near))
@@ -347,7 +413,7 @@ def run(folder: Path, spec: str, out: Path | None, fields=None) -> dict:
         c90, c9095 = pod(cnr, hit)
         none = [r["false"] for r in mine if r["clean"]]
         bands = {}
-        for lo, hi in ((1, 3), (3, 10), (10, 60.01)):
+        for lo, hi in ((.5, 1), (1, 3), (3, 10), (10, 60.01)) if f in SOLID else ((1, 3), (3, 10), (10, 60.01)):
             b = [h for h, c in zip(hit, cnr) if lo <= c < hi]
             bands[f"{lo}-{hi:g}"] = [int(sum(b)), len(b)]
         res["fields"][f] = {"found": int(sum(hit)), "of": len(hit), "pod": round(float(np.mean(hit)), 3) if hit else 0., "false_per_picture": round(float(np.mean([r["false"] for r in mine])), 2),
@@ -393,6 +459,7 @@ if __name__ == "__main__":
     s = p.add_subparsers(dest="do", required=True)
     q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(FIELDS)); q.add_argument("--only-clean", type=int, default=0, help="傷の無い組だけを、分野ごとにこの数（4 の倍数）")
     q = s.add_parser("make-normal", help="正常を何枚も撮った組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default="xray,ct,surface,cel")
+    q = s.add_parser("make-solid", help="断面を重ねた立体の組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--only-clean", type=int, default=0)
     q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path); q.add_argument("--fields", help="この分野だけ（コンマ区切り）")
     q = s.add_parser("check"); q.add_argument("old", type=Path); q.add_argument("new", type=Path)
     a = p.parse_args()
@@ -403,6 +470,8 @@ if __name__ == "__main__":
         make(a.folder, a.seed, fields, a.only_clean)
     elif a.do == "make-normal":
         make_normal(a.folder, a.seed, a.fields.split(","))
+    elif a.do == "make-solid":
+        make_solid(a.folder, a.seed, a.only_clean)
     elif a.do == "run":
         run(a.folder, a.detector, a.out, a.fields and a.fields.split(","))
     else:

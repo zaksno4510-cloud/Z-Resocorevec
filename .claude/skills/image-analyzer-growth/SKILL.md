@@ -35,9 +35,10 @@ python scripts/bench.py check 前.json 今.json
 ```bash
 python scripts/bench.py make 素材_無傷 --seed 2 --only-clean 32
 python scripts/bench.py make-normal 素材_正常 --seed 1
+python scripts/bench.py make-solid 素材_立体 --seed 1
 ```
 
-`--only-clean` は傷の無い組だけで、余計な知らせを数える（傷のある組だけで数えると、珍しい失敗が見えない）。`make-normal` は、同じ物を何度も撮った組で、毎回ずれ・露出・なだらかな揺れ（呼吸や置き方）が入る。測る関数は `scripts/engine.py` の `detect`・`detect_with_maybe`・`detect_normal`。
+`--only-clean` は傷の無い組だけで、余計な知らせを数える（傷のある組だけで数えると、珍しい失敗が見えない）。`make-normal` は、同じ物を何度も撮った組で、毎回ずれ・露出・なだらかな揺れ（呼吸や置き方）が入る。`make-solid` は CT に似せた断面の重なり。測る関数は `scripts/engine.py` の `detect`・`detect_with_maybe`・`detect_normal`・`solid`（立体）・`solid_by_slices`（立体の比べる相手）。
 
 揺れや位置のずれを直す変更では、余計が減った事だけで喜ばない。**一つの物だけが動いた・太った組でも必ず測る**。ずれの直しは、本物の変化も一緒に消しうる（実際に一度、4 px 動いた物を黙って消した）。
 

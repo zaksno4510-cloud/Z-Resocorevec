@@ -40,3 +40,43 @@ def detect_normal(ref, test, most=99):
 
 def detect_normal5(ref, test):
     return detect_normal(ref, test, 5)
+
+
+def solid_by_slices(ref, test):
+    """立体を、断面 1 枚ずつ比べた時（立体のまま比べる前の、比べる相手）。となりの断面の重なる知らせは、一つに数える"""
+    import numpy as np
+    from zreso.read import Picture
+    a, b = (np.load(p).astype(np.float32) for p in (ref, test))
+    lab = np.zeros(b.shape, bool)
+    for k in range(len(b)):
+        got = compare(Picture(a[k], unit="HU"), Picture(b[k], unit="HU"), _values())
+        if "numbers" in got["_"]:
+            lab[k] = got["_"]["numbers"] > 0
+    return _boxes(lab)
+
+
+def _values():
+    from zreso.cli import rules
+    r = rules("values")
+    r.bend = False                                            # この素材には、なだらかなずれが無い
+    return r
+
+
+def _boxes(lab):
+    from scipy import ndimage
+    import numpy as np
+    n, _ = ndimage.label(lab, np.ones((3, 3, 3)))
+    return [{"box": [s[2].start, s[1].start, s[0].start, *(s[k].stop - s[k].start for k in (2, 1, 0))]} for s in ndimage.find_objects(n)]
+
+
+def solid(ref, test):
+    """立体のまま比べた時"""
+    import json
+    import numpy as np
+    from zreso.solid import compare as whole
+    from zreso.volume import Volume
+    gap = tuple(json.loads((Path(ref).parent / (Path(ref).name.rsplit("_", 1)[0] + ".json")).read_text())["spacing"])
+    got = whole(*(Volume(np.load(p).astype(np.float32), gap, "HU") for p in (ref, test)), _values())
+    if got["verdict"] == "比べられない":
+        raise ValueError(got["why"])
+    return [{"box": c["box"], "score": c["strength"]} for c in got["changes"]]
