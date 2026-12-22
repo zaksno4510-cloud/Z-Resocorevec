@@ -1,0 +1,127 @@
+"""断面を重ねた立体（CT・MRI など）を、値と間隔を保ったまま読む。
+
+一枚のレントゲンは投影なので、奥行きは戻せない。ここで立体にするのは、断面が本当に積まれている物だけ。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import dicom
+from .read import ReadError
+
+
+@dataclass
+class Volume:
+    values: np.ndarray                       # (奥, たて, よこ)
+    spacing: tuple | None = None             # mm（奥, たて, よこ）
+    unit: str | None = None
+    missing: np.ndarray | None = None
+    name: str = ""
+    notes: list = field(default_factory=list)
+
+
+def _place(got):
+    """断面の並ぶ向きに沿った位置（mm）"""
+    if not got["position"] or not got["orientation"] or len(got["orientation"]) != 6:
+        return None
+    o = np.float64(got["orientation"])
+    return float(np.dot(np.cross(o[:3], o[3:]), got["position"]))
+
+
+def read(path, spacing=None) -> Volume:
+    path = Path(path)
+    if path.is_file() and path.suffix.lower() == ".npy":
+        try:
+            v = np.load(path, allow_pickle=False)
+        except (ValueError, OSError):
+            raise ReadError(f"{path.name}：npy として読めません") from None
+        if v.ndim != 3 or v.dtype.kind not in "iuf":
+            raise ReadError(f"{path.name}：立体は（奥, たて, よこ）の数の並びです")
+        v = v.astype(np.float32)
+        bad = ~np.isfinite(v)
+        out = Volume(np.where(bad, 0, v), missing=bad if bad.any() else None)
+    else:
+        files = sorted(p for p in path.iterdir() if p.is_file()) if path.is_dir() else [path] if path.is_file() else []
+        got = []
+        for p in files:
+            raw = p.read_bytes()
+            if dicom.is_dicom(raw):
+                try:
+                    got.append(dicom.read(raw))
+                except dicom.DicomError as error:
+                    raise ReadError(f"{p.name}：{error}") from None
+        if not got:
+            raise ReadError(f"{path.name}：断面の DICOM も npy もありません")
+        shapes = {g["stored"].shape[1:] for g in got}
+        if len(shapes) > 1 or len(next(iter(shapes))) != 2:
+            raise ReadError(f"{path.name}：大きさや向きの違う断面が混ざっています。一つの撮影だけにしてください")
+        notes, gap = [n for n in got[0]["notes"]], got[0]["between"]
+        if len(got) > 1:
+            at = [_place(g) for g in got]
+            if None in at:
+                raise ReadError(f"{path.name}：断面の位置が書いていないので、並べる順番が決まりません")
+            if any(g["orientation"] != got[0]["orientation"] for g in got):
+                raise ReadError(f"{path.name}：向きの違う断面が混ざっています")
+            order = np.argsort(at)
+            got, at = [got[k] for k in order], np.float64(at)[order]
+            step = np.diff(at)
+            if step.min() < .01 * max(step.max(), 1e-9):
+                raise ReadError(f"{path.name}：同じ位置の断面が 2 枚あります。別の撮影が混ざっていないか見てください")
+            if step.max() > 1.05 * step.min():
+                raise ReadError(f"{path.name}：断面の間隔がそろっていません（{step.min():g}〜{step.max():g} mm）。抜けた断面があるかもしれません")
+            gap = float(step.mean())
+        elif got[0]["stored"].shape[0] < 2:
+            raise ReadError(f"{path.name}：断面が 1 枚だけです")
+        v = np.concatenate([g["stored"].astype(np.float32) * g["slope"] + g["intercept"] for g in got]).astype(np.float32)
+        miss = np.concatenate([np.zeros(g["stored"].shape, bool) if g["padding"][0] is None else (g["stored"] >= min(q for q in g["padding"] if q is not None))
+                               & (g["stored"] <= max(q for q in g["padding"] if q is not None)) for g in got])
+        flat = got[0]["spacing"]
+        out = Volume(v, (gap, *flat) if gap and flat else None, got[0]["unit"], miss if miss.any() else None, notes=notes)
+    if spacing is not None:
+        out.spacing = tuple(float(q) for q in np.broadcast_to(spacing, 3))
+    out.name = path.name
+    return out
+
+
+def shift(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, float]:
+    """(b の場所 + ずれ = a の場所, 誤差 px)。立体は、まだ平行のずれだけ（回りと拡大は合わせない）。"""
+    if a.shape != b.shape:
+        raise ReadError(f"立体の大きさが違います（{a.shape} と {b.shape}）")
+    w = 1.
+    for k, n in enumerate(a.shape):
+        w = w * np.hanning(n + 2)[1:-1].reshape([-1 if j == k else 1 for j in range(3)])
+    p, q = (np.float32((v - np.median(v)) * w) for v in (a, b))
+    c = np.fft.rfftn(p) * np.conj(np.fft.rfftn(q))
+    r = np.fft.irfftn(c / (np.abs(c) + 1e-3 * np.abs(c).max() + 1e-30), a.shape, axes=(0, 1, 2))
+    top = np.unravel_index(int(r.argmax()), r.shape)
+    s = np.float64([t - n if t > n / 2 else t for t, n in zip(top, a.shape)])
+    if (np.abs(s) > .5 * np.float64(a.shape)).any() or not np.ptp(a) or not np.ptp(b):
+        return np.zeros(3), np.inf
+    from scipy import ndimage
+    g = ndimage.gaussian_filter(a, 1.)
+    h = ndimage.gaussian_filter(b, 1.)
+    err = np.inf
+    for turn in range(25):
+        m = ndimage.shift(g, -s, order=3, mode="nearest")
+        cut = tuple(slice(int(np.ceil(abs(t))) + 2, n - int(np.ceil(abs(t))) - 2) for t, n in zip(s, a.shape))
+        if min(c.stop - c.start for c in cut) < 4:
+            return np.zeros(3), np.inf
+        J = np.stack([d[cut].ravel() for d in np.gradient(m)] + [m[cut].ravel(), np.ones(m[cut].size)], 1).astype(np.float64)
+        t = h[cut].ravel().astype(np.float64)
+        base = np.linalg.lstsq(J[:, 3:], t, rcond=None)[0]
+        e = t - J[:, 3:] @ base
+        sd = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-9
+        slack = max(.1, .6 ** turn)                                                       # px：縁のずれを、どこまで「まだ合っていないだけ」とみなすか
+        wt = 1 / (1 + e * e / (9 * sd * sd + (3 * slack * base[0]) ** 2 * (J[:, :3] ** 2).sum(1))) ** 2     # 変わった所には、引っぱられない
+        K = np.column_stack([J[:, :3] * base[0], J[:, 3:]])
+        A = (K * wt[:, None]).T @ K
+        inv = np.linalg.pinv(A)
+        d = inv @ ((K * wt[:, None]).T @ e)
+        s = s + d[:3]
+        err = 6 * float(np.sqrt(np.trace(inv[:3, :3]) * (wt * e * e).sum() / wt.sum()))    # 雑音のつながりの分を見こむ
+        if slack == .1 and np.abs(d[:3]).max() < .002:
+            break
+    return s, err

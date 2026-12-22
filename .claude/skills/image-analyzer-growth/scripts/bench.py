@@ -15,9 +15,18 @@ seed 1 は作る時に使ってよい組。seed 1001 以上は「合格の判定
   ct       12 bit の値を 16 bit の入れ物に入れた物。0 = -1024 HU。丸い病変が少し明るい
   surface  8 bit。ざらついた面に、細いひび
   cel      8 bit。平らな色と線の絵。色の違う斑点（元のソフトの得意な所。比べる相手）
+  photon   16 bit。光の粒の数。明るい所ほど雑音が大きい（蛍光・天体・線量の少ない撮影）
+  thermal  32 bit 小数の TIFF。℃、負の値と、読めなかった所（NaN）がある
+  colour   8 bit の色。明るさは同じで、色合いだけが違う傷（病理の染め・作物・印刷）
+  weave    8 bit。くり返しの目（布・網・加工の跡）。雑音がとなりとつながっている
+後ろの四つは、半分の組で、置き直しのずれと別に、照明（露出）も変わる。
 傷の強さ cnr = 傷とまわりの差 ÷ 雑音の標準偏差。大きさ size = 直径（ひびは長さ）px。
 """
 from __future__ import annotations
+
+import os
+for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):       # 組ごとに並べて走らせるので、一つずつは 1 本で
+    os.environ.setdefault(_k, "1")
 
 import argparse
 import importlib.util
@@ -30,7 +39,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-FIELDS = ("xray", "ct", "surface", "cel")
+FIELDS = ("xray", "ct", "surface", "cel", "photon", "thermal", "colour", "weave")       # 足す時は後ろへ（前の素材が変わらないように）
 PAIRS, CLEAN, PER = 16, 6, 5          # 傷のある組、傷の無い組、1 枚の傷の数：分野ごとに 80 個（当たり外れの POD は 60 個以上が目安）
 SIDE = 512
 CNR = (1.0, 60.0)                     # 強さは対数で均等に振る
@@ -112,6 +121,80 @@ def _plant(field, base, sigma, sign, rng):
     return base + add, truth
 
 
+def _noisy(field, scene, sigma, rng):
+    if field == "photon":
+        return rng.poisson(np.clip(scene, 0, None)).astype(np.float32)
+    if field == "colour":
+        return scene + np.dstack([_noise(rng, sigma) for _ in range(3)])
+    return scene + _noise(rng, sigma, 1.6 if field == "weave" else .7)
+
+
+def _general(field, i, rng):
+    """後ろの四つの分野：(基準, 調べる絵, 傷, ずれがあるか)"""
+    y, x = np.mgrid[:SIDE, :SIDE].astype(np.float32)
+    sigma, way = 3., np.float32([1.])
+    if field == "photon":
+        s = 40 + 200 * np.exp(-((x - 180) ** 2 + (y - 300) ** 2) / 2 / 120 ** 2)
+        for _ in range(45):
+            s += rng.uniform(100, 1500) * np.exp(-((x - rng.uniform(0, SIDE)) ** 2 + (y - rng.uniform(0, SIDE)) ** 2) / 2 / rng.uniform(1.8, 6) ** 2)
+        kind, top = np.uint16, 65535
+    elif field == "thermal":
+        sigma, kind, top = .08, np.float32, 500.
+        s = -4 + 14 * np.exp(-((x - 300) ** 2 + (y - 220) ** 2) / 2 / 160 ** 2)
+        for _ in range(8):
+            a = rng.integers(20, SIDE - 90, 2)
+            cv2.rectangle(s, tuple(int(v) for v in a), tuple(int(v) for v in a + rng.integers(20, 70, 2)), float(rng.uniform(-8, 18)), -1)
+        s = cv2.GaussianBlur(s, (0, 0), 1.2)
+    elif field == "colour":
+        kind, top = np.uint8, 255
+        s = np.full((SIDE, SIDE, 3), (205., 170., 215.), np.float32)
+        for _ in range(140):
+            c = tuple(int(v) for v in rng.integers(0, SIDE, 2))
+            cv2.circle(s, c, int(rng.integers(3, 9)), (float(rng.integers(120, 160)), float(rng.integers(60, 100)), float(rng.integers(100, 150))), -1, cv2.LINE_AA)
+        s = cv2.GaussianBlur(s, (0, 0), .8)
+        way = np.float32([-.35, -.4637, 1.])                  # 青・緑・赤。明るさ（.114・.587・.299）の合計は 0
+    else:
+        kind, top = np.uint8, 255
+        s = 130 + 22 * np.sin(2 * np.pi * (x + .05 * y) / 11.3) * np.sin(2 * np.pi * (y - .04 * x) / 9.1) + 12 * cv2.GaussianBlur(rng.normal(0, 1, (SIDE, SIDE)).astype(np.float32), (0, 0), 25) * 25
+    here, truth, sign = s.copy(), [], (1 if field in ("photon", "colour") else int(rng.choice([-1, 1])))
+    for _ in range(400):
+        if i >= PAIRS or len(truth) == PER:
+            break
+        size, cnr = float(rng.uniform(4, 18)), float(np.exp(rng.uniform(*np.log(CNR))))
+        px, py = (float(v) for v in rng.uniform(26, SIDE - 26, 2))
+        if any(np.hypot(px - t["at"][0], py - t["at"][1]) < 70 for t in truth):
+            continue
+        m = np.zeros((SIDE, SIDE), np.float32)
+        cv2.circle(m, (int(px * 16), int(py * 16)), int(size * 8), 1., -1, cv2.LINE_AA, 4)
+        on = m > .3
+        near = float(np.sqrt(np.median(s[on]))) if field == "photon" else sigma
+        if field in ("colour", "weave"):                     # 8 bit の端に当たらない強さまで
+            cnr = min(cnr, 14. if field == "colour" else 28.)
+        here = here + sign * cnr * near * (m[..., None] * way if field == "colour" else m)
+        ys, xs = np.nonzero(on)
+        truth.append({"at": [round(px, 2), round(py, 2)], "size": round(size, 2), "cnr": round(cnr, 3), "add": round(sign * cnr * near, 4),
+                      "box": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1]})
+    ref, moved = s, i % 2 == 1
+    if moved:
+        M = cv2.getRotationMatrix2D((SIDE / 2, SIDE / 2), float(rng.uniform(-.6, .6)), 1.)
+        M[:, 2] += rng.uniform(-4, 4, 2)
+        ref = cv2.warpAffine(ref, M, (SIDE, SIDE), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    if i % 4 >= 2:                                           # 照明・露出・室温が変わる
+        k = rng.uniform(.88, 1.1) * (1 + rng.uniform(-.05, .05) * (x / SIDE - .5))
+        ref = ref + rng.uniform(-2, 2) if field == "thermal" else ref * (k[..., None] if field == "colour" else k)
+    out = []
+    for scene in (ref, here):
+        pic = _noisy(field, scene, sigma, rng)
+        pic = np.clip(np.rint(pic), 0, top).astype(kind) if kind != np.float32 else pic.astype(np.float32)
+        if field == "thermal":                               # 読めなかった所。傷の上には置かない
+            for _ in range(3):
+                a = rng.integers(0, SIDE - 30, 2)
+                if all(np.hypot(a[0] + 12 - t["at"][0], a[1] + 12 - t["at"][1]) > 45 for t in truth):
+                    pic[a[1]:a[1] + 24, a[0]:a[0] + 24] = np.nan
+        out.append(pic)
+    return *out, truth, moved
+
+
 def make(out: Path, seed: int, fields) -> None:
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} は空ではありません。新しいフォルダにしてください（前の素材を残すため）")
@@ -120,6 +203,14 @@ def make(out: Path, seed: int, fields) -> None:
     for f in fields:
         for i in range(PAIRS + CLEAN):
             rng = np.random.default_rng([seed, FIELDS.index(f), i])
+            if FIELDS.index(f) >= 4:
+                ref, test, truth, moved = _general(f, i, rng)
+                end = "tif" if ref.dtype == np.float32 else "png"
+                names = [f"{f}_{i:02d}_{tag}.{end}" for tag in ("ref", "test")]
+                for n, pic in zip(names, (ref, test)):
+                    cv2.imencode("." + end, pic)[1].tofile(str(out / n))
+                rows.append({"field": f, "no": i, "ref": names[0], "test": names[1], "moved": moved, "truth": truth})
+                continue
             base, sigma, kind, top, sign = _scene(f, rng)
             with_it, truth = _plant(f, base, sigma, sign, rng) if i < PAIRS else (base, [])
             moved = i % 2 == 1                               # 半分は、置き直した時のずれ・回りが入る
@@ -197,8 +288,9 @@ def pod(cnr, hit, tries=400):
     return ok(c), ok(top)
 
 
-def run(folder: Path, spec: str, out: Path | None) -> dict:
+def run(folder: Path, spec: str, out: Path | None, fields=None) -> dict:
     data = json.loads((folder / "truth.json").read_text(encoding="utf-8"))
+    data["rows"] = [r for r in data["rows"] if not fields or r["field"] in fields]
     truth = {(r["field"], r["no"]): r["truth"] for r in data["rows"]}
     with ProcessPoolExecutor() as pool:
         rows = list(pool.map(_one, [(spec, str(folder), r) for r in data["rows"]]))
@@ -253,7 +345,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="do", required=True)
     q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(FIELDS))
-    q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path)
+    q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path); q.add_argument("--fields", help="この分野だけ（コンマ区切り）")
     q = s.add_parser("check"); q.add_argument("old", type=Path); q.add_argument("new", type=Path)
     a = p.parse_args()
     if a.do == "make":
@@ -262,6 +354,6 @@ if __name__ == "__main__":
             raise SystemExit(f"無い分野：{bad}（{'・'.join(FIELDS)}）")
         make(a.folder, a.seed, fields)
     elif a.do == "run":
-        run(a.folder, a.detector, a.out)
+        run(a.folder, a.detector, a.out, a.fields and a.fields.split(","))
     else:
         sys.exit(check(a.old, a.new))

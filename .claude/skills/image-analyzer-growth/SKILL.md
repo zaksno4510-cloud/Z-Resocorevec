@@ -21,12 +21,12 @@ description: Z-Resocorevec（汎用の画像解析機）の精度を上げる・
 
 ## 測る
 
-必要な物は numpy・scipy・opencv-python-headless。全分野で 1 回 10 秒ほど。
+必要な物は numpy・scipy・opencv-python-headless。素材は 8 分野（X線・CT・外観・平らな色・光子の少ない絵・温度・色・織物）で、位置と明るさのずれ、雑音の違いも入れてある。classic は全分野で 1 回 10 秒ほど、`zreso` は 1〜2 分。`--fields xray,ct` で分野を絞れる。
 
 ```bash
 python scripts/bench.py make 素材_1 --seed 1
 python scripts/bench.py run 素材_1 --detector scripts/classic.py:detect -o 前.json
-python scripts/bench.py run 素材_1 --detector 新しい部品.py:detect -o 今.json
+python scripts/bench.py run 素材_1 --detector scripts/engine.py:detect -o 今.json   # 今の zreso
 python scripts/bench.py check 前.json 今.json
 ```
 
@@ -40,6 +40,9 @@ python scripts/bench.py check 前.json 今.json
 合成の素材は、雑音が素直なぶん古典の方法に有利に出る。**合成での合格は「本物で試してよい」の意味**で、現場で使えるという意味ではない。本物の素材での測り方と指標の選び方は [references/metrics.md](references/metrics.md)。
 
 ## 崩さない決まり
+
+- **コードは自分で書く**：人の技術は考え方の参考まで。他のライブラリは、土台（numpy・scipy・OpenCV）と、試験の答え合わせだけに使う（持ち主の方針、2026-12-22）。
+- **特定の分野の都合を芯に入れない**：分野ごとの違いは `zreso/fields/*.json` に書く。
 
 - **元の値を最後まで持つ**：16 bit・小数・HU を 8 bit に落とすのは、人に見せる絵を作る時だけ。落とすと弱い傷は消え、後のどの部品でも戻せない。
 - **値の意味を絵ごとに変えない**：最大値で割ると、明るい点が一つ入っただけで同じ値が別の値になる。

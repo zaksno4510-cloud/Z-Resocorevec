@@ -1,0 +1,148 @@
+"""答えを、人が見る絵と文にする。8 bit に落とすのは、ここだけ。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+MARK = {"増えた": (60, 170, 60), "消えた": (60, 60, 220), "変わった": (0, 140, 240), "動いた（元の所）": (200, 130, 40), "動いた（来た所）": (200, 130, 40)}     # 青緑赤
+
+
+def save(path, picture) -> None:
+    path = Path(path)
+    ok, data = cv2.imencode(path.suffix or ".png", picture)
+    if not ok:
+        raise ValueError(f"{path.name} に書けません")
+    data.tofile(path)                                        # 日本語の名前でも書ける
+
+
+def look(v: np.ndarray, lo=None, hi=None, inverted=False) -> np.ndarray:
+    """値を、見える明るさに。両端 0.5 % は切る。"""
+    v = np.asarray(v, np.float32)
+    v = v[..., :3] if v.ndim == 3 and v.shape[2] >= 3 else v[..., 0] if v.ndim == 3 else v
+    good = v[np.isfinite(v)]
+    if lo is None:
+        lo, hi = np.percentile(good, (.5, 99.5)) if good.size else (0, 1)
+        if hi <= lo:
+            lo, hi = float(good.min()) if good.size else 0, float(good.max()) if good.size else 1
+    g = np.clip((np.nan_to_num(v, nan=float(lo)) - lo) / max(hi - lo, 1e-9) * 255, 0, 255).astype(np.uint8)
+    g = 255 - g if inverted else g
+    return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR) if g.ndim == 2 else g[..., ::-1].copy()
+
+
+def _number(img, no, x, y, colour):
+    size = max(.5, img.shape[1] / 900)
+    y = max(int(14 * size / .5), y)
+    cv2.putText(img, str(no), (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, (255, 255, 255), max(2, int(4 * size)), cv2.LINE_AA)
+    cv2.putText(img, str(no), (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, colour, 1, cv2.LINE_AA)
+
+
+def changes_picture(got: dict, test) -> np.ndarray:
+    """左：基準（重ねた後）　右：調べる絵。印の番号は、文の番号と同じ。灰の斜線は、比べていない所。"""
+    v = np.nan_to_num(test.values, nan=0.)
+    pics = []
+    a, see = got["_"].get("ref"), got["_"].get("see")
+    lo, hi = (np.percentile(v[see] if see is not None and see.any() else v, (.5, 99.5)))
+    hi = hi if hi > lo else lo + 1
+    for one in ([a] if a is not None else []) + [v]:
+        img = look(one, lo, hi, test.inverted)
+        if see is not None:
+            y, x = np.indices(see.shape)
+            blind = ~see | got["_"].get("blind", False)
+            img[blind & ((x + y) % 8 < 2)] = (150, 150, 150)
+        for c in got["changes"]:
+            x, y, w, h = c["box"]
+            cv2.rectangle(img, (x - 4, y - 4), (x + w + 3, y + h + 3), MARK[c["kind"]], max(1, img.shape[1] // 700), cv2.LINE_AA)
+            _number(img, c["no"], x - 4, y - 7, MARK[c["kind"]])
+        pics.append(img)
+    return cv2.copyMakeBorder(pics[0], 0, 0, 0, 0, cv2.BORDER_CONSTANT) if len(pics) == 1 else np.hstack([pics[0], np.full((v.shape[0], 8, 3), 255, np.uint8), pics[1]])
+
+
+def colour_of(n: int) -> tuple:
+    """番号の色。番号から計算するので、同じ番号はいつも同じ色。"""
+    h = (n * 0.61803398875) % 1
+    c = cv2.cvtColor(np.uint8([[[int(h * 179), 170, 235]]]), cv2.COLOR_HSV2BGR)[0, 0]
+    return tuple(int(q) for q in c)
+
+
+def things_picture(v: np.ndarray, lab: np.ndarray, inverted=False, skip: set = frozenset()) -> np.ndarray:
+    """物の番号を色で重ねる。立体は、物の一番多い断面。"""
+    if v.ndim == 3:
+        own = np.where(np.isin(lab, list(skip)), 0, lab) if skip else lab
+        k = int((own > 0).sum((1, 2)).argmax())
+        v, lab = v[k], lab[k]
+    img = look(v, inverted=inverted).astype(np.float32)
+    for n in np.unique(lab):
+        if n == 0 or n in skip:
+            continue
+        m = lab == n
+        img[m] = .6 * img[m] + .4 * np.float32(colour_of(int(n)))
+    img = img.astype(np.uint8)
+    for n in np.unique(lab):
+        if n and n not in skip:
+            y, x = np.nonzero(lab == n)
+            _number(img, int(n), int(x.mean()) - 4, int(y.mean()) + 4, (30, 30, 30))
+    return img
+
+
+def say_changes(got: dict) -> str:
+    unit = f" {got['unit']}" if got.get("unit") else ""
+    out = [f"答え：{got['verdict']}" + (f"（{got['why']}）" if got.get("why") else f"（{len(got['changes'])} か所）" if got["changes"] else "")]
+    p = got.get("place")
+    if p:
+        out.append(f"位置：{p['how']}" + (f"（ずれ {p['shift'][0]:g}, {p['shift'][1]:g} px・回り {p['turn']:g} 度・大きさ {p['size']:g} 倍・誤差 {p['error_px']} px）" if p["how"] == "重ねた" else ""))
+    if got.get("light"):
+        out.append("明るさ：基準を " + "、".join(f"{t['times']:g} 倍・真ん中で {t['plus']:+g}{unit}" for t in got["light"]) + " に直して比べた")
+    for c in got["changes"]:
+        d = c["difference"]
+        d = f"{d:+g}{unit}" if not isinstance(d, list) else "色ごとに " + "・".join(f"{q:+g}" for q in d)
+        size = f"{c['px']} px" + (f"（{c['mm2']:g} mm²）" if "mm2" in c else "")
+        more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
+        out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g})　{size}　差 {d}　確かさ しきい値の {np.sqrt(c['strength']):.1f} 倍")
+    if got.get("small"):
+        out.append(f"  ほかに、決まりより小さい差が {got['small']} か所（数えていない）")
+    if got.get("more"):
+        out.append("  まだ残りがある（多過ぎるので途中で止めた）")
+    if got.get("limit"):
+        out.append("この絵で 9 割見つかる見こみの、一番弱い差：" + "、".join(f"直径 {r['diameter_px']:g} px" + (f"（{r['diameter_mm']:g} mm）" if "diameter_mm" in r else "") + f" なら {r['least_difference']:g}{unit}" for r in got["limit"]))
+    if got.get("seen", 1) < .9999:
+        out.append(f"比べたのは、絵の {got['seen']:.1%}。残りは見ていない")
+    if got.get("clipped"):
+        out.append(f"両方とも振り切れていて、違いが分からない所：{got['clipped']:.1%}")
+    return "\n".join(out + [f"注意：{n}" for n in got["notes"]])
+
+
+def _size(r, dim):
+    if r["edge"]:
+        return "絵の端にかかる（背景など。大きさは分からない）"
+    if "diameter_mm" in r:
+        return f"直径 {r['diameter_mm']:g} mm 相当"
+    return f"直径 {r['diameter']:g} ± {r['diameter_error']:.2g} px 相当"
+
+
+def say_things(rows: list, left: int, dim: int, unit: str | None) -> str:
+    out = [f"物：{len(rows)} 個" + (f"（ほかに {left} 個は小さい・多いので測っていない）" if left else "")]
+    for r in rows:
+        place = ", ".join(f"{c:.1f}" for c in r["at"][::-1])
+        out.append(f"  {r['no']}. 場所 ({place})　{_size(r, dim)}　値 {r['value']:g}{' ' + unit if unit else ''}" + (f"　※{'・'.join(r['notes'])}" if r["notes"] else ""))
+    return "\n".join(out)
+
+
+def say_ledger(book: dict) -> str:
+    out = []
+    for t in book["times"][1:]:
+        p, k = t["place"], t["light"]
+        out.append(f"{t['time']}：位置 {p['how']}（ずれ {', '.join(f'{q:g}' for q in p['shift'])} px）・明るさ {k['times']:g} 倍 {k['plus']:+g}・物 {t['things']} 個")
+    for e in book["things"]:
+        out.append(f"番号 {e['no']}（{e['state']}）　{_size(e['rows'][-1], book['dimensions'])}")
+        for x in e["events"]:
+            line = f"    {x['time']}：" + "・".join(x["say"])
+            b = x.get("from_before")
+            if b:
+                more = ([f"大きさ {b['size'][0]:+.2f} ± {b['size'][1]:.2f} %"] if b["size"][0] is not None else []) + ([f"動き {b['move_length'][0]:.2f} ± {b['move_length'][1]:.2f} px"] if b["move_length"][0] is not None else [])
+                line += "　" + "、".join(more + [f"値 {b['value'][0]:+g} ± {b['value'][1]:g}"])
+                if x["say_from_first"] != x["say"]:
+                    line += "　／最初からは " + "・".join(x["say_from_first"])
+            out.append(line)
+    return "\n".join(out + [f"注意：{n}" for n in book["notes"]])

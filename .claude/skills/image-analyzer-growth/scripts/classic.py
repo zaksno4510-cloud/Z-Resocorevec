@@ -18,7 +18,8 @@ def _read(path):
     a = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_UNCHANGED)      # imread は Windows で日本語のフォルダを開けない
     if a is None:
         raise ValueError(f"{path} を読めません")
-    return (a if a.ndim == 2 else cv2.cvtColor(a[..., :3], cv2.COLOR_BGR2GRAY)).astype(np.float32)
+    a = (a if a.ndim == 2 else cv2.cvtColor(a[..., :3], cv2.COLOR_BGR2GRAY)).astype(np.float32)
+    return np.where(np.isnan(a), np.nanmedian(a), a) if np.isnan(a).any() else a
 
 
 def _align(ref, test):
