@@ -1,0 +1,119 @@
+"""正常の台帳：同じ物を同じ撮り方で撮った何枚かから、場所の番号ごとに「ふだんの値」と「ふだんの揺れ」を覚える。
+
+一枚を基準にすると、その一枚の雑音とその日の姿勢まで基準になる。何枚かの平均なら雑音が減り、
+呼吸や置き方で毎回揺れる所（輪郭など）は「揺れる所」と分かるので、そこだけ甘く、動かない所はきびしく見られる。
+
+覚えるのは、場所ごとの 平均・揺れ・枚数 だけ。となりとの関係や、境までの距離は、要る時に計算で出す。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+from scipy import ndimage
+
+from . import align as AL
+from .compare import CompareError, _match_light, _prepare
+from .read import Picture, ReadError
+
+ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
+FEW = 5                      # これより少ないと、場所ごとの揺れは当てにしにくい
+
+
+def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Picture:
+    """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。"""
+    if len(pictures) < 2:
+        raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
+    raw = [_prepare(p) for p in pictures]
+    if len({v.shape for v, _ in raw}) > 1:
+        raise CompareError("正常の絵の大きさか、色の持ち方がそろっていません")
+    if len({p.unit for p in pictures if p.unit}) > 1:
+        raise CompareError("正常の絵の、値の単位がそろっていません")
+    if any(p.colours == "色と透け" for p in pictures):
+        raise CompareError("透けのある絵は、正常の台帳にまだ使えません")
+    shape, notes = raw[0][0].shape, []
+    aim, off = raw[0]
+    stack = []
+    for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
+        if k:
+            laid = AL.align(v, aim, m, off)
+            if bend:
+                laid = AL.bend(v, aim, m, off, laid)
+            if laid.how == "確かめられない":
+                raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
+            v, m = AL.lay(v, m, laid, shape[:2])
+            v = v if v.ndim == 3 else v[..., None]
+            if light == "fit":
+                v = np.dstack([_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), ~(m | off))[0] for c in range(shape[2])])
+        stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
+    aim, spread, count, odd = _sum_up(np.stack(stack))
+    off = count < max(2, len(raw) // 2)
+    aim = np.where(off[..., None], 0, aim)
+    for k, o in enumerate(odd):
+        lab, n = ndimage.label(ndimage.binary_opening(o))
+        big = [s for s, c in zip(ndimage.find_objects(lab), np.bincount(lab.ravel())[1:]) if c >= 9]
+        if big:
+            s = big[0]
+            notes.append(f"正常の {k + 1} 枚目（{pictures[k].name}）に、ほかと違う所が {len(big)} か所（一つは ({(s[1].start + s[1].stop) // 2}, {(s[0].start + s[0].stop) // 2}) あたり）。傷のある絵が混ざっていないか見てください。そこは使っていません")
+    if len(raw) < FEW:
+        notes.append(f"正常が {len(raw)} 枚と少ないので、場所ごとの揺れはまだ粗い")
+    first = pictures[0]
+    out = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=next((p.unit for p in pictures if p.unit), None), spacing=first.spacing, missing=off if off.any() else None,
+                  colours=first.colours, inverted=first.inverted, name=f"正常 {len(raw)} 枚", notes=notes)
+    out.spread, out.count = np.where(off[..., None], 0, spread).astype(np.float32), len(raw)
+    return out
+
+
+def _sum_up(S: np.ndarray):
+    """場所ごとの (平均, 揺れ, 枚数, 絵ごとの外れた所)"""
+    n = np.isfinite(S[..., 0]).sum(0)
+    odd = np.zeros(S.shape[:3], bool)
+    with np.errstate(all="ignore"):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")                   # 一枚も無い場所
+            if len(S) >= 4:                                   # 外れた値が混ざっても、真ん中の値は動かない
+                mid = np.nanmedian(S, 0)
+                near = 1.4826 * np.nanmedian(np.abs(S - mid), 0)
+                near = np.maximum(cv2.GaussianBlur(np.nan_to_num(near), (0, 0), 2.).reshape(near.shape), 1e-6 * float(np.nanmax(np.abs(mid))) + 1e-12)
+                odd = (np.abs(S - mid) > ODD * near).any(-1)
+                S = np.where(odd[..., None], np.nan, S)
+            mean, sd = np.nanmean(S, 0), np.nanstd(S, 0, ddof=1)
+    return np.nan_to_num(mean), np.nan_to_num(sd), n, odd
+
+
+def save(p: Picture, path) -> None:
+    with open(path, "wb") as f:
+        np.savez_compressed(f, kind="zreso-normal-1", mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
+                            spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
+
+
+def load(path) -> Picture:
+    path = Path(path)
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            if str(z["kind"]) != "zreso-normal-1":
+                raise KeyError
+            miss = z["missing"]
+            p = Picture(z["mean"], unit=str(z["unit"]) or None, spacing=tuple(z["spacing"].tolist()) or None, missing=miss if miss.any() else None, colours=str(z["colours"]),
+                        inverted=bool(z["inverted"]), name=path.name, notes=[str(n) for n in z["notes"]])
+            p.spread, p.count = z["spread"], int(z["count"])
+            return p
+    except (OSError, ValueError, KeyError, EOFError) as error:
+        raise ReadError(f"{path.name}：正常の台帳として読めません") from error
+
+
+def unrest(mean: np.ndarray, spread: np.ndarray, use: np.ndarray) -> np.ndarray:
+    """その場所が、同じ明るさのほかの場所より、どれだけ余分に揺れるか（値の単位）。1 色分。"""
+    v = cv2.GaussianBlur(spread.astype(np.float32) ** 2, (0, 0), 1.5)              # 枚数が少ないので、近くの画素と合わせて測る
+    m = cv2.GaussianBlur(mean.astype(np.float32), (0, 0), 1.)
+    at = np.flatnonzero(use)
+    edges = np.unique(np.quantile(m.ravel()[at], np.linspace(0, 1, 25)))
+    if len(edges) < 3:
+        usual = np.full(m.shape, np.median(v.ravel()[at]))
+    else:
+        k = np.clip(np.searchsorted(edges, m.ravel()[at], "right") - 1, 0, len(edges) - 2)
+        mids = .5 * (edges[1:] + edges[:-1])
+        usual = np.interp(m, mids, ndimage.median(v.ravel()[at], k, np.arange(len(mids))))
+    return np.sqrt(np.maximum(v - 1.3 * usual, 0)).astype(np.float32)

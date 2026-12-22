@@ -6,7 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-MARK = {"増えた": (60, 170, 60), "消えた": (60, 60, 220), "変わった": (0, 140, 240), "動いた（元の所）": (200, 130, 40), "動いた（来た所）": (200, 130, 40)}     # 青緑赤
+RED, BLUE, YELLOW, PURPLE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (150, 140, 110), (120, 190, 205)          # 青緑赤
+MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE}
 
 
 def save(path, picture) -> None:
@@ -59,6 +60,31 @@ def changes_picture(got: dict, test) -> np.ndarray:
     return cv2.copyMakeBorder(pics[0], 0, 0, 0, 0, cv2.BORDER_CONSTANT) if len(pics) == 1 else np.hstack([pics[0], np.full((v.shape[0], 8, 3), 255, np.uint8), pics[1]])
 
 
+def colour_picture(got: dict, test) -> np.ndarray:
+    """調べる絵を灰にして、違う所に色を付ける。赤：増えた　青：消えた　黄：場所や形が変わった　紫：濃さや色が変わった　水色がかった灰：ふだんの揺れの範囲　薄い黄：なだらかなずれを直したら合った所。
+    濃い色と番号は「確か」、薄い色と丸は「候補」（人が見て決める所）。斜線は、比べていない所。"""
+    grey = look(np.nan_to_num(test.values, nan=0.), inverted=test.inverted)
+    img = cv2.cvtColor(cv2.cvtColor(grey, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32)
+    marks, see = got["_"].get("marks"), got["_"].get("see")
+    if marks is not None:
+        img[got["_"]["usual"]] = .65 * img[got["_"]["usual"]] + .35 * np.float32(USUAL)
+        img[got["_"]["eased"]] = .6 * img[got["_"]["eased"]] + .4 * np.float32(EASED)
+        for c, a in [(c, .75) for c in got["changes"]] + [(c, .4) for c in got["maybe"]]:
+            at = marks == c["no"]
+            img[at] = (1 - a) * img[at] + a * np.float32(MARK[c["kind"]])
+    img = img.astype(np.uint8)
+    if see is not None:
+        y, x = np.indices(see.shape)
+        img[(~see | got["_"].get("blind", False)) & ((x + y) % 8 < 2)] = (150, 150, 150)
+    for c in got["changes"]:
+        x, y, w, h = c["box"]
+        _number(img, c["no"], x + w + 3, y + h // 2 + 4, (30, 30, 30))
+    for c in got.get("maybe", []):
+        x, y, w, h = c["box"]
+        cv2.circle(img, (x + w // 2, y + h // 2), max(w, h) // 2 + 7, MARK[c["kind"]], 1, cv2.LINE_AA)
+    return img
+
+
 def colour_of(n: int) -> tuple:
     """番号の色。番号から計算するので、同じ番号はいつも同じ色。"""
     h = (n * 0.61803398875) % 1
@@ -92,6 +118,9 @@ def say_changes(got: dict) -> str:
     p = got.get("place")
     if p:
         out.append(f"位置：{p['how']}" + (f"（ずれ {p['shift'][0]:g}, {p['shift'][1]:g} px・回り {p['turn']:g} 度・大きさ {p['size']:g} 倍・誤差 {p['error_px']} px）" if p["how"] == "重ねた" else ""))
+    if p and p.get("bend_px"):
+        far = [e for e in got.get("eased", []) if e["px"] >= 30]
+        out.append(f"なだらかなずれ（呼吸・置き方など）：最大 {p['bend_px']:g} px を直して比べた" + (f"。直したら合った所 {len(far)} か所は「ずれを直したら合った所」（薄い黄）として残してある" if far else ""))
     if got.get("light"):
         out.append("明るさ：基準を " + "、".join(f"{t['times']:g} 倍・真ん中で {t['plus']:+g}{unit}" for t in got["light"]) + " に直して比べた")
     for c in got["changes"]:
@@ -99,7 +128,9 @@ def say_changes(got: dict) -> str:
         d = f"{d:+g}{unit}" if not isinstance(d, list) else "色ごとに " + "・".join(f"{q:+g}" for q in d)
         size = f"{c['px']} px" + (f"（{c['mm2']:g} mm²）" if "mm2" in c else "")
         more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
-        out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g})　{size}　差 {d}　確かさ しきい値の {np.sqrt(c['strength']):.1f} 倍")
+        out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
+    if got.get("maybe"):
+        out.append(f"候補（弱くて言い切れない。人が見て決める所）：{len(got['maybe'])} か所　" + "　".join(f"({m['at'][0]:g}, {m['at'][1]:g})" for m in got["maybe"][:12]) + ("　…" if len(got["maybe"]) > 12 else ""))
     if got.get("small"):
         out.append(f"  ほかに、決まりより小さい差が {got['small']} か所（数えていない）")
     if got.get("more"):

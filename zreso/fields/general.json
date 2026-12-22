@@ -2,6 +2,7 @@
   "name": "general",
   "about": "どの分野でも使える出発点。しきい値は、その絵の雑音と「余計な知らせを何回まで許すか」から決まる",
   "false_per_picture": 0.05,
+  "maybe_per_picture": 1.0,
   "least": null,
   "light": "fit",
   "least_px": 1,

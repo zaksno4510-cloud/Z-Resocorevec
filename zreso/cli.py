@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, compare as C, ledger as L, report as R
+from . import __version__, compare as C, ledger as L, normal as N, report as R, view as V
 from .read import ReadError, read
 from .volume import read as read_volume
 
@@ -32,7 +32,7 @@ def rules(name: str) -> C.Rules:
     if odd:
         raise ReadError(f"{path.name}：知らない決まりがあります（{'・'.join(odd)}）")
     got = C.Rules(**{k: v for k, v in raw.items() if k in known})
-    if got.light not in ("fit", "keep") or not 0 < got.false_per_picture <= 10 or (got.least is not None and got.least < 0):
+    if got.light not in ("fit", "keep") or not 0 < got.false_per_picture <= 10 or not 0 <= got.maybe_per_picture <= 100 or (got.least is not None and got.least < 0):
         raise ReadError(f"{path.name}：決まりの値が範囲の外です")
     return got
 
@@ -63,16 +63,20 @@ def main(argv=None) -> int:
     top.add_argument("--version", action="version", version=__version__)
     sub = top.add_subparsers(dest="what", required=True)
     c = sub.add_parser("compare", help="二枚の違う所を見つける")
-    c.add_argument("ref", help="基準（前の絵・良品）")
+    c.add_argument("ref", help="基準（前の絵・良品、または normal で作った台帳 .npz）")
     c.add_argument("test", help="調べる絵（今の絵）")
     c.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
     c.add_argument("--leave", help="比べない範囲の絵（黒でない所を比べない。調べる絵と同じ大きさ）")
+    n = sub.add_parser("normal", help="正常な絵を何枚か覚えて、compare の基準（.npz）を作る")
+    n.add_argument("pictures", nargs="+", help="同じ物を、同じ撮り方で撮った正常な絵（5 枚以上がおすすめ）")
+    n.add_argument("-o", "--out", type=Path, required=True, help="書き出す台帳（名前.npz）")
     t = sub.add_parser("things", help="一枚（一つの立体）の中の物に番号を付けて測る")
     t.add_argument("ref")
     f = sub.add_parser("follow", help="古い順に並べて、同じ物を追う（変化の台帳）")
     f.add_argument("pictures", nargs="+")
     for q in (c, t, f):
         q.add_argument("-o", "--out", type=Path, help="答え（JSON）と図を入れるフォルダ")
+    for q in (c, t, f, n):
         q.add_argument("--spacing", type=float, help="画素の間隔 mm（ファイルに無い時）")
         q.add_argument("--unit", help="値の単位（ファイルに無い時）")
         q.add_argument("--page", type=int, help="何枚も入ったファイルの、何枚目か（0 から）")
@@ -82,6 +86,8 @@ def main(argv=None) -> int:
     a = top.parse_args(argv)
 
     def load(path):
+        if a.what == "compare" and str(path).lower().endswith(".npz"):
+            return N.load(path)
         if getattr(a, "solid", False) or Path(path).is_dir():
             v = read_volume(path, a.spacing)
             v.unit = a.unit or v.unit
@@ -89,14 +95,24 @@ def main(argv=None) -> int:
         return read(path, a.page, a.spacing, a.unit)
     try:
         if a.what == "compare":
-            ref, test, leave = read(a.ref, a.page, a.spacing, a.unit), read(a.test, a.page, a.spacing, a.unit), None
+            ref, test, leave = load(a.ref), read(a.test, a.page, a.spacing, a.unit), None
             if a.leave:
                 leave = read(a.leave).stored
                 leave = (leave if leave.ndim == 2 else leave.max(-1)) > 0
             got = C.compare(ref, test, rules(a.field), leave)
             print(R.say_changes(got))
-            _out(a, "比べた答え", got, [("比べた図.png", R.changes_picture(got, test))])
+            _out(a, "比べた答え", got, [("比べた図.png", R.changes_picture(got, test)), ("差の色.png", R.colour_picture(got, test))])
+            if a.out and got["_"].get("marks") is not None:
+                V.save(got, ref, test, a.out / "見る画面.html")
+                print(f"ブラウザで開くと、切り替えて見られる：{a.out / '見る画面.html'}")
             return {"同じ": 0, "違いは見つからない": 0, "違う所がある": 1}.get(got["verdict"], 2)
+        if a.what == "normal":
+            got = N.build([load(p) for p in a.pictures])
+            N.save(got, a.out)
+            print(f"正常 {got.count} 枚を覚えました → {a.out}")
+            for note in got.notes:
+                print(f"注意：{note}")
+            return 0
         if a.what == "things":
             p = load(a.ref)
             got = L.things_in(p, a.apart)

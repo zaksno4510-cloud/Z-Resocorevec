@@ -30,6 +30,17 @@ python scripts/bench.py run 素材_1 --detector scripts/engine.py:detect -o 今.
 python scripts/bench.py check 前.json 今.json
 ```
 
+目的に合わせた素材も作れる：
+
+```bash
+python scripts/bench.py make 素材_無傷 --seed 2 --only-clean 32
+python scripts/bench.py make-normal 素材_正常 --seed 1
+```
+
+`--only-clean` は傷の無い組だけで、余計な知らせを数える（傷のある組だけで数えると、珍しい失敗が見えない）。`make-normal` は、同じ物を何度も撮った組で、毎回ずれ・露出・なだらかな揺れ（呼吸や置き方）が入る。測る関数は `scripts/engine.py` の `detect`・`detect_with_maybe`・`detect_normal`。
+
+揺れや位置のずれを直す変更では、余計が減った事だけで喜ばない。**一つの物だけが動いた・太った組でも必ず測る**。ずれの直しは、本物の変化も一緒に消しうる（実際に一度、4 px 動いた物を黙って消した）。
+
 部品の約束は `関数(基準の絵のパス, 調べる絵のパス) -> [{"box": [x, y, 幅, 高さ]}, …]`。配列でなくパスで渡すのは、読み込みの間違いもいっしょに測るため。
 
 - `c90`：9 割見つかる傷の強さ（傷と雑音の比）。小さいほど良い。`c90/95` はその 95 % 上限で、合否にはこちらを使う。

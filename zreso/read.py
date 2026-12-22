@@ -35,6 +35,8 @@ class Picture:
     inverted: bool = False                   # 見せる時に白黒を逆にする決まりの絵
     name: str = ""
     notes: list = field(default_factory=list)
+    spread: np.ndarray | None = None         # 正常の台帳の時だけ：場所ごとの揺れ（高さ, 幅, 色）と、もとの枚数
+    count: int = 1
 
     @property
     def values(self) -> np.ndarray:

@@ -5,7 +5,10 @@
 三つ目  自信：答えの誤差を、当てはめの残りから出す。手がかりの無い絵では、動かさずに「確かめられない」と言う。
 
 どちらも昔からある考え方（フーリエ・メリン、ルーカス・カナデ）。式から書いた物で、他のコードは使っていない。
-調べる絵は書き換えない。動かすのは基準の方だけ。病変や傷の大きさの変化を消さないよう、部分ごとの引き伸ばしはしない。
+四つ目  ゆるやかなずれ（bend）：呼吸や置き方で、広い範囲がなだらかに 1〜数 px 動いた分だけを直す。直した量は必ず答えに書く。
+
+調べる絵は書き換えない。動かすのは基準の方だけ。病変や傷の大きさの変化を消さないよう、狭い範囲だけの引き伸ばしはしない
+（となりの節 32 px との伸び縮みは 3 % ほどが「ありそう」、6 % を超えると急に重くなる、という重みで解く。一つだけが大きく動いた・太った物は、違いとして残る）。
 """
 from __future__ import annotations
 
@@ -13,7 +16,13 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
+from scipy import sparse
 
+KNOT = 32                # px：ゆるやかなずれを表す、節の間
+STRETCH = 1 / 32         # となりの節との、ありそうな伸び縮み（1 標準偏差）
+LIMIT = .06              # これを超える伸び縮みは「なだらか」と言わない
+FINE = .02               # 値の幅の 2 %：節の間をまっすぐつなぐ粗い表し方なので、雑音がこれより小さくても、これより細かくは信じない
+BENT = .15               # px：これより小さい「ゆるやかなずれ」は、無いとみなす
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
 SLACK = .1               # px
@@ -29,11 +38,13 @@ class Laid:
     how: str                 # そのまま・重ねた・大きさだけ合わせた・確かめられない
     error: float             # px：四隅の、位置の誤差（1 標準偏差）
     agree: float             # -1〜1：重ねた後の、形の似かた
+    bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
 
     @property
     def told(self) -> dict:
         a, b = self.M[0, 0], self.M[1, 0]
-        return {"how": self.how, "shift": [round(float(v), 3) for v in self.M[:, 2]], "size": round(float(np.hypot(a, b)), 5), "turn": round(float(np.degrees(np.arctan2(b, a))), 4),
+        far = {} if self.bend is None else {"bend_px": round(float(np.hypot(self.bend[..., 0], self.bend[..., 1]).max()), 2)}
+        return {**far, "how": self.how, "shift": [round(float(v), 3) for v in self.M[:, 2]], "size": round(float(np.hypot(a, b)), 5), "turn": round(float(np.degrees(np.arctan2(b, a))), 4),
                 "error_px": None if not np.isfinite(self.error) else round(float(self.error), 3), "agree": round(self.agree, 3)}
 
 
@@ -248,14 +259,119 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
 def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.ndarray, np.ndarray]:
     """(調べる絵の場所に置いた基準の値, 見えない所)。「そのまま」なら 1 画素も変えない。"""
     h, w = size
-    if laid.M.shape == (2, 3) and np.array_equal(laid.M, np.eye(2, 3)) and v.shape[:2] == (h, w):
+    if laid.bend is None and laid.M.shape == (2, 3) and np.array_equal(laid.M, np.eye(2, 3)) and v.shape[:2] == (h, w):
         return v, miss
     k = float(np.hypot(laid.M[0, 0], laid.M[1, 0]))
     hole = miss.astype(np.float32)
     fill = np.where(miss[..., None] if v.ndim == 3 else miss, np.nanmedian(v) if not miss.all() else 0, v)
     if k > 1.3:                                              # 小さくなる時は、飛ばす画素が無いように先になます
         fill = cv2.GaussianBlur(fill, (0, 0), .5 * np.sqrt(k * k - 1))
+    if laid.bend is not None:
+        u, v2 = _where(laid, h, w)
+        return (cv2.remap(fill, u, v2, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE),
+                cv2.remap(cv2.dilate(hole, np.ones((3, 3), np.uint8)), u, v2, cv2.INTER_LINEAR, borderValue=1.) > .01)
     flags = cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP
     out = cv2.warpAffine(fill, laid.M, (w, h), flags=flags, borderMode=cv2.BORDER_REPLICATE)
     gone = cv2.warpAffine(cv2.dilate(hole, np.ones((3, 3), np.uint8)), laid.M, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=1.) > .01
     return out, gone
+
+
+def _where(laid: Laid, h: int, w: int):
+    y, x = np.mgrid[:h, :w].astype(np.float32)
+    x, y = x + laid.bend[..., 0], y + laid.bend[..., 1]
+    M = laid.M.astype(np.float32)
+    return M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
+
+
+def _gentle(H, r, d, stiff, knot) -> np.ndarray:
+    """½ sᵀHs − rᵀs ＋（d＋s の伸び縮みの重さ）が一番小さくなる一歩 s。重さは 2 乗、LIMIT を超えると 20 乗で効く。必ず下る分だけ進む。"""
+    n = len(d)
+    ease = 1 / (STRETCH * knot) ** 2
+    far = lambda q: np.hypot(*(stiff @ q).T) / knot / LIMIT                              # noqa: E731
+    cost = lambda s: .5 * s @ H @ s - r @ s + .5 * ease * (LIMIT * knot) ** 2 * float((far(d + s.reshape(2, n).T) ** 2 + far(d + s.reshape(2, n).T) ** 20 / 10).sum())      # noqa: E731
+    s = np.zeros(2 * n)
+    now = cost(s)
+    for _ in range(25):
+        q = d + s.reshape(2, n).T
+        S = ease * (stiff.T @ stiff.multiply((1 + np.minimum(far(q), 4) ** 18)[:, None])).toarray()
+        S = np.block([[S, np.zeros((n, n))], [np.zeros((n, n)), S]])
+        way = np.linalg.solve(H + S + 1e-3 * np.eye(2 * n), r - H @ s - S @ q.T.ravel())
+        t = 1.
+        while t > 1e-3 and cost(s + t * way) > now:
+            t /= 2
+        if t <= 1e-3:
+            break
+        s, was = s + t * way, now
+        now = cost(s)
+        if np.abs(t * way).max() < .005 or was - now < 1e-4 * (abs(now) + 1):
+            break
+    return s.reshape(2, n).T
+
+
+def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, laid: Laid) -> Laid:
+    """全体を重ねた後に残る、ゆるやかなずれを足した Laid。雑音で説明できる分しか合わなければ、何も足さない。
+
+    節ごとのずれ d を、(差 − 明るさの傾き・d)² ÷ 雑音² と、となりの節との差² ÷ ありそうな伸び縮み² の和が一番小さくなるように解く。
+    手がかりの無い所は、まわりに引かれて なだらかにつながる。変わった所は重みを下げるので、傷には引っぱられない。"""
+    if laid.how == "確かめられない":
+        return laid
+    a, b = one_tone(ref, miss_ref), one_tone(test, miss_test)
+    h, w = b.shape
+    soft = cv2.GaussianBlur(b, (0, 0), 1.)
+    skip = max(1, round(max(h, w) / 600))                                               # 大きい絵は、画素をとばして解く
+    xs, ys = (np.arange(skip // 2, n, skip, dtype=np.float32) for n in (w, h))
+    knot = KNOT * skip
+    nx, ny = (max(2, int(np.ceil((n - 1) / knot)) + 1) for n in (w, h))
+    X, Y = (sparse.csr_matrix(np.maximum(0, 1 - np.abs(v[:, None] / knot - np.arange(n)))) for v, n in ((xs, nx), (ys, ny)))
+    P = sparse.kron(Y, X, format="csr")                                                 # 画素 ← 節（四つの節の間を、まっすぐつなぐ）
+    n = nx * ny
+    line = lambda k: sparse.diags([-1., 1.], [0, 1], shape=(k - 1, k))                    # noqa: E731
+    stiff = sparse.vstack([sparse.kron(sparse.eye(ny), line(nx)), sparse.kron(line(ny), sparse.eye(nx))])
+    d = np.zeros((n, 2))
+    now = Laid(laid.M, laid.how, laid.error, laid.agree, np.zeros((h, w, 2), np.float32))
+    pick = np.ix_(ys.astype(int), xs.astype(int))
+    first = s0 = None
+    trust, looked = np.ones(P.shape[0]), 0
+    for turn in range(12):
+        A, gone = lay(a, miss_ref, now, (h, w))
+        A = cv2.GaussianBlur(A, (0, 0), 1.)
+        ok = ~(gone | miss_test)[pick].ravel()
+        T, W = soft[pick].ravel()[ok].astype(np.float64), A[pick].ravel()[ok].astype(np.float64)
+        gx, gy = (cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8)[pick].ravel()[ok].astype(np.float64) for o in ((1, 0), (0, 1)))
+        k, c = _light(W, T, np.ones_like(T))
+        for _ in range(3):
+            e = T - k * W - c
+            s = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-6
+            wt = 1 / (1 + e * e / (9 * s * s + (3 * k) ** 2 * (gx * gx + gy * gy) * max(.1, .5 ** turn) ** 2)) ** 2
+            k, c = _light(W, T, wt)
+        e = T - k * W - c
+        if first is None:
+            first, s0 = e, s
+        Q = P[ok]
+        wt = wt / (max(s, FINE) ** 2 * 16 / min(16, skip * skip))                                   # なました画素の雑音はつながっているので、独立な数だけ数える
+        wt = wt * trust[ok]
+        G = [k * gx, k * gy]
+        H = np.block([[(Q.T @ Q.multiply((wt * G[i] * G[j])[:, None]).tocsr()).toarray() for j in (0, 1)] for i in (0, 1)])
+        r = np.concatenate([Q.T @ (wt * g * e) for g in G])
+        step = _gentle(H, r, d, stiff, knot)
+        d = d + step
+        # 全体のずれを直した絵の座標で解いているので、画素のずれも調べる絵の座標のまま
+        for i in (0, 1):
+            now.bend[..., i] = cv2.remap(np.float32(d[:, i].reshape(ny, nx)), *np.meshgrid(np.arange(w, dtype=np.float32) / knot, np.arange(h, dtype=np.float32) / knot), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        if np.abs(step).max() < .02 or turn in (4, 8):
+            # 伸び縮みが上限に当たった所は、なだらかなずれではない。そこの手がかりは使わず、まわりのずれからつなぐ（本物の変化を、途中まで直して崩さない）
+            tight = np.hypot(*(stiff @ d).T) / knot > .9 * LIMIT
+            if looked < 2 and tight.any():
+                looked += 1
+                trust[(P @ (abs(stiff).T @ tight.astype(float))) > 0] = 0
+            elif np.abs(step).max() < .02:
+                break
+    A, gone = lay(a, miss_ref, now, (h, w))
+    ok = ~(gone | miss_test)[pick].ravel()
+    W = cv2.GaussianBlur(A, (0, 0), 1.)[pick].ravel()[ok]
+    after = soft[pick].ravel()[ok] - k * W - c
+    better = (_unlike(first, s0) - _unlike(after, s0)) * len(after) * min(16, skip * skip) / 16
+    if better < 2 * n * .5 + 12 or np.hypot(*d.T).max() < BENT:
+        return laid
+    now.how = "重ねた"
+    return now

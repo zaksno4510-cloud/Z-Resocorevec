@@ -1,0 +1,11 @@
+{
+  "name": "watch",
+  "about": "見落としが困る時（医療・非破壊検査の研究や下見）。言い切れない弱い差も、候補として多めに色を付ける。決めるのは人",
+  "false_per_picture": 0.05,
+  "maybe_per_picture": 5.0,
+  "least": null,
+  "light": "fit",
+  "least_px": 1,
+  "turned": true,
+  "evidence": []
+}

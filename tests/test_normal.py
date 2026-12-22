@@ -1,0 +1,64 @@
+import cv2
+import numpy as np
+import pytest
+
+from make import balls
+from zreso.cli import main
+from zreso.compare import CompareError, compare
+from zreso.normal import build, load, save
+from zreso.read import Picture
+
+BASE = [((60, 60), 22, 1500), ((150, 170), 30, 700), ((60, 190), 15, 1800)]
+
+
+def shot(seed, more=(), wobble=1.2, sd=12.):
+    """同じ物の撮り直し：小さなずれと露出の違い、それに真ん中の円だけの揺れ"""
+    r = np.random.default_rng(seed)
+    dy, dx = r.normal(0, .8, 2)
+    a = float(r.normal(0, wobble))
+    items = [((y + dy + (a if k == 1 else 0), x + dx), q, v) for k, ((y, x), q, v) in enumerate(BASE)] + [((y + dy, x + dx), q, v) for (y, x), q, v in more]
+    v = balls((210, 250), items, 1000)
+    return Picture((v * r.uniform(.96, 1.04) + r.normal(0, sd, v.shape)).astype(np.float32), name=f"{seed}")
+
+
+@pytest.fixture(scope="module")
+def ten():
+    return build([shot(s) for s in range(10)])
+
+
+def test_usual_wobble_is_not_a_change(ten):
+    for s in (100, 101, 102, 103):
+        assert not compare(ten, shot(s))["changes"], s
+
+
+def test_weaker_things_are_found_than_with_one_picture(ten):
+    small = [((110, 60), 4, 1015)]
+    one = shot(0)
+    a, b = (sum(any(np.hypot(c["at"][0] - 60, c["at"][1] - 110) < 6 for c in compare(ref, shot(s, small))["changes"]) for s in range(200, 208)) for ref in (one, ten))
+    assert b > a and b >= 5, (a, b)
+    assert ten.spread[60, 200, 0] < 1.5 * ten.spread[30, 120, 0] < ten.spread[121, 170, 0]       # 揺れる円の縁だけ、揺れが大きい
+
+
+def test_bad_one_among_the_normals_is_told():
+    n = build([shot(s, [((110, 60), 6, 1400)] if s == 3 else ()) for s in range(6)])
+    assert any("4 枚目" in x for x in n.notes) and abs(float(n.stored[110, 60]) - 1000) < 60
+
+
+def test_save_and_load_and_refusals(tmp_path, ten):
+    save(ten, tmp_path / "正常.npz")
+    n = load(tmp_path / "正常.npz")
+    assert n.count == 10 and np.array_equal(n.stored, ten.stored) and np.array_equal(n.spread, ten.spread)
+    with pytest.raises(CompareError):
+        build([shot(1)])
+    with pytest.raises(CompareError):
+        build([shot(1), Picture(np.zeros((9, 9), np.float32))])
+
+
+def test_from_the_command(tmp_path, capsys):
+    for s in range(5):
+        cv2.imencode(".tif", shot(s).stored)[1].tofile(tmp_path / f"n{s}.tif")
+    cv2.imencode(".tif", shot(50, [((110, 60), 6, 1200)]).stored)[1].tofile(tmp_path / "今.tif")
+    assert main(["normal", *(str(tmp_path / f"n{s}.tif") for s in range(5)), "-o", str(tmp_path / "正常.npz")]) == 0
+    assert main(["compare", str(tmp_path / "正常.npz"), str(tmp_path / "今.tif"), "-o", str(tmp_path / "答え")]) == 1
+    page = (tmp_path / "答え/見る画面.html").read_text(encoding="utf-8")
+    assert "/*DATA*/null" not in page and "正常 5 枚を覚えました" in capsys.readouterr().out

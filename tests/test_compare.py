@@ -160,3 +160,134 @@ def test_blank_pictures():
     assert len(got["changes"]) == 1 and got["changes"][0]["box"] == [40, 40, 10, 10]
     one = np.full((5, 5), 7, np.uint8)
     assert compare(P(one), P(one + 1))["verdict"] == "比べられない"
+
+
+def test_bright_places_have_their_own_noise():
+    """光の粒の数では、明るい所ほどざらつく。少ししかない明るい点を、違いと間違えない"""
+    y, x = np.mgrid[:300, :360].astype(float)
+    r = RNG(0)
+    v = 60 + sum(r.uniform(500, 1500) * np.exp(-((x - r.uniform(0, 360)) ** 2 + (y - r.uniform(0, 300)) ** 2) / 2 / r.uniform(2, 5) ** 2) for _ in range(30))
+    for s in range(6):
+        assert not compare(P(RNG(2 * s).poisson(v).astype(np.uint16)), P(RNG(2 * s + 1).poisson(v).astype(np.uint16)))["changes"], s
+
+
+def test_strong_change_does_not_hide_itself():
+    """傷の明るさの所には、ほかに画素が無い。傷が自分の画素で「雑音の大きい段」を作って隠れない"""
+    base = balls((300, 360), [((150, 180), 120, 1070), ((230, 180), 20, 1720)], 24)
+    for value in (1200, 1300, 1400, 1500):
+        v = balls((300, 360), [((150, 180), 120, 1070), ((230, 180), 20, 1720), ((120, 150), 9, value)], 24)
+        got = compare(P(noisy(base, 12)), P(noisy(v, 12, 2)))
+        assert len(got["changes"]) == 1 and got["changes"][0]["strength"] > 3 * got["threshold"], value
+
+
+def test_weak_one_is_shown_as_maybe_and_coloured():
+    from zreso.report import colour_picture, say_changes
+    v = scene()
+    v[150:156, 100:106] += 10                                # 言い切れない弱さ
+    v[40:50, 300:310] -= 200
+    a, b = P(noisy(scene())), P(noisy(v, seed=2))
+    got = compare(a, b, rules("watch"))
+    assert len(got["changes"]) == 1 and any(abs(m["at"][0] - 102.5) < 4 and abs(m["at"][1] - 152.5) < 4 for m in got["maybe"])
+    pic = colour_picture(got, b).astype(int)
+    assert pic[45, 305, 2] > pic[45, 305, 0] + 60 and "候補" in say_changes(got)               # 新しく出た所は赤（暗い物でも）
+    up = compare(b, a, rules("general"))
+    assert colour_picture(up, a).astype(int)[45, 305, 0] > colour_picture(up, a).astype(int)[45, 305, 2] + 60      # 逆の順なら、消えた所の青
+    assert not compare(a, b, rules("cel"))["maybe"]
+
+
+def test_threshold_is_what_it_says():
+    """雑音だけの絵で、候補まで入れて 1 枚 5.05 個の約束が、だいたい守られる"""
+    n = [len(g["changes"]) + len(g["maybe"]) for g in (compare(P(noisy(scene(), seed=100 + s)), P(noisy(scene(), seed=200 + s)), rules("watch")) for s in range(8))]
+    assert 5 <= sum(n) <= 45, n
+
+
+def test_said_strength_is_the_ratio():
+    from zreso.report import say_changes
+    v = scene()
+    v[150:156, 100:106] += 22
+    got = compare(P(noisy(scene())), P(noisy(v, seed=2)))
+    assert f"{got['changes'][0]['strength'] / got['threshold']:.1f} 倍" in say_changes(got)
+
+
+def kinds(A, B, sd=6):
+    return sorted(c["kind"] for c in compare(P(noisy(A, sd)), P(noisy(B, sd, 2)))["changes"])
+
+
+def test_names_of_changes():
+    base = [((80, 90), 25, 1500), ((200, 250), 40, 700)]
+    v = lambda more: balls((300, 360), more, 1000) + 100 * np.sin(np.mgrid[:300, :360][1] / 50)                     # noqa: E731
+    a = v(base)
+    assert kinds(a, v([((80, 90), 28, 1500), base[1]])) == ["形が変わった"]                    # 太った
+    assert kinds(a, v([((80, 90), 25, 1650), base[1]])) == ["変わった"]                        # 同じ場所で濃くなった
+    assert kinds(a, v([((80, 110), 25, 1500), base[1]])) == ["動いた（元の所）", "動いた（来た所）"]      # 重なったまま動いた
+    assert kinds(a, v([base[0], base[1], ((60, 300), 9, 900)])) == ["増えた"]
+
+
+def test_far_apart_is_gone_and_new_not_moved():
+    """消えた物を、遠くに現れた似た物へ「動いた」とつながない"""
+    A, B = [((200, 250), 40, 700), ((50, 50), 10, 1400)], [((200, 250), 40, 700), ((260, 330), 10, 1400)]
+    assert kinds(balls((300, 360), A, 1000), balls((300, 360), B, 1000)) == ["増えた", "消えた"]
+
+
+@pytest.mark.parametrize("texture", (False, True))
+@pytest.mark.parametrize("gain", (.8, 1., 1.2))
+def test_light_is_not_shrunk_by_noise(gain, texture):
+    """雑音の多い絵でも、露出の違いを小さく見積もらない（前は、同じ露出の絵を 0.95 倍と言っていた）"""
+    y, x = np.mgrid[:300, :360].astype(float)
+    v = 130 + 22 * np.sin(x / 1.8) * np.sin(y / 1.5) if texture else 1000 + 300 * np.sin(x / 60) * np.cos(y / 50)
+    n = [cv2.GaussianBlur(RNG(s).normal(0, 1, v.shape), (0, 0), 1.2) * (12 if texture else 250) for s in (1, 2)]
+    got = compare(P((v + n[0]).astype(np.float32)), P((v * gain + n[1] * gain).astype(np.float32)))
+    assert abs(got["light"][0]["times"] / gain - 1) < .025
+
+
+def test_light_is_not_pulled_by_gone_and_new_things():
+    """物の少ない絵で、消えた物と現れた物が、明るさ合わせを引っぱらない（前は 0.64 倍と言った）"""
+    A, B = [((200, 250), 40, 700), ((50, 50), 10, 1400)], [((200, 250), 40, 700), ((260, 330), 10, 1400)]
+    got = compare(P(noisy(balls((300, 360), A, 1000))), P(noisy(balls((300, 360), B, 1000), 6, 2)))
+    assert abs(got["light"][0]["times"] - 1) < .02 and len(got["changes"]) == 2
+
+
+def test_broken_thin_crack_is_one():
+    v = scene()
+    for a, b in ((100, 112), (117, 130), (135, 150)):
+        v[150:152, a:b] -= 60
+    assert len(compare(P(noisy(scene())), P(noisy(v, seed=2)))["changes"]) == 1
+
+
+from zreso.report import say_changes as say  # noqa: E402
+
+
+def many_things(seed=0, extra=()):
+    r = RNG(seed)
+    return [((y + r.uniform(-9, 9), x + r.uniform(-9, 9)), r.uniform(9, 20), r.uniform(700, 1400)) for y in range(40, 400, 64) for x in range(40, 400, 64) if (y, x) != (232, 232)] + list(extra)
+
+
+def test_breathing_is_eased_but_not_hidden():
+    """広い範囲がなだらかに動いただけなら、違いと数えない。直した事は、答えと図に残す。新しい物は見つける"""
+    v = balls((400, 400), many_things(), 1000).astype(np.float32)
+    w = balls((400, 400), many_things(0, [((232, 232), 6, 1080)]), 1000).astype(np.float32)
+    y, x = np.mgrid[:400, :400].astype(np.float32)
+    bump = 2.5 * np.exp(-((x - 260) ** 2 + (y - 240) ** 2) / 2 / 70 ** 2)
+    breathe = lambda q: cv2.remap(q, x + bump, y - .5 * bump, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)     # noqa: E731
+    a = P(noisy(v, 12))
+    calm = compare(a, P(noisy(breathe(v), 12, 2)))
+    assert not calm["changes"] and calm["place"]["bend_px"] > 1.5 and calm["eased"] and "なだらかなずれ" in say(calm)
+    assert len(compare(a, P(noisy(breathe(v), 12, 2)), Rules(bend=False))["changes"]) > 10
+    got = compare(a, P(noisy(breathe(w), 12, 2)))
+    assert [c["kind"] for c in got["changes"]] == ["増えた"]
+
+
+@pytest.mark.parametrize("grow,move", ((3, 0), (0, 3), (0, 5)))
+def test_one_thing_that_moved_or_grew_is_never_silent(grow, move):
+    """まわりが動かず一つだけが動いた・太ったのを、ずれとして黙って消さない"""
+    a = balls((400, 400), many_things(0, [((232, 232), 18, 1300)]), 1000)
+    b = balls((400, 400), many_things(0, [((232, 232 + move), 18 + grow, 1300)]), 1000)
+    got = compare(P(noisy(a, 12)), P(noisy(b, 12, 2)))
+    shown = [c["box"] for c in got["changes"]] + [e["box"] for e in got["eased"]]
+    assert any(x - 25 <= 232 <= x + w + 25 and y - 25 <= 232 <= y + h + 25 for x, y, w, h in shown)
+
+
+def test_nothing_is_bent_when_nothing_bends():
+    v = balls((400, 400), many_things(), 1000)
+    got = compare(P(noisy(v, 12)), P(noisy(v, 12, 2)))
+    assert "bend_px" not in got["place"] and got["place"]["how"] == "そのまま" and not got["eased"]

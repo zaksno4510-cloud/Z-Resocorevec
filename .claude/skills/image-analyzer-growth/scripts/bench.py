@@ -1,6 +1,7 @@
 """答えの分かっている絵で、画像解析の部品が「何割見つけ、何回間違えて知らせるか」を数で言う台。
 
     python bench.py make  <素材フォルダ> [--seed 1] [--fields xray,ct,surface,cel]
+    python bench.py make  <素材フォルダ> --seed 2 --only-clean 32        余計な知らせだけを数える組
     python bench.py run   <素材フォルダ> --detector <部品.py>:<関数> [-o 結果.json]
     python bench.py check <前の結果.json> <今の結果.json>          悪くなった分野があれば、戻り値 1
 
@@ -129,7 +130,7 @@ def _noisy(field, scene, sigma, rng):
     return scene + _noise(rng, sigma, 1.6 if field == "weave" else .7)
 
 
-def _general(field, i, rng):
+def _general(field, i, rng, clean):
     """後ろの四つの分野：(基準, 調べる絵, 傷, ずれがあるか)"""
     y, x = np.mgrid[:SIDE, :SIDE].astype(np.float32)
     sigma, way = 3., np.float32([1.])
@@ -158,7 +159,7 @@ def _general(field, i, rng):
         s = 130 + 22 * np.sin(2 * np.pi * (x + .05 * y) / 11.3) * np.sin(2 * np.pi * (y - .04 * x) / 9.1) + 12 * cv2.GaussianBlur(rng.normal(0, 1, (SIDE, SIDE)).astype(np.float32), (0, 0), 25) * 25
     here, truth, sign = s.copy(), [], (1 if field in ("photon", "colour") else int(rng.choice([-1, 1])))
     for _ in range(400):
-        if i >= PAIRS or len(truth) == PER:
+        if clean or len(truth) == PER:
             break
         size, cnr = float(rng.uniform(4, 18)), float(np.exp(rng.uniform(*np.log(CNR))))
         px, py = (float(v) for v in rng.uniform(26, SIDE - 26, 2))
@@ -195,16 +196,18 @@ def _general(field, i, rng):
     return *out, truth, moved
 
 
-def make(out: Path, seed: int, fields) -> None:
+def make(out: Path, seed: int, fields, only_clean: int = 0) -> None:
+    """only_clean：傷の無い組だけを、分野ごとにこの数。余計な知らせは少ないので、22 組では数えきれない"""
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} は空ではありません。新しいフォルダにしてください（前の素材を残すため）")
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     for f in fields:
-        for i in range(PAIRS + CLEAN):
+        for i in range(only_clean or PAIRS + CLEAN):
+            clean = bool(only_clean) or i >= PAIRS
             rng = np.random.default_rng([seed, FIELDS.index(f), i])
             if FIELDS.index(f) >= 4:
-                ref, test, truth, moved = _general(f, i, rng)
+                ref, test, truth, moved = _general(f, i, rng, clean)
                 end = "tif" if ref.dtype == np.float32 else "png"
                 names = [f"{f}_{i:02d}_{tag}.{end}" for tag in ("ref", "test")]
                 for n, pic in zip(names, (ref, test)):
@@ -212,7 +215,7 @@ def make(out: Path, seed: int, fields) -> None:
                 rows.append({"field": f, "no": i, "ref": names[0], "test": names[1], "moved": moved, "truth": truth})
                 continue
             base, sigma, kind, top, sign = _scene(f, rng)
-            with_it, truth = _plant(f, base, sigma, sign, rng) if i < PAIRS else (base, [])
+            with_it, truth = _plant(f, base, sigma, sign, rng) if not clean else (base, [])
             moved = i % 2 == 1                               # 半分は、置き直した時のずれ・回りが入る
             M = np.eye(2, 3)
             if moved:
@@ -229,6 +232,40 @@ def make(out: Path, seed: int, fields) -> None:
             rows.append({"field": f, "no": i, "ref": names[0], "test": names[1], "moved": moved, "truth": truth})
     (out / "truth.json").write_text(json.dumps({"seed": seed, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(rows)} 組・傷 {sum(len(r['truth']) for r in rows)} 個 → {out}")
+
+
+def make_normal(out: Path, seed: int, fields, many: int = 10) -> None:
+    """同じ物を同じ撮り方で何度も撮った組。毎回、小さなずれ・露出の違いのほかに、決まった所だけが 1〜2 px 揺れる（呼吸・置き方）"""
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} は空ではありません")
+    out.mkdir(parents=True, exist_ok=True)
+    rows, (y, x) = [], np.mgrid[:SIDE, :SIDE].astype(np.float32)
+    for f in fields:
+        for i in range(PAIRS + 8):
+            rng = np.random.default_rng([seed, 100 + FIELDS.index(f), i])
+            base, sigma, kind, top, sign = _scene(f, rng)
+            with_it, truth = _plant(f, base, sigma, sign, rng) if i < PAIRS else (base, [])
+            soft = [(np.exp(-((x - rng.uniform(80, 430)) ** 2 + (y - rng.uniform(80, 430)) ** 2) / 2 / rng.uniform(40, 80) ** 2), rng.uniform(0, 2 * np.pi)) for _ in range(2)]
+            names = [f"{f}_{i:02d}_test.png", f"{f}_{i:02d}_ref.png"] + [f"{f}_{i:02d}_normal{k:02d}.png" for k in range(1, many)]
+            for n in names:
+                M = cv2.getRotationMatrix2D((SIDE / 2, SIDE / 2), float(rng.normal(0, .15)), 1.)
+                M[:, 2] += rng.normal(0, 1., 2)
+                u, v = M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
+                for bump, way in soft:
+                    a = float(rng.normal(0, 1.2))
+                    u, v = u + a * np.cos(way) * bump, v + a * np.sin(way) * bump
+                scene = cv2.remap(with_it if n.endswith("_test.png") else base, np.float32(u), np.float32(v), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                if n.endswith("_test.png"):                  # 傷も一緒に動くので、答えの場所を直す
+                    for t in truth:
+                        near = np.hypot(u - t["at"][0], v - t["at"][1])
+                        ny, nx = np.unravel_index(int(near.argmin()), near.shape)
+                        t["box"] = [int(t["box"][0] + nx - round(t["at"][0])), int(t["box"][1] + ny - round(t["at"][1])), *t["box"][2:]]
+                        t["at"] = [int(nx), int(ny)]
+                pic = np.clip(np.rint(scene * float(rng.uniform(.95, 1.05) if f != "ct" else 1.) + _noise(rng, sigma)), 0, top).astype(kind)
+                cv2.imencode(".png", pic)[1].tofile(str(out / n))
+            rows.append({"field": f, "no": i, "ref": names[1], "test": names[0], "moved": True, "truth": truth})
+    (out / "truth.json").write_text(json.dumps({"seed": seed, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(rows)} 組（正常は各 {many} 枚）・傷 {sum(len(r['truth']) for r in rows)} 個 → {out}")
 
 
 def _load(spec: str):
@@ -260,7 +297,7 @@ def _one(job):
         if near:
             free.remove(min(near)[1])
         hits.append(bool(near))
-    return {"field": row["field"], "no": row["no"], "moved": row["moved"], "hits": hits, "false": len(free), "error": error, "seconds": took}
+    return {"field": row["field"], "no": row["no"], "moved": row["moved"], "hits": hits, "false": len(free), "clean": not row["truth"], "error": error, "seconds": took}
 
 
 def _fit(x, hit, ridge=1e-3):
@@ -288,6 +325,12 @@ def pod(cnr, hit, tries=400):
     return ok(c), ok(top)
 
 
+def chi2_top(n: int) -> float:
+    """n 回起きた時の、本当の回数の 95 % 上限（ポアソン）"""
+    from scipy.stats import chi2
+    return float(chi2.ppf(.95, 2 * n + 2) / 2)
+
+
 def run(folder: Path, spec: str, out: Path | None, fields=None) -> dict:
     data = json.loads((folder / "truth.json").read_text(encoding="utf-8"))
     data["rows"] = [r for r in data["rows"] if not fields or r["field"] in fields]
@@ -302,16 +345,20 @@ def run(folder: Path, spec: str, out: Path | None, fields=None) -> dict:
         cnr = [t["cnr"] for r in mine for t in truth[f, r["no"]]]
         part = lambda m: float(np.mean([h for r in mine if r["moved"] == m for h in r["hits"]] or [0]))      # noqa: E731
         c90, c9095 = pod(cnr, hit)
+        none = [r["false"] for r in mine if r["clean"]]
         bands = {}
         for lo, hi in ((1, 3), (3, 10), (10, 60.01)):
             b = [h for h, c in zip(hit, cnr) if lo <= c < hi]
             bands[f"{lo}-{hi:g}"] = [int(sum(b)), len(b)]
-        res["fields"][f] = {"found": int(sum(hit)), "of": len(hit), "pod": round(float(np.mean(hit)), 3), "false_per_picture": round(float(np.mean([r["false"] for r in mine])), 2),
-                            "c90": c90, "c90_95": c9095, "bands": bands, "still": round(part(False), 3), "moved": round(part(True), 3),
+        res["fields"][f] = {"found": int(sum(hit)), "of": len(hit), "pod": round(float(np.mean(hit)), 3) if hit else 0., "false_per_picture": round(float(np.mean([r["false"] for r in mine])), 2),
+                            "false_on_clean": [int(sum(none)), len(none)], "c90": c90, "c90_95": c9095, "bands": bands, "still": round(part(False), 3), "moved": round(part(True), 3),
                             "seconds": round(float(np.median([r["seconds"] for r in mine])), 3), "errors": [r["error"] for r in mine if r["error"]]}
         v = res["fields"][f]
         say = lambda c: "―" if c is None else f"{c:g}"                                       # noqa: E731
         print(f"{f:<11}{v['found']:>6}/{v['of']:<4}{v['pod']:>8.0%}{v['false_per_picture']:>10.2f}{say(c90):>9}{say(c9095):>8}{v['still']:>9.0%}{v['moved']:>10.0%}{v['seconds']:>10.2f}{len(v['errors']):>7}")
+        if not hit:
+            print(f"           傷の無い絵 {len(none)} 枚で、余計 {sum(none)} 回（1 枚あたり 95 % 上限 {(chi2_top(sum(none))) / max(len(none), 1):.3f}）・1 枚で最多 {max(none)} 回")
+            continue
         print("           強さ別 " + "　".join(f"{k}: {a}/{b}" for k, (a, b) in bands.items()) + (f"　理由の例: {v['errors'][0]}" if v["errors"] else ""))
     print("c90＝9 割見つかる強さ（小さいほど良い）。―＝試した範囲では 9 割に届かないか、言えない。合成の絵での値で、現場の合格の証明ではない")
     if out:
@@ -344,7 +391,8 @@ if __name__ == "__main__":
             stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="do", required=True)
-    q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(FIELDS))
+    q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(FIELDS)); q.add_argument("--only-clean", type=int, default=0, help="傷の無い組だけを、分野ごとにこの数（4 の倍数）")
+    q = s.add_parser("make-normal", help="正常を何枚も撮った組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default="xray,ct,surface,cel")
     q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path); q.add_argument("--fields", help="この分野だけ（コンマ区切り）")
     q = s.add_parser("check"); q.add_argument("old", type=Path); q.add_argument("new", type=Path)
     a = p.parse_args()
@@ -352,7 +400,9 @@ if __name__ == "__main__":
         fields = a.fields.split(",")
         if bad := [f for f in fields if f not in FIELDS]:
             raise SystemExit(f"無い分野：{bad}（{'・'.join(FIELDS)}）")
-        make(a.folder, a.seed, fields)
+        make(a.folder, a.seed, fields, a.only_clean)
+    elif a.do == "make-normal":
+        make_normal(a.folder, a.seed, a.fields.split(","))
     elif a.do == "run":
         run(a.folder, a.detector, a.out, a.fields and a.fields.split(","))
     else:

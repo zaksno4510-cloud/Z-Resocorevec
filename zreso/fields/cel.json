@@ -2,9 +2,11 @@
   "name": "cel",
   "about": "平らな色で塗った絵（セル画・図面・印刷物）。人が見て分かる差だけを数える。元の制作ソフトの twopics と同じ、差 40 から",
   "false_per_picture": 0.05,
+  "maybe_per_picture": 0,
   "least": 40,
   "light": "keep",
   "least_px": 4,
+  "bend": false,
   "turned": false,
   "evidence": []
 }

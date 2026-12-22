@@ -23,7 +23,7 @@ def test_compare(pair, capsys):
     said = capsys.readouterr().out
     got = json.loads((pair / "答え/比べた答え.json").read_text(encoding="utf-8"))
     assert "増えた" in said and "mm" in said and abs(got["changes"][0]["mm2"] - 4) < 1.2 and "_" not in got
-    assert cv2.imdecode(np.fromfile(pair / "答え/比べた図.png", np.uint8), 1).shape == (160, 408, 3)
+    assert cv2.imdecode(np.fromfile(pair / "答え/比べた図.png", np.uint8), 1).shape == (160, 408, 3) and (pair / "答え/差の色.png").exists()
     assert main(["compare", str(pair / "前.png"), str(pair / "前.png")]) == 0
 
 
