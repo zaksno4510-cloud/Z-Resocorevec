@@ -1,0 +1,156 @@
+{
+ "detector": ".claude/skills/image-analyzer-growth/scripts/engine.py:detect",
+ "seed": 1008,
+ "fields": {
+  "weave": {
+   "found": 0,
+   "of": 0,
+   "pod": 0.0,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    32
+   ],
+   "c90": null,
+   "c90_95": null,
+   "bands": {
+    "1-3": [
+     0,
+     0
+    ],
+    "3-10": [
+     0,
+     0
+    ],
+    "10-60.01": [
+     0,
+     0
+    ]
+   },
+   "still": 0.0,
+   "moved": 0.0,
+   "seconds": 4.382,
+   "errors": []
+  },
+  "streak": {
+   "found": 0,
+   "of": 0,
+   "pod": 0.0,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    32
+   ],
+   "c90": null,
+   "c90_95": null,
+   "bands": {
+    "1-3": [
+     0,
+     0
+    ],
+    "3-10": [
+     0,
+     0
+    ],
+    "10-60.01": [
+     0,
+     0
+    ]
+   },
+   "still": 0.0,
+   "moved": 0.0,
+   "seconds": 4.556,
+   "errors": []
+  },
+  "cloud": {
+   "found": 0,
+   "of": 0,
+   "pod": 0.0,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    32
+   ],
+   "c90": null,
+   "c90_95": null,
+   "bands": {
+    "1-3": [
+     0,
+     0
+    ],
+    "3-10": [
+     0,
+     0
+    ],
+    "10-60.01": [
+     0,
+     0
+    ]
+   },
+   "still": 0.0,
+   "moved": 0.0,
+   "seconds": 7.014,
+   "errors": []
+  },
+  "grid": {
+   "found": 0,
+   "of": 0,
+   "pod": 0.0,
+   "false_per_picture": 0.0,
+   "false_on_clean": [
+    0,
+    32
+   ],
+   "c90": null,
+   "c90_95": null,
+   "bands": {
+    "1-3": [
+     0,
+     0
+    ],
+    "3-10": [
+     0,
+     0
+    ],
+    "10-60.01": [
+     0,
+     0
+    ]
+   },
+   "still": 0.0,
+   "moved": 0.0,
+   "seconds": 4.382,
+   "errors": []
+  },
+  "soft": {
+   "found": 0,
+   "of": 0,
+   "pod": 0.0,
+   "false_per_picture": 0.06,
+   "false_on_clean": [
+    2,
+    32
+   ],
+   "c90": null,
+   "c90_95": null,
+   "bands": {
+    "1-3": [
+     0,
+     0
+    ],
+    "3-10": [
+     0,
+     0
+    ],
+    "10-60.01": [
+     0,
+     0
+    ]
+   },
+   "still": 0.0,
+   "moved": 0.0,
+   "seconds": 6.362,
+   "errors": []
+  }
+ }
+}
