@@ -42,6 +42,47 @@ def detect_normal5(ref, test):
     return detect_normal(ref, test, 5)
 
 
+def _dated(test):
+    """素材は bench.py make-series。(古い順の絵のパス, 日)"""
+    import json
+    test = Path(test)
+    stem = test.name.rsplit("_p", 1)[0]
+    days = json.loads((test.parent / f"{stem}.json").read_text())["days"]
+    return [test.parent / f"{stem}_p{k}.png" for k in range(len(days))], days
+
+
+def series_first(ref, test):
+    """何枚もある時に、最初の 1 枚と今だけを比べる（比べる相手）"""
+    return detect(_dated(test)[0][0], test)
+
+
+def series_mean(ref, test):
+    """何枚もある時に、過去の平均と今を比べる（比べる相手）"""
+    from zreso.normal import build
+    got = compare(build([read(p) for p in _dated(test)[0][:-1]]), read(test))
+    if got["verdict"] == "比べられない":
+        raise ValueError(got["why"])
+    return [{"box": c["box"], "score": c["strength"]} for c in got["changes"]]
+
+
+def series(ref, test):
+    """何枚もある時に、全部を使う"""
+    from zreso.past import compare as past
+    names, days = _dated(test)
+    got = past([read(p) for p in names], days)
+    if got["verdict"] == "比べられない":
+        raise ValueError(got["why"])
+    return [{"box": c["box"], "score": c["strength"]} for c in got["changes"]]
+
+
+def motion(ref, test):
+    """動きの地図。素材は bench.py make-motion"""
+    import numpy as np
+    from zreso.motion import measure
+    got = measure(read(ref), read(test))
+    return {"at": np.stack([got["x"].ravel(), got["y"].ravel()], 1), "from": got["whole"].reshape(-1, 2), "error": got["error"].max(-1).ravel(), "known": got["known"].ravel(), "moved": got["moved"].ravel()}
+
+
 def solid_by_slices(ref, test):
     """立体を、断面 1 枚ずつ比べた時（立体のまま比べる前の、比べる相手）。となりの断面の重なる知らせは、一つに数える"""
     import numpy as np

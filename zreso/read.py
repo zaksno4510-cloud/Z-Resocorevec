@@ -36,7 +36,8 @@ class Picture:
     name: str = ""
     notes: list = field(default_factory=list)
     spread: np.ndarray | None = None         # 正常の台帳の時だけ：場所ごとの揺れ（高さ, 幅, 色）と、もとの枚数
-    count: int = 1
+    count: float = 1
+    edges: np.ndarray | None = None          # 何枚かをまとめた絵の時だけ：どの絵でも振り切れていた所（ends と同じ形）
 
     @property
     def values(self) -> np.ndarray:
@@ -58,6 +59,8 @@ class Picture:
         """振り切れて、本当の値が分からない所。上の端は 1、下の端は -1、ほかは 0（色ごと）。
 
         端を分けて返す：白く飛んだ所が黒くつぶれたら「分からない」のでなく、一番大きい変化"""
+        if self.edges is not None:
+            return self.edges
         s, out = self.stored, np.zeros(self.stored.shape, np.int8)
         if self.limits is None or self.colours == "色と透け":
             return out

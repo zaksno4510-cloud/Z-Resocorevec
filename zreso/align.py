@@ -23,6 +23,9 @@ STRETCH = 1 / 32         # となりの節との、ありそうな伸び縮み�
 LIMIT = .06              # これを超える伸び縮みは「なだらか」と言わない
 FINE = .02               # 値の幅の 2 %：節の間をまっすぐつなぐ粗い表し方なので、雑音がこれより小さくても、これより細かくは信じない
 BENT = .15               # px：これより小さい「ゆるやかなずれ」は、無いとみなす
+BLURS = 4., 2., 1.       # px：なだらかなずれを合わせる時の、絵のぼかし方の順
+PLAIN = .5               # px：手がかりの少ない絵では、ずれがこれより大きい時だけ信じる
+FLAT = .33               # 1 px ならした雑音が作る傾きの 2 乗の、雑音の 2 乗に対する割合（二枚の差の雑音で数えて、二つの向きの合計）
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
 LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描き直し・縮小・圧縮で、これくらいは合わない
@@ -44,6 +47,7 @@ class Laid:
     error: float             # px：四隅の、位置の誤差（1 標準偏差）
     agree: float             # -1〜1：重ねた後の、形の似かた
     bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
+    slack: np.ndarray | None = None     # 画素ごとの、ずれの直し残りとみなす上限 px（何枚かをまとめた時だけ、外から渡す）
 
     @property
     def told(self) -> dict:
@@ -369,7 +373,7 @@ def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.nd
     if k > 1.3:                                              # 小さくなる時は、飛ばす画素が無いように先になます
         fill = cv2.GaussianBlur(fill, (0, 0), .5 * np.sqrt(k * k - 1))
     if laid.bend is not None:
-        u, v2 = _where(laid, h, w)
+        u, v2 = where(laid, h, w)
         return (cv2.remap(fill, u, v2, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE),
                 cv2.remap(cv2.dilate(hole, np.ones((3, 3), np.uint8)), u, v2, cv2.INTER_LINEAR, borderValue=1.) > .01)
     flags = cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP
@@ -378,9 +382,11 @@ def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.nd
     return out, gone
 
 
-def _where(laid: Laid, h: int, w: int):
+def where(laid: Laid, h: int, w: int):
+    """今の絵の画素ごとの、前の絵での場所（右, 下）"""
     y, x = np.mgrid[:h, :w].astype(np.float32)
-    x, y = x + laid.bend[..., 0], y + laid.bend[..., 1]
+    if laid.bend is not None:
+        x, y = x + laid.bend[..., 0], y + laid.bend[..., 1]
     M = laid.M.astype(np.float32)
     return M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
 
@@ -419,7 +425,7 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         return laid
     a, b = one_tone(ref, miss_ref), one_tone(test, miss_test)
     h, w = b.shape
-    soft = cv2.GaussianBlur(b, (0, 0), 1.)
+    softs = {q: cv2.GaussianBlur(b, (0, 0), q) for q in dict.fromkeys(BLURS)}
     skip = max(1, round(max(h, w) / 600))                                               # 大きい絵は、画素をとばして解く
     xs, ys = (np.arange(skip // 2, n, skip, dtype=np.float32) for n in (w, h))
     knot = KNOT * skip
@@ -432,11 +438,13 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     d = np.zeros((n, 2))
     now = Laid(laid.M, laid.how, laid.error, laid.agree, np.zeros((h, w, 2), np.float32))
     pick = np.ix_(ys.astype(int), xs.astype(int))
-    first = s0 = None
+    
     trust, looked = np.ones(P.shape[0]), 0
-    for turn in range(12):
+    for turn in range(-len(BLURS) + 1, 12):                                              # 初めの何回かは、ぼかした絵で大まかに（細い字や線は、ずれが太さを超えると、合わせ所を見失う）
+        blur = BLURS[min(turn + len(BLURS) - 1, len(BLURS) - 1)]
+        soft, alone = softs[blur], 4 * np.pi * (blur ** 2 + .27)                          # alone：つながった雑音の、何画素で独立な 1 個か
         A, gone = lay(a, miss_ref, now, (h, w))
-        A = cv2.GaussianBlur(A, (0, 0), 1.)
+        A = cv2.GaussianBlur(A, (0, 0), blur)
         ok = ~(gone | miss_test)[pick].ravel()
         T, W = soft[pick].ravel()[ok].astype(np.float64), A[pick].ravel()[ok].astype(np.float64)
         gx, gy = (cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8)[pick].ravel()[ok].astype(np.float64) for o in ((1, 0), (0, 1)))
@@ -446,14 +454,14 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
             mid = np.median(e)
             s = 1.4826 * np.median(np.abs(e - mid)) + 1e-6
             e = e - mid
-            wt = 1 / (1 + e * e / (9 * s * s + (3 * k) ** 2 * (gx * gx + gy * gy) * max(.1, .5 ** turn) ** 2)) ** 2
+            wt = 1 / (1 + e * e / (9 * s * s + (3 * k) ** 2 * (gx * gx + gy * gy) * max(.1, .5 ** max(turn, 0)) ** 2)) ** 2
             k, c = _light(W, T, wt)
         e = T - k * W - c
-        if first is None:
-            first, s0 = e, s
         Q = P[ok]
-        wt = wt / (max(s, FINE) ** 2 * 16 / min(16, skip * skip))                                   # なました画素の雑音はつながっているので、独立な数だけ数える
-        wt = wt * trust[ok]
+        wt = wt / (max(s, FINE) ** 2 * alone / min(alone, skip * skip))                                   # なました画素の雑音はつながっているので、独立な数だけ数える
+        steep = cv2.GaussianBlur(sum(cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8) ** 2 for o in ((1, 0), (0, 1))), (0, 0), 2.)[pick].ravel()[ok]
+        clue = np.clip(1 - 2 * FLAT / blur ** 2 * (s / max(k, 1e-6)) ** 2 / np.maximum(steep, 1e-12), 0, 1)      # のっぺりした所の傾きは雑音が作った物。手がかりに数えない
+        wt = wt * trust[ok] * clue
         G = [k * gx, k * gy]
         H = np.block([[(Q.T @ Q.multiply((wt * G[i] * G[j])[:, None]).tocsr()).toarray() for j in (0, 1)] for i in (0, 1)])
         r = np.concatenate([Q.T @ (wt * g * e) for g in G])
@@ -464,18 +472,29 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
             now.bend[..., i] = cv2.remap(np.float32(d[:, i].reshape(ny, nx)), *np.meshgrid(np.arange(w, dtype=np.float32) / knot, np.arange(h, dtype=np.float32) / knot), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         if np.abs(step).max() < .02 or turn in (4, 8):
             # 伸び縮みが上限に当たった所は、なだらかなずれではない。そこの手がかりは使わず、まわりのずれからつなぐ（本物の変化を、途中まで直して崩さない）
-            tight = np.hypot(*(stiff @ d).T) / knot > .9 * LIMIT
+            tight = np.hypot(*(stiff @ d).T) / knot > LIMIT
             if looked < 2 and tight.any():
                 looked += 1
                 trust[(P @ (abs(stiff).T @ tight.astype(float))) > 0] = 0
-            elif np.abs(step).max() < .02:
+            elif np.abs(step).max() < .02 and turn >= 0:
                 break
-    A, gone = lay(a, miss_ref, now, (h, w))
-    ok = ~(gone | miss_test)[pick].ravel()
-    W = cv2.GaussianBlur(A, (0, 0), 1.)[pick].ravel()[ok]
-    after = soft[pick].ravel()[ok] - k * W - c
+    def left(how):
+        A, gone = lay(a, miss_ref, how, (h, w))
+        ok = ~(gone | miss_test)[pick].ravel()
+        T, W = soft[pick].ravel()[ok], cv2.GaussianBlur(A, (0, 0), 1.)[pick].ravel()[ok]
+        k, c = _light(W, T, np.ones_like(T))
+        for _ in range(3):
+            e = T - k * W - c
+            s = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-6
+            k, c = _light(W, T, 1 / (1 + (e - np.median(e)) ** 2 / (9 * s * s)) ** 2)
+        return T - k * W - c, s
+    (first, s0), (after, _) = left(laid), left(now)
     better = (_unlike(first, s0) - _unlike(after, s0)) * len(after) * min(16, skip * skip) / 16
-    if better < 2 * n * .5 + 12 or np.hypot(*d.T).max() < BENT:
+    K = 1 / (STRETCH * knot) ** 2 * (stiff.T @ stiff).toarray()
+    K = np.block([[K, np.zeros((n, n))], [np.zeros((n, n)), K]])
+    free = float(np.trace(np.linalg.solve(H + K + 1e-3 * np.eye(2 * n), H)))              # 手がかりが実際に決めた節の数。雑音に合わせただけでも、合い方はこの数くらい良くなる
+    most = np.hypot(*d.T).max()
+    if most < BENT or better < 2 * n * .5 + 12 and not (better > free + np.sqrt(2 * free) and most > PLAIN):
         return laid
     now.how = "重ねた"
     return now

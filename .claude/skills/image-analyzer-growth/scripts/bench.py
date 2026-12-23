@@ -3,6 +3,9 @@
     python bench.py make  <素材フォルダ> [--seed 1] [--fields xray,ct,surface,cel]
     python bench.py make  <素材フォルダ> --seed 2 --only-clean 32        余計な知らせだけを数える組
     python bench.py make-solid <素材フォルダ> --seed 1                  断面を重ねた立体（CT に似せた物）
+    python bench.py make-series <素材フォルダ> --seed 1                 同じ物を、日を変えて 5 回撮った組（今だけ・途中から・濃くなる・広がる）
+    python bench.py make-motion <素材フォルダ> --seed 1                 どこが何 px 動いたかが分かっている組
+    python bench.py motion <素材フォルダ> --detector <部品.py>:<関数>   動きを測る部品の、誤差と ± の正しさ
     python bench.py run   <素材フォルダ> --detector <部品.py>:<関数> [-o 結果.json]
     python bench.py check <前の結果.json> <今の結果.json>          悪くなった分野があれば、戻り値 1
 
@@ -305,6 +308,186 @@ def make_normal(out: Path, seed: int, fields, many: int = 10) -> None:
     print(f"{len(rows)} 組（正常は各 {many} 枚）・傷 {sum(len(r['truth']) for r in rows)} 個 → {out}")
 
 
+SERIES = ("今だけ", "途中から", "濃くなる", "広がる")                     # 傷の、時間の形
+SERIES_CNR = (.7, 20.)                # 絵が何枚もあるので、一組では見えない弱い物まで試す
+
+
+def _breath(rng, x, y, soft, turn=.15, slide=1., sway=1.2):
+    """撮るたびの、置き方と呼吸の違い：今の画素 → 元の場面の場所"""
+    M = cv2.getRotationMatrix2D((SIDE / 2, SIDE / 2), float(rng.normal(0, turn)), 1.)
+    M[:, 2] += rng.normal(0, slide, 2)
+    u, v = M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
+    for bump, way in soft:
+        a = float(rng.normal(0, sway))
+        u, v = u + a * np.cos(way) * bump, v + a * np.sin(way) * bump
+    return np.float32(u), np.float32(v)
+
+
+def make_series(out: Path, seed: int, fields, only_clean: int = 0, many: int = 5) -> None:
+    """同じ物を、日を変えて many 回撮った組。答えは、最後の絵での場所。4 組に 1 組は、途中の 1 枚だけにゴミが写る（今の変化ではない）"""
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} は空ではありません")
+    out.mkdir(parents=True, exist_ok=True)
+    rows, (y, x) = [], np.mgrid[:SIDE, :SIDE].astype(np.float32)
+    for f in fields:
+        for i in range(only_clean or PAIRS + 8):
+            rng = np.random.default_rng([seed, 300 + FIELDS.index(f), i])
+            base, sigma, kind, top, sign = _scene(f, rng)
+            days = np.concatenate([[0], np.cumsum(rng.uniform(40, 200, many - 1))]).round().astype(int)
+            t = days / days[-1]
+            soft = [(np.exp(-((x - rng.uniform(80, 430)) ** 2 + (y - rng.uniform(80, 430)) ** 2) / 2 / rng.uniform(40, 80) ** 2), rng.uniform(0, 2 * np.pi)) for _ in range(2)]
+            flaws, dirt = [], []
+            for _ in range(400):
+                if only_clean or i >= PAIRS or len(flaws) == PER:
+                    break
+                shape = SERIES[(i + len(flaws)) % 4]
+                size, cnr = float(rng.uniform(5, 18) if f != "surface" else rng.uniform(25, 70)), float(np.exp(rng.uniform(*np.log(SERIES_CNR))))
+                px, py = (float(v) for v in rng.uniform(26, SIDE - 26, 2))
+                if not _room(f, px, py, size / 2) or any(np.hypot(px - q["at"][0], py - q["at"][1]) < 70 for q in flaws):
+                    continue
+                since = many - 1 if shape == "今だけ" else int(rng.integers(1, many - 1)) if shape == "途中から" else 0
+                grow = np.float64([k >= since for k in range(many)]) if shape in SERIES[:2] else t if shape == "濃くなる" else np.ones(many)
+                small = float(rng.uniform(.3, .6)) if shape == "広がる" else 1.
+                wide = small + (1 - small) * t
+                bent = np.cumsum(rng.normal(0, 1.2, 9))
+                way = float(rng.uniform(0, np.pi))
+
+                def stamp(k, px=px, py=py, size=size, way=way, bent=bent):
+                    m = np.zeros((SIDE, SIDE), np.float32)
+                    if f == "surface":
+                        along = np.linspace(-size / 2, size / 2, 9) * k
+                        p = np.stack([px + along * np.cos(way) - bent * np.sin(way), py + along * np.sin(way) + bent * np.cos(way)], 1)
+                        cv2.polylines(m, [np.int32(p * 16)], False, 1., 2, cv2.LINE_AA, 4)
+                    else:
+                        cv2.circle(m, (int(px * 16), int(py * 16)), int(size * k * 8), 1., -1, cv2.LINE_AA, 4)
+                    return m
+                last = stamp(1.)
+                ys, xs = np.nonzero(last > .3)
+                real = float(min(cnr * sigma, base[ys, xs].min() * .9 if sign < 0 else 1e9))
+                flaws.append({"at": [px, py], "size": round(size, 2), "cnr": round(real / sigma, 3), "shape": shape, "since": since, "add": [round(sign * real * float(g), 4) for g in grow],
+                              "wide": [round(float(w), 4) for w in wide], "box": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1], "_": [sign * real * float(g) * (stamp(w) if w < 1 else last) for g, w in zip(grow, wide)]})
+            if i % 4 == 3:
+                px, py, k = float(rng.uniform(60, SIDE - 60)), float(rng.uniform(60, SIDE - 60)), int(rng.integers(1, many - 1))
+                m = np.zeros((SIDE, SIDE), np.float32)
+                cv2.circle(m, (int(px), int(py)), 5, float(-sign * 12 * sigma), -1, cv2.LINE_AA)
+                if all(np.hypot(px - q["at"][0], py - q["at"][1]) > 50 for q in flaws):
+                    dirt.append((k, m, px, py))
+            names = [f"{f}_{i:02d}_p{k}.png" for k in range(many)]
+            for k, n in enumerate(names):
+                scene = base + sum((q["_"][k] for q in flaws), 0.) + sum((m for j, m, *_ in dirt if j == k), 0.)
+                u, v = _breath(rng, x, y, soft)
+                pic = cv2.remap(np.float32(scene), u, v, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                pic = np.clip(np.rint(pic * float(rng.uniform(.95, 1.05) if f != "ct" else 1.) + _noise(rng, sigma)), 0, top).astype(kind)
+                cv2.imencode(".png", pic)[1].tofile(str(out / n))
+            for q in flaws:                                   # 最後の絵での場所へ
+                ny, nx = np.unravel_index(int(np.hypot(u - q["at"][0], v - q["at"][1]).argmin()), u.shape)
+                q["box"] = [int(q["box"][0] + nx - round(q["at"][0])), int(q["box"][1] + ny - round(q["at"][1])), *q["box"][2:]]
+                q["at"] = [int(nx), int(ny)]
+                del q["_"]
+            spots = []
+            for k, _, px, py in dirt:
+                ny, nx = np.unravel_index(int(np.hypot(u - px, v - py).argmin()), u.shape)
+                spots.append({"only": k, "at": [int(nx), int(ny)], "box": [int(nx) - 7, int(ny) - 7, 15, 15]})
+            (out / f"{f}_{i:02d}.json").write_text(json.dumps({"days": days.tolist()}))
+            rows.append({"field": f, "no": i, "ref": names[-2], "test": names[-1], "moved": True, "truth": flaws, "ignore": spots, "days": days.tolist()})
+    (out / "truth.json").write_text(json.dumps({"seed": seed, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(rows)} 組（各 {many} 枚）・傷 {sum(len(r['truth']) for r in rows)} 個 → {out}")
+
+
+MOTION = ("動き無し", "なだらか", "一部がずれる", "ふくらむ")
+
+
+def make_motion(out: Path, seed: int, fields, many: int = 16) -> None:
+    """どこが何 px 動いたかが分かっている組。置き方のずれ・明るさの違い・傷 2 個も入る。答えは npy：今の画素 → 前の絵の場所（右, 下）"""
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} は空ではありません")
+    out.mkdir(parents=True, exist_ok=True)
+    rows, (y, x) = [], np.mgrid[:SIDE, :SIDE].astype(np.float32)
+    for f in fields:
+        for i in range(many):
+            rng = np.random.default_rng([seed, 400 + FIELDS.index(f), i])
+            if FIELDS.index(f) >= 4:
+                scene, _, _, _ = _weave_scene(rng, x, y)
+                sigma, kind, top, sign = 3., np.uint8, 255, -1
+            else:
+                scene, sigma, kind, top, sign = _scene(f, rng)
+            shape = MOTION[i % 4]
+            bx, by, told = np.zeros_like(x), np.zeros_like(x), {}
+            if shape == "なだらか":
+                for _ in range(2):
+                    wide, way = float(rng.uniform(45, 90)), float(rng.uniform(0, 2 * np.pi))
+                    much = float(np.exp(rng.uniform(np.log(.4), np.log(.06 * wide))))
+                    bump = much * np.exp(-((x - rng.uniform(100, 412)) ** 2 + (y - rng.uniform(100, 412)) ** 2) / 2 / wide ** 2)
+                    bx, by = bx + bump * np.cos(way), by + bump * np.sin(way)
+            elif shape == "一部がずれる":                      # ひび・継ぎ目を境に、片側だけが動く
+                way, line = float(rng.uniform(0, 2 * np.pi)), float(rng.uniform(70, 130))
+                side = ((x - 256) * np.cos(way) + (y - 256) * np.sin(way)) > line
+                much, to = float(np.exp(rng.uniform(np.log(.3), np.log(5.)))), float(rng.uniform(0, 2 * np.pi))
+                bx, by = np.where(side, much * np.cos(to), 0), np.where(side, much * np.sin(to), 0)
+                told = {"way": way, "line": line, "much": much}
+            elif shape == "ふくらむ":
+                cx, cy, r, e = float(rng.uniform(160, 352)), float(rng.uniform(160, 352)), float(rng.uniform(45, 95)), float(np.exp(rng.uniform(np.log(.008), np.log(.05))))
+                q = np.hypot(x - cx, y - cy) + 1e-6
+                k = -e * np.where(q < r, 1., (r / q) ** 2)
+                bx, by = k * (x - cx), k * (y - cy)
+                told = {"at": [cx, cy], "r": r, "stretch": e}
+            M = cv2.getRotationMatrix2D((SIDE / 2, SIDE / 2), float(rng.normal(0, .3)), 1.)
+            M[:, 2] += rng.normal(0, 2., 2)
+            u, v = x + np.float32(bx), y + np.float32(by)
+            u, v = np.float32(M[0, 0] * u + M[0, 1] * v + M[0, 2]), np.float32(M[1, 0] * u + M[1, 1] * v + M[1, 2])
+            now = cv2.remap(np.float32(scene), u, v, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            for _ in range(2):
+                cv2.circle(m := np.zeros((SIDE, SIDE), np.float32), tuple(int(q) for q in rng.integers(60, SIDE - 60, 2)), int(rng.integers(3, 8)), 1., -1, cv2.LINE_AA)
+                now = now + sign * min(15 * sigma, 90 if top == 255 else 1e9) * m
+            names = [f"{f}_{i:02d}_{tag}.png" for tag in ("ref", "test")]
+            for n, pic in zip(names, (scene, now * float(rng.uniform(.95, 1.05) if f != "ct" else 1.))):
+                cv2.imencode(".png", np.clip(np.rint(pic + _noise(rng, sigma, 1.6 if f == "weave" else .7)), 0, top).astype(kind))[1].tofile(str(out / n))
+            np.save(out / f"{f}_{i:02d}_moved.npy", np.stack([u - x, v - y, np.float32(bx), np.float32(by)], -1).astype(np.float32)[::4, ::4])      # 前の二つ：全部のずれ、後の二つ：置き方のずれを除いた、物の動き
+            rows.append({"field": f, "no": i, "ref": names[0], "test": names[1], "shape": shape, "moved": f"{f}_{i:02d}_moved.npy", "told": told})
+    (out / "truth.json").write_text(json.dumps({"seed": seed, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(rows)} 組 → {out}")
+
+
+def _weave_scene(rng, x, y):
+    wide = cv2.GaussianBlur(rng.normal(0, 1, (SIDE, SIDE)).astype(np.float32), (0, 0), 25) * 25
+    return 130 + 22 * np.sin(2 * np.pi * (x + .05 * y) / 11.3) * np.sin(2 * np.pi * (y - .04 * x) / 9.1) + 12 * wide, 3., np.uint8, 255
+
+
+def _one_motion(job):
+    """部品の約束：関数(前の絵のパス, 今の絵のパス) -> {"at": (n, 2) 今の画素, "from": (n, 2) 前の絵への (右, 下) px, "error": (n,) 1 標準偏差, "known": (n,) 真偽, "moved": (n,) 物が動いたと言えるか}"""
+    spec, folder, row = job
+    cv2.setNumThreads(1)
+    t = time.perf_counter()
+    got = _load(spec)(Path(folder) / row["ref"], Path(folder) / row["test"])
+    took = time.perf_counter() - t
+    true = np.load(Path(folder) / row["moved"])
+    at = np.asarray(got["at"], np.float32)
+    want = np.stack([cv2.remap(true[..., k], at[:, :1] / 4, at[:, 1:] / 4, cv2.INTER_LINEAR)[:, 0] for k in range(4)], -1)
+    known = np.asarray(got["known"], bool)
+    return {"field": row["field"], "shape": row["shape"], "no": row["no"], "off": (np.asarray(got["from"]) - want[:, :2])[known].tolist(), "error": np.asarray(got["error"])[known].tolist(),
+            "moved": np.asarray(got["moved"], bool)[known].tolist(), "really": np.hypot(want[:, 2], want[:, 3])[known].tolist(), "known": float(known.mean()), "seconds": took}
+
+
+def motion(folder: Path, spec: str, out: Path | None, fields=None) -> None:
+    data = json.loads((folder / "truth.json").read_text(encoding="utf-8"))
+    with ProcessPoolExecutor() as pool:
+        rows = list(pool.map(_one_motion, [(spec, str(folder), r) for r in data["rows"] if not fields or r["field"] in fields]))
+    print(f"{'':<16}{'測れた所':>8}{'誤差 中央':>9}{'9割':>7}{'±2倍に入る':>10}{'±3倍':>7}{'動いていないのに':>12}{'1px以上動いたのに気づく':>14}{'秒':>6}")
+    res = {}
+    for name, key in [(f, "field") for f in dict.fromkeys(r["field"] for r in rows)] + [(s, "shape") for s in MOTION]:
+        mine = [r for r in rows if r[key] == name]
+        off = np.concatenate([np.reshape(r["off"], (-1, 2)) for r in mine])
+        err, moved, really = (np.concatenate([np.asarray(r[k]) for r in mine]) for k in ("error", "moved", "really"))
+        if not len(off):
+            continue
+        far, big = np.hypot(*off.T), really > 1
+        res[name] = v = {"known": float(np.mean([r["known"] for r in mine])), "mid": float(np.median(far)), "p90": float(np.quantile(far, .9)), "in2": float((np.abs(off) < 2 * err[:, None]).mean()), "in3": float((np.abs(off) < 3 * err[:, None]).mean()),
+                        "false": float(moved[really < .02].mean()) if (really < .02).any() else 0., "told": float(moved[big].mean()) if big.any() else None, "seconds": float(np.median([r["seconds"] for r in mine]))}
+        print(f"{name:<12}{v['known']:>10.0%}{v['mid']:>10.3f}{v['p90']:>9.3f}{v['in2']:>10.0%}{v['in3']:>10.0%}{v['false']:>14.1%}{'―' if v['told'] is None else format(v['told'], '.0%'):>16}{v['seconds']:>12.1f}")
+    if out:
+        out.write_text(json.dumps({"detector": spec, "seed": data["seed"], "fields": res}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 SOLID = {"thin": ((56, 144, 144), (1., 1., 1.)), "thick": ((28, 176, 176), (3., .8, .8))}       # 断面の数と画素, 間隔 mm（奥, たて, よこ）
 SOLID_CNR = (.5, 20.)                 # 立体では、1 画素あたりの雑音より弱い物まで試す
 
@@ -399,6 +582,13 @@ def _one(job):
         if near:
             free.remove(min(near)[1])
         hits.append(bool(near))
+    for i, d in enumerate(row["truth"]):                     # 広がった物は、変わったのは縁や両端だけ。傷の枠の中に真ん中がある知らせは、その傷のもの
+        if d.get("shape") == "広がる":
+            mine = [k for k in free if all(p - NEAR <= a + b / 2 <= p + q + NEAR for a, b, p, q in zip(got[k]["box"][:2], got[k]["box"][2:], d["box"][:2], d["box"][2:]))]
+            hits[i] = hits[i] or bool(mine)
+            free = [k for k in free if k not in mine]
+    for d in row.get("ignore", ()):                          # 途中の 1 枚だけのゴミ。傷でも余計でもない
+        free = [k for k in free if not all(a < p + q + NEAR and p < a + b + NEAR for a, b, p, q in zip(d["box"][:2], d["box"][2:], got[k]["box"][:2], got[k]["box"][2:]))]
     return {"field": row["field"], "no": row["no"], "moved": row["moved"], "hits": hits, "false": len(free), "clean": not row["truth"], "error": error, "seconds": took}
 
 
@@ -495,6 +685,9 @@ if __name__ == "__main__":
     s = p.add_subparsers(dest="do", required=True)
     q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(USUAL)); q.add_argument("--only-clean", type=int, default=0, help="傷の無い組だけを、分野ごとにこの数（4 の倍数）")
     q = s.add_parser("make-normal", help="正常を何枚も撮った組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default="xray,ct,surface,cel")
+    q = s.add_parser("make-series", help="日を変えて何度も撮った組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default="xray,ct,surface,cel"); q.add_argument("--only-clean", type=int, default=0)
+    q = s.add_parser("make-motion", help="動いた量が分かっている組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default="xray,ct,surface,cel,weave")
+    q = s.add_parser("motion"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path); q.add_argument("--fields")
     q = s.add_parser("make-solid", help="断面を重ねた立体の組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--only-clean", type=int, default=0)
     q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path); q.add_argument("--fields", help="この分野だけ（コンマ区切り）")
     q = s.add_parser("check"); q.add_argument("old", type=Path); q.add_argument("new", type=Path)
@@ -506,6 +699,12 @@ if __name__ == "__main__":
         make(a.folder, a.seed, fields, a.only_clean)
     elif a.do == "make-normal":
         make_normal(a.folder, a.seed, a.fields.split(","))
+    elif a.do == "make-series":
+        make_series(a.folder, a.seed, a.fields.split(","), a.only_clean)
+    elif a.do == "make-motion":
+        make_motion(a.folder, a.seed, a.fields.split(","))
+    elif a.do == "motion":
+        motion(a.folder, a.detector, a.out, a.fields and a.fields.split(","))
     elif a.do == "make-solid":
         make_solid(a.folder, a.seed, a.only_clean)
     elif a.do == "run":

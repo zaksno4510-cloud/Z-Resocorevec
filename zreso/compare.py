@@ -35,6 +35,8 @@ MOST = 300                               # 一つずつ取り出す数の上限
 MANY = .05                               # 見える所のこれだけ以上が違えば、位置の間違いも疑う
 TWO = .8                                # 画素のこれだけ以上が白か黒の端にある絵は、2 値の絵とみなす
 FAINT = .1                              # 2 値の絵で、白と黒の差の何割より小さい差を、雑音とみなすか
+LEFT = (.05, .15)                        # 直したずれのうち、直し残りとみなす分（px, 直した量に対する割合）
+SLIP = .76                               # 縁の違いの、これだけ以上が、その範囲のずれとさざ波で説明できれば、直し残り
 LITTLE = .7                              # 重なりがこれより少ない時も
 WIDE = .35                               # 見える所のこれだけ以上が違えば、同じ物の前後とは言わない
 TELL = (3., 8., 20.)                     # px：見つけられる弱さを言う、丸い傷の直径
@@ -237,10 +239,10 @@ def _prepare(p: Picture) -> tuple[np.ndarray, np.ndarray]:
 
 
 
-def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.ndarray | None = None) -> dict:
-    """基準の絵 ref と、調べる絵 test の、違う所。leave は比べない範囲（調べる絵と同じ大きさの真偽）。"""
+def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.ndarray | None = None, laid: AL.Laid | None = None) -> dict:
+    """基準の絵 ref と、調べる絵 test の、違う所。leave は比べない範囲（調べる絵と同じ大きさの真偽）。laid は、もう分かっている重ね方（あれば、位置を探さない）"""
     rules = rules or Rules()
-    got = _compare(ref, test, rules, leave, False)
+    got = _compare(ref, test, rules, leave, False, laid)
     if rules.turned and (got.get("place_matters") or got.get("differs", 0) > MANY or got.get("seen", 1) < LITTLE):
         # 違う所が多過ぎる時・重なりが少ない時は、位置の間違いを疑う。大きく回した答えの方が、はっきりよく合えばそちら
         again = _compare(ref, test, rules, leave, True)
@@ -278,7 +280,7 @@ def _least(ref, test, fit) -> float:
     return max(.29 * max(abs(ref.step), abs(test.step)) * np.sqrt(2), 1e-7 * float(np.abs(fit).max() + 1e-30))
 
 
-def _compare(ref, test, rules, leave, far) -> dict:
+def _compare(ref, test, rules, leave, far, laid=None) -> dict:
     """場所は全部、調べる絵の画素で言う（左上の画素のまん中が 0, 0）。"_" の中は、図を描くための配列。"""
     a, ma = _prepare(ref)
     b, mb = _prepare(test)
@@ -299,7 +301,7 @@ def _compare(ref, test, rules, leave, far) -> dict:
     if leave.shape != mb.shape:
         raise CompareError("比べない範囲の大きさが、調べる絵と違います")
 
-    laid = AL.align(a, b, ma, mb | leave, far)
+    laid = laid or AL.align(a, b, ma, mb | leave, far)
     if laid.how == "動かさない":
         base["notes"].append("同じ形がくり返す絵で、位置が一つに決まらない。動かさなくても一か所を除いて合うので、動かさずに比べた")
     if rules.bend:
@@ -519,6 +521,16 @@ def _compare(ref, test, rules, leave, far) -> dict:
         for r in found:                                       # 線として見つかった所に重なる候補は、二度言わない
             maybe = [m for m in maybe if not (m["where"] & cv2.dilate(r["where"].astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)).any()]
         rows += found
+    slack = laid.slack                                        # 何枚もまとめた絵だけ。二枚だけの時にも使うと、線画の線に乗った傷まで消えた（80 個中 3 個）
+    if slack is not None:                                     # まとめると雑音が減り、縁に重ねた時の直し残りが目立つ。その範囲で説明できる物は、違いと言わず灰色で見せる
+        worn = _worn(np.float32(b0 - R / 2)) / sig
+        slope = [g.reshape(R.shape) / sig for g in _slopes(b0 - R / 2)]
+        left = [r for r in rows + maybe if _slip(r["where"], R / sig, slope, slack, worn, use)]
+        for r in left:
+            usual |= r["where"]
+        rows, maybe = ([r for r in q if not any(r is s for s in left)] for q in (rows, maybe))
+        if left:
+            base["slips"] = len(left)
     base["limit"] = _limits(sig, use, unit, K, test, [v for v, _ in habits])
     out = _places(rows, A, first, b0, R, sig, see, test, numbers)
     sizes = Z0.Sizes(first - lines, b0 - lines, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0.)
@@ -545,7 +557,52 @@ def _compare(ref, test, rules, leave, far) -> dict:
                       **_levels(r["where"], A, b0), **({"mm2": round(len(ys) * test.spacing[0] * test.spacing[1], 4)} if test.spacing else {})})
     eased_at = _eased(eased & (marks == 0), laid.bend)
     return {"eased": eased_at, "verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": more, "threshold": round(K, 2),
-            "_": {"ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased & (marks == 0), "bend": laid.bend, "diff": R}}
+            "_": {"ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased & (marks == 0), "bend": laid.bend, "diff": R, "laid": laid, "base": ma.shape}}
+
+
+def _slopes(v) -> list:
+    """右へ・下への傾き（1 px あたりの値の変わり方）"""
+    return [cv2.GaussianBlur(cv2.Sobel(np.float32(v), cv2.CV_32F, *o, ksize=3, scale=1 / 8), (0, 0), .7) for o in ((1, 0), (0, 1))]
+
+
+def _worn(v) -> np.ndarray:
+    """画素の間を読んで重ねると、細い線や角に、1 画素ごとに明暗の入れ替わるさざ波が出る。場所ごとの、その大きさの上限（半画素ずらして戻して測る）"""
+    v, out = np.atleast_3d(v), 0.
+    for x, y in ((.5, 0), (0, .5)):
+        w = v
+        for s in (1, -1):
+            w = cv2.warpAffine(w, np.float32([[1, 0, s * x], [0, 1, s * y]]), v.shape[1::-1], flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE).reshape(v.shape)
+        out = out + (v - w) ** 2
+    return 2 * cv2.dilate(np.sqrt(out), np.ones((5, 5), np.uint8)).reshape(v.shape)      # 2：比べる両方の絵に出る分
+
+
+def _slip(m, Z, slope, slack, worn, use) -> bool:
+    """この違いは、縁が slack px までずれた分と、重ねる時のさざ波（worn まで）だけで説明できるか。まわりごと切り出して見る
+
+    物が太った・やせた時は、両側の縁が反対へ動くので、一つのずれでは説明できず、違いとして残る。さざ波は、ならすと消える。本当の変化は、ならしても残る"""
+    x, y, w, h = _box(m)
+    s = np.s_[max(0, y - 6):y + h + 6, max(0, x - 6):x + w + 6]
+    at = (cv2.dilate(m[s].astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) & use[s]
+    e, G = Z[s][at].ravel(), np.stack([g[s][at].ravel() for g in slope], 1)
+    H = G.T @ G + 1e-6 * np.eye(2) * max(float((G ** 2).sum()), 1e-9)
+    d = np.linalg.solve(H, G.T @ e)
+    far = float(np.quantile(slack[s][at], .9))
+    if np.hypot(*d) > far:
+        d = d * far / np.hypot(*d)
+    rest = Z[s] - sum(g[s] * q for g, q in zip(slope, d))
+    wave = rest - cv2.GaussianBlur(rest, (0, 0), 1.).reshape(rest.shape)
+    calm = rest - np.clip(wave, -worn[s], worn[s])
+    # 長い線の上に小さな傷が乗っていると、全体では線の分に埋もれる。いちばん残った所のまわりだけでも、同じ事を確かめる
+    top = cv2.GaussianBlur(calm, (0, 0), 1.4).reshape(rest.shape)
+    y, x = np.unravel_index(int(np.where(m[s], np.linalg.norm(top, axis=-1), 0).argmax()), at.shape)
+    Y, X = np.mgrid[:at.shape[0], :at.shape[1]]
+    for near in (at, at & (np.hypot(Y - y, X - x) <= 6)):
+        n = near.sum() * rest.shape[-1]
+        was = max(float((Z[s][near] ** 2).sum()) - n, 1e-9)
+        now = min(float((rest[near] ** 2).sum()) - n, float((calm[near] ** 2).sum()) - .1 * n)
+        if now > (1 - SLIP) * was:
+            return False
+    return True
 
 
 def _box(m) -> list:

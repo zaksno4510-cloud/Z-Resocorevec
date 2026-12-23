@@ -159,6 +159,8 @@ def say_changes(got: dict) -> str:
         more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
         out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
         fine = tell(c.get("size"))
+        if c.get("cells"):
+            out.append("     " + tell_cells(c))
         if fine:
             out.append("     " + "　".join(f"{k} {v}" for k, v in fine))
     if got.get("maybe"):
@@ -173,6 +175,165 @@ def say_changes(got: dict) -> str:
         out.append(f"比べたのは、絵の {got['seen']:.1%}。残りは見ていない")
     if got.get("clipped"):
         out.append(f"両方とも振り切れていて、違いが分からない所：{got['clipped']:.1%}")
+    return "\n".join(out + [f"注意：{n}" for n in got["notes"]])
+
+
+def tell_cells(c: dict) -> str:
+    return "シートの番号：" + "・".join(c["cells"][:6]) + (f" ほか {len(c['cells']) - 6} マス" if len(c["cells"]) > 6 else "")
+
+
+def sheet_picture(got: dict, test) -> np.ndarray:
+    """今の絵に、物に貼ったシートを写した図。上と左の字が番号（左の字 - 上の数）。違いが乗っているマスに色を付け、番号を書く"""
+    from .sheet import letters
+    cells, plan = got["_"]["cells"], got["sheet"]
+    big = max(1, round(900 / max(cells.shape)))               # 小さい絵は、字が読める大きさに
+    img = np.repeat(np.repeat(look(np.nan_to_num(test.values, nan=0.), inverted=test.inverted), big, 0), big, 1).astype(np.float32)
+    C = np.repeat(np.repeat(cells, big, 0), big, 1)
+    rows = {r["no"]: r for r in got["cells"]}
+    kind = {c["no"]: c["kind"] for c in got["changes"]}
+    for no, r in rows.items():
+        if r["changes"]:
+            at = C == no
+            img[at] = .7 * img[at] + .3 * np.float32(MARK[kind[r["changes"][0]["no"]]])
+    line = np.zeros(C.shape, bool)
+    line[1:] |= C[1:] != C[:-1]
+    line[:, 1:] |= C[:, 1:] != C[:, :-1]
+    img[line] = .35 * img[line] + .65 * np.float32((200, 170, 60))
+    img = cv2.copyMakeBorder(img.astype(np.uint8), 26, 0, 40, 0, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+    write = lambda s, x, y, q=.45, c=(30, 30, 30): cv2.putText(img, s, (int(x), int(y)), cv2.FONT_HERSHEY_SIMPLEX, q, c, 1, cv2.LINE_AA)      # noqa: E731
+    r, c = np.divmod(np.maximum(C - 1, 0), plan["cols"])
+    for k in range(plan["cols"]):                             # 字は、そのマスの列・行が写っている所のまん中に
+        x = np.nonzero(((c == k) & (C > 0)).any(0))[0]
+        if len(x):
+            write(str(k + 1), 40 + x.mean() - 5 * len(str(k + 1)), 17)
+    for k in range(plan["rows"]):
+        y = np.nonzero(((r == k) & (C > 0)).any(1))[0]
+        if len(y):
+            write(letters(k), 10, 26 + y.mean() + 5)
+    for q in got["changes"]:
+        if q["cells"]:
+            x, y, w, _ = q["box"]
+            _number(img, q["no"], int(40 + (x + w) * big + 3), int(26 + q["at"][1] * big + 4), (30, 30, 30))
+    return img
+
+
+def tell_when(c: dict, times: list, dated: bool, unit: str = "") -> list:
+    """(見出し, 文) の並び：いつから・日ごとの値・広さ・進む速さ"""
+    w, out = c.get("when"), []
+    if not w:
+        return out
+    names = [t["name"] for t in times]
+    sheet = lambda n: f"{names.index(n) + 1} 枚目（{n}）"                           # noqa: E731
+    per = " / 日" if dated else " / 枚"
+    slow, steps = w["gradual"], w["steps"]
+    if w["sure"]:
+        when = "少しずつ進んでいる" if slow else f"{sheet(steps[0])}だけ（それまでは無かった）" if w["shape"] == "今だけ" else f"{sheet(steps[0])}から"
+    else:
+        when = "見分けられない：" + "か、".join((["少しずつ進んでいる"] if slow else []) + ([f"{sheet(steps[0])}から" if len(steps) == 1 else f"{names.index(steps[0]) + 1}〜{names.index(steps[-1]) + 1} 枚目のどれかから"] if steps else []))
+    out.append(("いつから", when))
+    line = lambda rows: " → ".join("？" if v is None else f"{v:g}±{e:g}" for v, e in rows)                 # noqa: E731
+    out.append(("まわりとの差", line(c["course"]) + unit))
+    if "speed" in w and w["shape"] == "少しずつ":
+        out.append(("進む速さ", f"{w['speed'][0]:+g} ± {w['speed'][1]:g}{unit}{per}"))
+    if "area" in c:
+        out.append(("広さ", line(c["area"]) + " px²"))
+        if "speed" in c["area_when"]:
+            out.append(("広がる速さ", f"{c['area_when']['speed'][0]:+g} ± {c['area_when']['speed'][1]:g} px²{per}"))
+    return out
+
+
+def say_past(got: dict) -> str:
+    """過去の絵を全部使った答え"""
+    out = say_changes(got).split("\n")
+    unit = f" {got['unit']}" if got.get("unit") else ""
+    if "times" in got:
+        t = got["times"]
+        out.insert(1, f"使った絵：{len(t)} 枚（" + "、".join(f"{k + 1}. {q['name']}" + (f"＝{q['at'] - t[0]['at']:g} 日目" if got["dated"] else "") for k, q in enumerate(t)) + "）")
+        for c in got["changes"]:
+            at = next((k for k, s in enumerate(out) if s.startswith(f"  {c['no']}. ")), None)
+            if at is not None:
+                out[at + 1:at + 1] = ["     " + f"{k}：{v}" for k, v in tell_when(c, t, got["dated"], unit)]
+        if got["once"]:
+            out.append("途中の 1 枚だけに写った物（今の変化ではない）：" + "、".join(f"{q['time']} の ({q['at'][0]:g}, {q['at'][1]:g})" for q in got["once"][:12]))
+    return "\n".join(out)
+
+
+def past_picture(got: dict, S: np.ndarray, inverted=False) -> np.ndarray | None:
+    """違う所ごとに、同じ場所を古い順に並べた図。上の数字は何枚目か、左の数字は違いの番号。下の棒は、まわりとの差（細い線は ±）"""
+    rows = [c for c in got["changes"] if "course" in c][:12]
+    if not rows:
+        return None
+    lines, side = [], 112
+    for c in rows:
+        x, y, w, h = c["box"]
+        r = int(max(18, .9 * max(w, h) + 8))
+        cx, cy = x + w // 2, y + h // 2
+        cut = [cv2.copyMakeBorder(np.nan_to_num(v), r, r, r, r, cv2.BORDER_REPLICATE).reshape(v.shape[0] + 2 * r, v.shape[1] + 2 * r, -1)[cy:cy + 2 * r + 1, cx:cx + 2 * r + 1] for v in S]
+        lo, hi = np.percentile(np.stack(cut), (.5, 99.5))
+        q = np.float64([[np.nan, np.nan] if a is None else [a, b] for a, b in c["course"]])
+        low, top = min(0., np.nanmin(q[:, 0] - q[:, 1])), max(0., np.nanmax(q[:, 0] + q[:, 1]))
+        at = lambda v, low=low, top=top: int(round(4 + 40 * (top - v) / max(top - low, 1e-12)))        # noqa: E731
+        tiles = [np.full((side + 50, 34, 3), 255, np.uint8)]
+        cv2.putText(tiles[0], str(c["no"]), (6, side // 2 + 6), cv2.FONT_HERSHEY_SIMPLEX, .6, (30, 30, 30), 1, cv2.LINE_AA)
+        for k, v in enumerate(cut):
+            img = cv2.resize(look(v, lo, max(hi, lo + 1e-9), inverted), (side, side), interpolation=cv2.INTER_NEAREST)
+            _number(img, k + 1, 5, 18, (30, 30, 30))
+            bar = np.full((50, side, 3), 255, np.uint8)
+            cv2.line(bar, (0, at(0)), (side, at(0)), (190, 190, 190), 1)
+            if np.isfinite(q[k, 0]):
+                a, b = sorted((at(0), at(q[k, 0])))
+                cv2.rectangle(bar, (side // 2 - 14, a), (side // 2 + 14, b), MARK[c["kind"]], -1)
+                cv2.line(bar, (side // 2, at(q[k, 0] + q[k, 1])), (side // 2, at(q[k, 0] - q[k, 1])), (30, 30, 30), 1)
+            tiles.append(np.hstack([np.vstack([img, bar]), np.full((side + 50, 5, 3), 255, np.uint8)]))
+        lines.append(np.hstack(tiles))
+        lines.append(np.full((8, lines[-1].shape[1], 3), 255, np.uint8))
+    return np.vstack(lines)
+
+
+def motion_picture(got: dict, test) -> np.ndarray:
+    """動きの地図。矢印は動いた向き（長さは見やすく伸ばしてある。上の帯の x の数だけ）、色は動いた量（薄い黄→濃い赤）。小さい点は「動いていない」、印の無い所は「分からない」"""
+    grey = look(np.nan_to_num(test.values, nan=0.), inverted=test.inverted)
+    img = cv2.cvtColor(cv2.cvtColor(grey, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    big = max(1, int(np.ceil(900 / max(img.shape[:2]))))
+    img = cv2.resize(img, None, fx=big, fy=big, interpolation=cv2.INTER_CUBIC if big > 1 else cv2.INTER_AREA)
+    img = (img * .55 + 95).clip(0, 255).astype(np.uint8)
+    size = np.hypot(got["move"][..., 0], got["move"][..., 1])
+    top = float(size[got["moved"]].max()) if got["moved"].any() else 1.
+    k = 1.15 * got["grid"] / top
+    for i, j in np.argwhere(got["known"]):
+        p = np.float64([got["x"][i, j], got["y"][i, j]])
+        if not got["moved"][i, j]:
+            cv2.circle(img, tuple(int(v) for v in (p + .5) * big), 2, (120, 90, 40), -1, cv2.LINE_AA)
+            continue
+        q, s = p + got["move"][i, j] * k, float(size[i, j]) / top
+        c = tuple(int(v) for v in (1 - s) * np.float64([90, 215, 250]) + s * np.float64([30, 20, 170]))
+        a, b = (tuple(int(v) for v in (z + .5) * big) for z in (p, q))
+        cv2.arrowedLine(img, a, b, (255, 255, 255), 4, cv2.LINE_AA, tipLength=.3)
+        cv2.arrowedLine(img, a, b, c, 2, cv2.LINE_AA, tipLength=.3)
+    for r in got["parts"]:
+        x, y, w, h = (int(v * big) for v in r["box"])
+        cv2.rectangle(img, (x, y), (x + w, y + h), (60, 60, 60), 1, cv2.LINE_AA)
+        _number(img, r["no"], x + 3, y + 20, (30, 30, 30))
+    head = np.full((40, img.shape[1], 3), 255, np.uint8)      # 上の帯：矢印を何倍に伸ばしたかと、色の目盛り
+    if got["moved"].any():
+        cv2.putText(head, f"arrow x{k:.3g}    0", (10, 26), cv2.FONT_HERSHEY_SIMPLEX, .6, (30, 30, 30), 1, cv2.LINE_AA)
+        for q in range(160):
+            head[12:28, 200 + q] = (1 - q / 159) * np.float64([90, 215, 250]) + q / 159 * np.float64([30, 20, 170])
+        cv2.putText(head, f"{top:.3g} px", (370, 26), cv2.FONT_HERSHEY_SIMPLEX, .6, (30, 30, 30), 1, cv2.LINE_AA)
+    return np.vstack([head, img])
+
+
+def say_motion(got: dict) -> str:
+    way = lambda v: "・".join(([f"{'右' if v[0] > 0 else '左'}へ {abs(v[0]):.2f}"] if abs(v[0]) > .005 else []) + ([f"{'下' if v[1] > 0 else '上'}へ {abs(v[1]):.2f}"] if abs(v[1]) > .005 else [])) or "0"      # noqa: E731
+    out = [f"動き：{'動いた所がある（' + str(len(got['parts'])) + ' か所）' if got['parts'] else '動いた所は見つからない'}　測れた所 {got['seen']:.0%}（{int(got['known'].sum())} 升目）"]
+    p = got["place"]
+    out.append(f"置き方の違い（引いた分）：ずれ {p['shift'][0]:g}, {p['shift'][1]:g} px・回り {p['turn']:g} 度")
+    for r in got["parts"][:20]:
+        m = r["most"]
+        out.append(f"  {r['no']}. 枠 ({r['box'][0]}, {r['box'][1]}) から {r['box'][2]}×{r['box'][3]}　ならして {way(r['move'])} px　最大 {m['px']:g} ± {m['error']:g} px" + (f"（{m['mm']:g} ± {m['error_mm']:g} mm）" if "mm" in m else "") + f"、場所 ({m['at'][0]:g}, {m['at'][1]:g})")
+        if "stretch" in r:
+            v, e = r["stretch"]
+            out.append(f"     広さの{'伸び' if v > 0 else '縮み'} 最大 {abs(v):.2%} ± {e:.2%}")
     return "\n".join(out + [f"注意：{n}" for n in got["notes"]])
 
 

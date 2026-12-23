@@ -40,6 +40,17 @@ python scripts/bench.py make-solid 素材_立体 --seed 1
 
 `--only-clean` は傷の無い組だけで、余計な知らせを数える（傷のある組だけで数えると、珍しい失敗が見えない）。`make-normal` は、同じ物を何度も撮った組で、毎回ずれ・露出・なだらかな揺れ（呼吸や置き方）が入る。`make-solid` は CT に似せた断面の重なり。測る関数は `scripts/engine.py` の `detect`・`detect_with_maybe`・`detect_normal`・`solid`（立体）・`solid_by_slices`（立体の比べる相手）。
 
+日を変えて何度も撮った組（`past`）と、動いた量が分かっている組（`motion`）：
+
+```bash
+python scripts/bench.py make-series 素材_流れ --seed 1
+python scripts/bench.py run 素材_流れ --detector scripts/engine.py:series -o 今.json
+python scripts/bench.py make-motion 素材_動き --seed 1
+python scripts/bench.py motion 素材_動き --detector scripts/engine.py:motion -o 今.json
+```
+
+`series` は、比べる相手の `series_first`（最初と今の二枚だけ）・`series_mean`（過去の平均と今）と並べて読む。相手に勝っていなければ、何枚も使う意味が無い。`motion` は誤差の小ささだけでなく、「動いていないのに」（動いたと言った割合）と「±2倍に入る」を見る。
+
 揺れや位置のずれを直す変更では、余計が減った事だけで喜ばない。**一つの物だけが動いた・太った組でも必ず測る**。ずれの直しは、本物の変化も一緒に消しうる（実際に一度、4 px 動いた物を黙って消した）。
 
 大きさ・幅・長さ・動きの測り方を変えた時は、別の台で測る（1 回 90 秒ほど）：

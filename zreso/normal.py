@@ -21,6 +21,20 @@ ODD = 6.                     # ほかの正常の揺れの何倍外れたら、�
 FEW = 5                      # これより少ないと、場所ごとの揺れは当てにしにくい
 
 
+def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.ndarray, AL.Laid] | None:
+    """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方)。見えない所は NaN。位置を合わせられなければ None"""
+    laid = AL.align(v, aim, m, off)
+    if laid.how == "確かめられない":
+        return None
+    if rules.bend:
+        laid = AL.bend(v, _for_bend(v, aim, m, off, laid, one, goal, rules), m, off, laid)
+    v, m = AL.lay(v, m, laid, aim.shape[:2])
+    v = v if v.ndim == 3 else v[..., None]
+    if rules.light == "fit" and (~(m | off)).sum() >= 400:
+        v = np.dstack([_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), ~(m | off))[0] for c in range(aim.shape[2])])
+    return np.where(m[..., None], np.nan, v).astype(np.float32), laid
+
+
 def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Picture:
     """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。"""
     if len(pictures) < 2:
@@ -37,16 +51,12 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Pic
     stack = []
     for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
         if k:
-            laid = AL.align(v, aim, m, off)
-            if bend:
-                laid = AL.bend(v, _for_bend(v, aim, m, off, laid, pictures[k], pictures[0], Rules(light=light)), m, off, laid)
-            if laid.how == "確かめられない":
+            got = onto(v, m, aim, off, pictures[k], pictures[0], Rules(light=light, bend=bend))
+            if got is None:
                 raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
-            v, m = AL.lay(v, m, laid, shape[:2])
-            v = v if v.ndim == 3 else v[..., None]
-            if light == "fit":
-                v = np.dstack([_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), ~(m | off))[0] for c in range(shape[2])])
-        stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
+            stack.append(got[0])
+        else:
+            stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
     aim, spread, count, odd = _sum_up(np.stack(stack))
     off = count < max(2, len(raw) // 2)
     aim = np.where(off[..., None], 0, aim)
