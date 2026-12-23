@@ -286,6 +286,7 @@ def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
 
 
 def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
+    rules = rules or C.Rules()
     q = stage(ref, test, rules)
     A, B, use, laid, light, noise, (old, now), tops, pairs = (q[k] for k in ("A", "B", "use", "laid", "light", "noise", "found", "tops", "pairs"))
     nodes = [{"id": "台紙", "level": "台紙", "parent": None, "was": None, "now": None, "share": None, "own": laid.told, "usual": None, "sure": None, "light": light, "history": ["重ねた" if laid.how == "重ねた" else laid.how], "children": []}]
