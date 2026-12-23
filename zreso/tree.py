@@ -279,7 +279,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
             g["r"] = _measure(v, g, s, test.spacing)
             g["r"]["edge"] |= bool((g["m"] & rim).any())
         _nest(found)
-    nodes = [{"id": "台紙", "level": "台紙", "parent": None, "was": None, "now": None, "own": laid.told, "light": light, "history": ["重ねた" if laid.how == "重ねた" else laid.how], "children": []}]
+    nodes = [{"id": "台紙", "level": "台紙", "parent": None, "was": None, "now": None, "share": None, "own": laid.told, "usual": None, "sure": None, "light": light, "history": ["重ねた" if laid.how == "重ねた" else laid.how], "children": []}]
     tops = [[g for g in found if g["parent"] is None or g["px"] >= SHEET and found[g["parent"]]["parent"] is None and found[g["parent"]]["px"] > .1 * use.sum()] for found in (old, now)]
     pairs = _pair(*tops)
     back = {i: j for j, i in pairs.items()}
