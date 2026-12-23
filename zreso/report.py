@@ -444,3 +444,55 @@ def tree_picture(got: dict, test) -> np.ndarray:
                 cv2.circle(img, at, r, colour, 2, cv2.LINE_AA)
                 _number(img, n["id"], at[0] + r + 2, at[1] + 5, colour)
     return np.hstack([left, np.full((left.shape[0], 6, 3), 255, np.uint8), right])
+
+
+def say_gaps(got: dict) -> str:
+    """間隔を、変わった所から順に"""
+    two = any(g["now"] for g in got["gaps"])
+    out = [f"位置は{got['place']['how']}。間隔 {len(got['gaps'])} か所" if two else f"間隔 {len(got['gaps'])} か所"]
+
+    def one(q, share):
+        if q is None:
+            return "測れない"
+        v = f"{q['under']:g} px 以下" if "under" in q else f"{q['gap'][0]:g} ± {q['gap'][1]:g} px"
+        if "mm" in q and "under" not in q:
+            v += f"（{q['mm'][0]:g} ± {q['mm'][1]:g} mm）"
+        return v + (f"・物の大きさの {100 * share[0]:.1f} %" if share and "under" not in q else "")
+    for g in sorted(got["gaps"], key=lambda g: (g["history"] in ("同じ", "分からない"), -abs(g["change"][0]) if g["change"] else 0)):
+        name, share = ("物 " if g["things"] else "") + g["id"], g["share"] or [None, None]
+        if not two:
+            out.append(f"{name}　{one(g['was'], share[0])}")
+            continue
+        line = f"{name}　{g['history']}　{one(g['was'], share[0])} → {one(g['now'], share[1])}"
+        if g["change"]:
+            line += f"　差 {g['change'][0]:+g} ± {g['change'][1]:g} px"
+            if g["percent"] and g["history"] != "同じ":
+                line += f"（{g['percent'][0]:+g} ± {g['percent'][1]:g} %）"
+        out.append(line)
+    out.append("いちばん狭い所の、縁から縁まで。前の絵の間隔は、撮り方の倍率を今の絵にそろえた値。± は 1 標準偏差で、3 倍を超えた時だけ変わったと言う" if two else "いちばん狭い所の、縁から縁まで。± は 1 標準偏差")
+    return "\n".join(out)
+
+
+def gaps_picture(got: dict, test) -> np.ndarray:
+    """今の絵に、測った所（赤：広がった　青：狭くなった　黄：同じ）"""
+    v = np.nan_to_num(test.values, nan=0.)
+    big = max(1, round(1000 / max(v.shape[:2])))
+    img = np.repeat(np.repeat(look(v, inverted=test.inverted), big, 0), big, 1).copy()
+    to = lambda p: tuple(int(round((c + .5) * big)) for c in p)                                          # noqa: E731
+    for g in got["gaps"]:
+        q = g["now"] or g["was"]
+        if q is None:
+            continue
+        colour = {"広がった": RED, "狭くなった": BLUE}.get(g["history"], YELLOW)
+        cv2.line(img, to(q["from"]), to(q["to"]), colour, 2, cv2.LINE_AA)
+        for p in (q["from"], q["to"]):
+            cv2.circle(img, to(p), 3, colour, -1, cv2.LINE_AA)
+        x, y = to(np.add(q["from"], q["to"]) / 2)
+        text = f"<{q['under']:g}" if "under" in q else f"{q['gap'][0]:.1f}"
+        if g["change"] and g["history"] != "同じ":
+            text += f" ({g['change'][0]:+.1f})"
+        _number(img, text, x + 8, y - 6, colour)
+    for k, t in enumerate(got["_"]["tops"][0] if got["_"]["named"] else []):
+        x, y = to(t["r"]["at"])
+        _number(img, f"{k + 1}", x - 6, y + 6, (30, 30, 30))
+    return img

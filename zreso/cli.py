@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, compare as C, ledger as L, motion as M, normal as N, past as P, report as R, sheet as H, solid as S, tree as E, view as V
+from . import __version__, compare as C, gap as G, ledger as L, motion as M, normal as N, past as P, report as R, sheet as H, solid as S, tree as E, view as V
 from .read import ReadError, read
 from .volume import Volume, read as read_volume
 
@@ -131,13 +131,19 @@ def main(argv=None) -> int:
     e.add_argument("test", help="今の絵")
     e.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
     e.add_argument("--normal", nargs="+", help="変わっていないと分かっている絵（3 枚以上）。物ごとの、いつもの範囲を作る")
+    g = sub.add_parser("gap", help="間隔：物の縁から、となりの物の縁まで。二枚なら、広がったか狭くなったか")
+    g.add_argument("ref", help="前の絵（一枚だけ測る時も、ここ）")
+    g.add_argument("test", nargs="?", help="今の絵")
+    g.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
+    g.add_argument("--line", action="append", metavar="x1,y1,x2,y2", help="測る場所。前の絵の上で、片方の物の中から、もう片方の物の中まで。何本でも")
+    g.add_argument("--band", type=float, default=16., help="線の幅（px。既定 16）。この中の、いちばん狭い所と平均を測る")
     t = sub.add_parser("things", help="一枚（一つの立体）の中の物に番号を付けて測る")
     t.add_argument("ref")
     f = sub.add_parser("follow", help="古い順に並べて、同じ物を追う（変化の台帳）")
     f.add_argument("pictures", nargs="+")
-    for q in (c, u, m, e, t, f):
+    for q in (c, u, m, e, g, t, f):
         q.add_argument("-o", "--out", type=Path, help="答え（JSON）と図を入れるフォルダ")
-    for q in (c, u, m, e, t, f, n):
+    for q in (c, u, m, e, g, t, f, n):
         q.add_argument("--spacing", type=float, help="画素の間隔 mm（ファイルに無い時）")
         q.add_argument("--unit", help="値の単位（ファイルに無い時）")
         q.add_argument("--page", type=int, help="何枚も入ったファイルの、何枚目か（0 から）")
@@ -150,7 +156,7 @@ def main(argv=None) -> int:
     def load(path):
         if a.what == "compare" and str(path).lower().endswith(".npz"):
             return N.load(path)
-        if a.what in ("past", "motion", "tree") and Path(path).is_dir():
+        if a.what in ("past", "motion", "tree", "gap") and Path(path).is_dir():
             raise ReadError(f"{a.what} は平面の絵だけです。断面のフォルダどうしは compare で比べてください")
         if getattr(a, "solid", False) or Path(path).is_dir():
             v = read_volume(path, a.spacing)
@@ -210,6 +216,20 @@ def main(argv=None) -> int:
             print(R.say_tree(got))
             _out(a, "階層の答え", got, [("階層の図.png", R.tree_picture(got, test))])
             return int(any(n["history"][0] not in ("同じ", E.NOT_LAID, E.UNCLEAR) for n in got["nodes"][1:]))
+        if a.what == "gap":
+            lines = None
+            if a.line:
+                try:
+                    lines = [tuple(float(v) for v in q.split(",")) for q in a.line]
+                except ValueError:
+                    lines = [()]
+                if any(len(q) != 4 for q in lines):
+                    raise ReadError("--line は x1,y1,x2,y2 の四つの数です")
+            ref, test = load(a.ref), load(a.test) if a.test else None
+            got = G.measure(ref, test, rules(a.field), lines, a.band)
+            print(R.say_gaps(got))
+            _out(a, "間隔の答え", got, [("間隔の図.png", R.gaps_picture(got, test or ref))])
+            return int(any(q["history"] in ("広がった", "狭くなった") for q in got["gaps"]))
         if a.what == "normal":
             got = N.build([load(p) for p in a.pictures])
             N.save(got, a.out)

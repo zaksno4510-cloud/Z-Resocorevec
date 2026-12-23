@@ -23,6 +23,8 @@ HALF = 4., 14.               # px：向き合う縁に沿って、片側に見�
 SIDE = 7.                    # px：縁の外側（物の中）へ見る深さ
 SAY = 3.                     # 誤差の何倍違えば、変わったと言うか
 FORM = .02                   # 当てはめる形のあいまいさ（濃さの段差に対する割合）
+LOST = 4.                    # px：切り出した縁のおおよその間隔と、これより違う答えは信じない
+BLUR = .2, 4.                # px：ぼけの強さとして、ありうる範囲
 SHARE = .4                   # 誤差が間隔のこの割合を超えたら、「これ以下」とだけ言う
 
 
@@ -37,8 +39,15 @@ def _facing(a: np.ndarray, b: np.ndarray):
 
 
 def _curves(q, t):
-    """当てはめた二本の縁（t：縁に沿った場所）"""
-    return tuple(q[k] + t * (q[k + 1] + t * (q[k + 2] + t * (q[j] + t * q[j + 1]))) for k, j in ((0, 14), (3, 16)))
+    """当てはめた二本の縁（t：縁に沿った場所）。曲がりは 10 px を 1 とする単位で持つ（小さ過ぎる数は、当てはめの刻みに負ける）"""
+    u = t / 10
+    return tuple(q[k] + q[k + 1] * t + u * u * (q[k + 2] + u * (q[j] + u * q[j + 1])) for k, j in ((0, 14), (3, 16)))
+
+
+def _bends(q, t):
+    """二本の縁の曲がり（2 階微分）"""
+    u = t / 10
+    return tuple((2 * q[k] + 6 * q[j] * u + 12 * q[j + 1] * u * u) / 100 for k, j in ((2, 14), (5, 16)))
 
 
 def _closest(q, half):
@@ -60,6 +69,7 @@ def _closest(q, half):
 
 def _fit(v, use, p, q, half, sigma, blur, ground, link, still=False):
     """p（左の縁）から q（右の縁）への向きで、二本の縁を当てはめる。still：見る場所を動かさない（人が決めた帯）"""
+    rough, far = float(np.hypot(*(q - p))), (p + q) / 2
     for turn in range(3):
         mid, d = (p + q) / 2, q - p
         wide = max(float(np.hypot(*d)), 1e-6)
@@ -85,22 +95,29 @@ def _fit(v, use, p, q, half, sigma, blur, ground, link, still=False):
         # 0-2 左の縁・3-5 右の縁・6-8 濃さ（左・すき間・右）・9 ぼけ・10-13 物の中のゆるい坂・14-17 縁の、円より細かい曲がり
         start = np.float64([-wide / 2, 0, 0, wide / 2, 0, 0, L, G, R, blur[0], *[0] * 8])
         slope = tall / 25
-        prior = {2: (0., .08), 5: (0., .08), 14: (0., 1e-3), 15: (0., 1e-4), 16: (0., 1e-3), 17: (0., 1e-4), 7: ground, 9: blur, **{k: (0., slope) for k in range(10, 14)}}
+        prior = {2: (0., 8.), 5: (0., 8.), **{k: (0., 1.) for k in range(14, 18)}, 7: ground, 9: blur, **{k: (0., slope) for k in range(10, 14)}}
 
         def model(k):
             a, b = _curves(k, t)
             z = max(abs(k[9]), .2)
-            in_a, in_b = ndtr((a - w) / z / np.sqrt(1 + (k[1] + 2 * k[2] * t) ** 2)), ndtr((w - b) / z / np.sqrt(1 + (k[4] + 2 * k[5] * t) ** 2))
+            # 丸い縁は、ぼけると丸みの内側へ寄って見える（ぼけ² × 曲がり ÷ 2）。その分を入れて当てはめるので、a・b は本当の縁
+            ca, cb = _bends(k, t)
+            a, b = a + z * z / 2 * ca, b + z * z / 2 * cb
+            in_a, in_b = ndtr((a - w) / z / np.sqrt(1 + (k[1] + k[2] * t / 50) ** 2)), ndtr((w - b) / z / np.sqrt(1 + (k[4] + k[5] * t / 50) ** 2))
             return k[7] + (k[6] - k[7] + k[10] * (w - a) + k[11] * t) * in_a + (k[8] - k[7] + k[12] * (w - b) + k[13] * t) * in_b
         k, J, e = Z._solve(model, start, data, prior, noise)
         gap, ta, tb = _closest(k, half)
         a, b = _curves(k, ta)[0], _curves(k, tb)[1]
+        if not np.isfinite(k).all() or gap <= 0 or abs(gap - rough) > LOST or not BLUR[0] < abs(k[9]) < BLUR[1]:
+            return None                                       # 当てはめが、見ている縁から離れた
         to = lambda t_, w_: mid + t_ * s + w_ * n                                                    # noqa: E731
         p2, q2 = to(ta, a), to(tb, b)
         edge = max(abs(ta), abs(tb)) > .7 * half
         if still or turn == 2 or not (edge or np.hypot(*(p2 - p)) + np.hypot(*(q2 - q)) > 2.5) or np.hypot(*(q2 - p2)) < .3:
             break
         p, q = p2, q2
+        if np.hypot(*((p + q) / 2 - far)) > 2 * half:
+            return None
     size = len(data)
     chi = float(np.sqrt(np.mean(e[:size] ** 2)))
     # 雑音は隣どうしでつながっている。画素の表に戻して、つながりごと誤差にする
@@ -143,7 +160,21 @@ def _sheet(v, use):
     if calm.sum() > 4000:                                     # ゆるい濃淡を引いてから。引いた分の負のつながりは、0 とみなす
         flat = v - cv2.GaussianBlur(v, (0, 0), 6)
         link = np.maximum(Z.link_of(flat / sigma, calm), 0)
-    return {"v": v, "use": use, "sigma": sigma, "blur": Z.blur_of(v, use, sigma), "link": link}
+    return {"v": v, "use": use, "sigma": sigma, "blur": Z.blur_of(v, use & ~_opposed(v, sigma), sigma), "link": link}
+
+
+def _opposed(v, sigma):
+    """向かいに、逆向きの縁が近くにある縁。なますと打ち消し合って急に見えるので、ぼけの強さを読むのには使わない"""
+    s = cv2.GaussianBlur(v, (0, 0), 1.)
+    gx, gy = (cv2.Sobel(s, cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1)))
+    G = np.hypot(gx, gy) + 1e-12
+    y, x = np.mgrid[:v.shape[0], :v.shape[1]].astype(np.float32)
+    bad = np.zeros(v.shape, bool)
+    for d in (*range(-9, -1), *range(2, 10)):
+        at = x + d * gx / G, y + d * gy / G
+        far = [cv2.remap(q, *at, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) for q in (gx, gy)]
+        bad |= (far[0] * gx + far[1] * gy) / G < -np.maximum(.25 * G, .6 * sigma)
+    return bad & (G > .6 * sigma)
 
 
 def _ground(sheet, away, at, reach):
@@ -247,7 +278,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
                 row["share"] = [None if g is None else [round(v / m, 4) for v in g["gap"]] for g, m in zip((was, after), (*mean, mean[-1]))]      # 二つの物の直径の平均に対する割合
                 rows.append(row)
     out["gaps"] = rows
-    out["_"] = {"tops": base["tops"], "ref": base["A"]}
+    out["_"] = {"tops": base["tops"], "named": not lines}
     return out
 
 

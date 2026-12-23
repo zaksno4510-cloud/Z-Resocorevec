@@ -43,6 +43,11 @@ def _to(p, shot, shape):
     return np.stack([a * q[..., 0] - b * q[..., 1], b * q[..., 0] + a * q[..., 1]], -1) + c + shot["d"]
 
 
+def _cover(d):
+    """縁までの距離（内側が正）→ 細かい点の中で、中身が占める割合。点で切ると、水平に近い縁が 1/FINE px の階段になり、答えの方がずれる"""
+    return np.clip(d * FINE + .5, 0, 1)
+
+
 def _finish(v, blur, light, r):
     v = cv2.resize(v, None, fx=1 / FINE, fy=1 / FINE, interpolation=cv2.INTER_AREA)
     return light * (cv2.GaussianBlur(v, (0, 0), blur) + r.normal(0, SD, v.shape))
@@ -88,11 +93,12 @@ def _draw(shape, shot, things, ground, blur, r):
     v = cv2.remap(ground, x + 80, y + 80, cv2.INTER_LINEAR)
     for o in things:
         u, w = x - o["at"][0], y - o["at"][1]
-        inside = np.hypot(u, w) < _rim(o, np.arctan2(w, u))
+        cover = _cover(_rim(o, np.arctan2(w, u)) - np.hypot(u, w))
+        inside = cover > 0
         body = np.full(int(inside.sum()), o["tone"], np.float32)
         for gx, gy, wide, high in o["grain"]:
             body += high * np.exp(-((u[inside] - gx) ** 2 + (w[inside] - gy) ** 2) / 2 / wide ** 2)
-        v[inside] += body
+        v[inside] += body * cover[inside]
     return _finish(v, blur, shot["light"], r)
 
 
@@ -145,9 +151,15 @@ def joint(seed):
         q = sum(a * np.sin(t / w + p) for a, w, p in waves[which])
         return -wide / 2 + q if which == 0 else wide / 2 + q + turned * t
 
+    # 人が引いた線：少し斜めで、長さもまちまち。答えは、この線の幅の中の、いちばん狭い所
+    slant, far = float(np.radians(r.uniform(-6, 6))), want / 2 + r.uniform(7, 12, 2)
+    along = np.float64([np.cos(slant), np.sin(slant)])
+    middle = (far[1] - far[0]) / 2 * np.float64([-along[1], along[0]])
+
     def narrowest(wide, turned):
-        t = np.linspace(-band, band, 6000)
-        return _near(*(np.stack([t, edge(j, t, wide, turned)], 1) for j in (0, 1)))
+        t = np.linspace(-band - 8, band + 8, 9000)
+        sides = [np.stack([t, edge(j, t, wide, turned)], 1) for j in (0, 1)]
+        return _near(*(p[np.abs((p - middle) @ along) <= band] for p in sides))
     row = {"step": step, "wedge": wedge}
     pictures = []
     base = want - narrowest(want, 0)[0] + want
@@ -158,14 +170,13 @@ def joint(seed):
         t, n = (x - c[0]) * k + (y - c[1]) * s, -(x - c[0]) * s + (y - c[1]) * k
         v = cv2.remap(ground, x + 80, y + 80, cv2.INTER_LINEAR)
         for px, py, wide_, high in dots:
-            v += high * (np.hypot(x - px, y - py) < wide_)
-        v += tones[0] * (n < edge(0, t, wide, tilt)) + tones[1] * (n > edge(1, t, wide, tilt))
+            v += high * _cover(wide_ - np.hypot(x - px, y - py))
+        v += tones[0] * _cover(edge(0, t, wide, tilt) - n) + tones[1] * _cover(n - edge(1, t, wide, tilt))
         pictures.append(_finish(np.float32(v), blur, shot["light"], r))
         g, p, q = narrowest(wide, tilt)
         back = lambda p: _to(np.float64([c[0] + k * p[0] - s * p[1], c[1] + s * p[0] + k * p[1]]), shot, shape).tolist()      # noqa: E731
         row[key] = {"gap": g, "from": back(p), "to": back(q)}
-    a, far = lean + np.radians(r.uniform(-6, 6)), want / 2 + r.uniform(7, 12, 2)                                                   # 人が引いた線：少し斜めで、長さもまちまち
-    way = np.float64([-np.sin(a), np.cos(a)])
+    way = np.float64([-np.sin(lean + slant), np.cos(lean + slant)])
     row["line"] = [*map(float, c - far[0] * way), *map(float, c + far[1] * way)]
     row["band"] = 2 * band
     return *pictures, {"kind": "joint", "blur": blur, "rows": [row]}
