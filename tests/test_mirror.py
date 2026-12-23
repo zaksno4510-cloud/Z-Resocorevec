@@ -46,8 +46,10 @@ def test_a_thing_on_one_side_is_told_as_a_pair():
     assert got["verdict"] == "左右で違う所がある" and len(rows) == 1 and rows[0]["kind"] == "左右で違う" and len(got["changes"]) <= 2
     both = sorted([rows[0]["at"], rows[0]["mirror"]["at"]])
     assert abs(both[0][0] + both[1][0] - 260) < 14 and {rows[0]["side"]} <= {"絵の左", "絵の右"}                       # 向かい側は、軸をはさんで反対の同じ所
+    # 傾けて撮った分だけ、軸も傾く。人そのものにも傾きがあるので、傾けない絵との差で見る（2 度は、絵の上から下までで 8.3 px）
     (x0, _), (x1, _) = got["axis"]
-    assert abs(x0 - x1) > 4 and abs((x0 + x1) / 2 - 130) < 5                                # 2 度傾いた軸
+    (u0, _), (u1, _) = mirror._line(mirror._axis(body(50, (85, 90, 5, 60), heart=0.)), 240, 260)
+    assert abs((x0 - x1) - (u0 - u1) - 8.3) < 1.5 and abs((x0 + x1) / 2 - 130) < 5
 
 
 def test_not_a_thing_with_two_sides():

@@ -255,6 +255,14 @@ def tilt(ref, test, miss_ref, miss_test, laid: AL.Laid) -> AL.Laid:
     return _choose(ra, tb, oa, ob, a, laid, flat, g[0], g, sd, (h, w))
 
 
+def _not_flat(H, h, w) -> float:
+    """ずれ・回り・大きさだけでは表せない分（四隅で、px）。これが小さければ、斜めではなく、回っただけ"""
+    q = _corners(H, h, w) @ np.array([1, 1j])
+    p = np.array([0, w - 1, 0, w - 1]) + 1j * np.array([0, 0, h - 1, h - 1])
+    p, q = p - p.mean(), q - q.mean()
+    return float(np.abs(q - (p.conj() @ q) / (np.abs(p) ** 2).sum() * p).max())
+
+
 def _choose(ra, tb, oa, ob, a, laid, flat, H, g, sd, shape):
     h, w = shape
     s, lost = max(sd, AL.LEAST), laid.how == "確かめられない"
@@ -284,5 +292,5 @@ def _choose(ra, tb, oa, ob, a, laid, flat, H, g, sd, shape):
     J = (H[:2, :2] - np.outer(q[:2] / q[2], H[2, :2])) / q[2]
     size, turn = float(np.sqrt(abs(np.linalg.det(J)))), float(np.degrees(np.arctan2(J[1, 0] - J[0, 1], J[0, 0] + J[1, 1])))
     lean = {"shift": [round(float(v), 3) for v in q[:2] / q[2] - c[:2] * (np.float64(a.shape[::-1]) - 1) / (np.float64([w, h]) - 1)], "size": round(size, 5), "turn": round(turn, 4),
-            "tilt_deg": round(degrees(H, shape, a.shape), 1), "tilt_px": round(move, 2)}
+            **({"tilt_deg": round(degrees(H, shape, a.shape), 1), "tilt_px": round(move, 2)} if _not_flat(H, h, w) > max(TELL, AL.SURE * worst) else {})}
     return AL.Laid(H, "重ねた", worst, g[2], slack=laid.slack, lean=lean)

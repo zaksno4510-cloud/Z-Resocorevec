@@ -76,7 +76,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
             aim, spread, count, odd = _sum_up(stack)
     off = count < max(2, len(raw) // 2)
     aim = np.where(off[..., None], 0, aim)
-    for k, o in enumerate(odd):
+    for k, o in enumerate([] if people else odd):             # 別の人たちは、形が一人ずつ違う。違う所がある事は、知らせにならない
         lab, n = ndimage.label(ndimage.binary_opening(o))
         big = [s for s, c in zip(ndimage.find_objects(lab), np.bincount(lab.ravel())[1:]) if c >= 9]
         if big:

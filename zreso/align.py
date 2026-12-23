@@ -31,6 +31,7 @@ FLAT = .33               # 1 px ならした雑音が作る傾きの 2 乗の、
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
 LOST_LOOSE = 5.          # px：別の物どうしの時の、その上限。形が同じでない分だけ誤差は大きく出るが、この後で、なだらかに直す
+STRIP = .08              # 別の物どうしで、模様の変わり方が弱い向きの強さが、強い向きのこれより小さければ「帯」。実測：溶接の帯 .01〜.03、胸 .2〜.25、鋳物 .7 以上
 LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描き直し・縮小・圧縮で、これくらいは合わない
 SEEN = .9                # 重なりがこれより減る答えを選ぶ前に、動かさなくても一か所を除いて合うかを確かめる
 PARTS = 8                # 誤差を出す時に、絵を 8×8 の区画に分ける
@@ -52,6 +53,7 @@ class Laid:
     bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
     slack: np.ndarray | None = None     # 画素ごとの、ずれの直し残りとみなす上限 px（何枚かをまとめた時だけ、外から渡す）
     lean: dict | None = None            # 斜めの分を直した時の、絵の真ん中でのずれ・回り・大きさと、傾き
+    strip: bool = False                 # 帯のような絵（溶接など）で、帯にそった向きのずれは決まらないので、動かしていない
 
     @property
     def told(self) -> dict:
@@ -160,13 +162,41 @@ def _light(W: np.ndarray, T: np.ndarray, w: np.ndarray) -> tuple[float, float]:
     return float(k), float(mt - k * mw)
 
 
-def _refine(ref, test, ok_ref, ok_test, p, turns=30, only_shift=False):
-    """p = (a, b, tx, ty)：真ん中を原点に、x' = a x − b y + tx、y' = b x + a y + ty。戻り値 (p, 共分散, 似かた, 残りを測る関数)"""
+def _across(g: np.ndarray, miss: np.ndarray) -> np.ndarray | None:
+    """帯のように、模様が一方向にしか変わらない絵なら、その向き（右, 下）。帯にそった向きには手がかりが無く、無理に合わせると、波模様や明るさのむらに引かれて何百 px も動く"""
+    k = max(1., max(g.shape) / 640)
+    size = max(16, round(g.shape[1] / k)), max(16, round(g.shape[0] / k))
+    q = cv2.GaussianBlur(_shrink(g, size), (0, 0), 8.)
+    see = _shrink((~miss).astype(np.float32), size) > .99
+    see = cv2.erode(np.pad(see.astype(np.uint8), 1), np.ones((33, 33), np.uint8), borderValue=0)[1:-1, 1:-1] > 0
+    if see.sum() < 400:
+        return None
+    x, y = (cv2.Sobel(q, cv2.CV_32F, *o, scale=1 / 8)[see].astype(np.float64) for o in ((1, 0), (0, 1)))
+    w, U = np.linalg.eigh(np.float64([[x @ x, x @ y], [x @ y, y @ y]]))
+    return U[:, 1] if w[0] < STRIP * w[1] else None
+
+
+SHIFT = np.eye(4)[:, 2:]      # ずれだけを動かす
+
+
+def _light_along(W, T, w, t) -> tuple[np.ndarray, np.ndarray]:
+    """倍と足しが、帯にそって（t：−1〜1）なだらかに変わる時の当てはめ"""
+    L = np.stack([W, W * t, W * t * t, np.ones_like(t), t, t * t], 1)
+    q = np.linalg.solve((L * w[:, None]).T @ L + 1e-9 * np.eye(6) * w.sum(), (L * w[:, None]).T @ T)
+    return q[0] + q[1] * t + q[2] * t * t, q[3] + q[4] * t + q[5] * t * t
+
+
+def _refine(ref, test, ok_ref, ok_test, p, turns=30, only=None, along=None):
+    """p = (a, b, tx, ty)：真ん中を原点に、x' = a x − b y + tx、y' = b x + a y + ty。only（4, 数）：動かしてよい向き。along（右, 下）：この向きに、明るさのむらがあってよい。
+    戻り値 (p, 共分散, 似かた, 残りを測る関数)"""
     h, w = test.shape
     c, d = np.float64([(w - 1) / 2, (h - 1) / 2]), np.float64([(ref.shape[1] - 1) / 2, (ref.shape[0] - 1) / 2])
     y, x = (v.astype(np.float32) for v in np.mgrid[:h, :w])
     x, y = x - np.float32(c[0]), y - np.float32(c[1])
     gx, gy = cv2.Sobel(ref, cv2.CV_32F, 1, 0, scale=1 / 8), cv2.Sobel(ref, cv2.CV_32F, 0, 1, scale=1 / 8)
+    if along is not None:
+        t = x * along[0] + y * along[1]
+        t = t / np.abs(t).max()
     far, cov, agree = float(np.hypot(w, h) / 2), None, -1.
     for turn in range(turns):
         slack = max(SLACK, .6 ** turn)                                                  # px：縁のずれを、どこまで「まだ合っていないだけ」とみなすか
@@ -177,35 +207,41 @@ def _refine(ref, test, ok_ref, ok_test, p, turns=30, only_shift=False):
             return p, None, -1., np.zeros(0)
         W, X, Y = (cv2.remap(g, u, v, cv2.INTER_CUBIC if g is ref else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[see].astype(np.float64) for g in (ref, gx, gy))
         T, xs, ys = test[see].astype(np.float64), x[see].astype(np.float64), y[see].astype(np.float64)
-        k, b = _light(W, T, np.ones_like(T))
+        ts = None if along is None else t[see].astype(np.float64)
+        light = (lambda w: _light(W, T, w)) if along is None else (lambda w: _light_along(W, T, w, ts))
+        k, b = light(np.ones_like(T))
         e = T - k * W - b
         few = e[::max(1, len(e) // 20000)]
         mid = np.median(few)                                                            # 大半の画素が合う明るさを基準に。引かないと、一色のまわりが丸ごと「変わった所」に数えられ、間違った明るさで固まる
         s = max(1.4826 * np.median(np.abs(few - mid)), LEAST)
         e = e - mid
         wt = 1 / (1 + e * e / (9 * s * s + (3 * slack * k) ** 2 * (X * X + Y * Y))) ** 2       # 変わった所には、引っぱられない
-        k, b = _light(W, T, wt)
+        k, b = light(wt)
         e = T - k * W - b
-        J = np.stack([k * (X * xs + Y * ys), k * (-X * ys + Y * xs), k * X, k * Y, W, np.ones_like(W)], 1)
+        J = np.stack([k * (X * xs + Y * ys), k * (-X * ys + Y * xs), k * X, k * Y, *((W, np.ones_like(W)) if along is None else (W, W * ts, W * ts * ts, np.ones_like(W), ts, ts * ts))], 1)
         A = (J * wt[:, None]).T @ J
         try:
-            inv = np.linalg.inv(A + 1e-9 * np.trace(A) / 6 * np.eye(6) * np.float64([1, 1, 1, 1, 0, 0]))
+            if only is None:
+                inv = np.linalg.inv(A + 1e-9 * np.trace(A) / 6 * np.eye(6) * np.float64([1, 1, 1, 1, 0, 0]))
+            else:
+                n, m = only.shape[1], len(A) - 4
+                free = np.zeros((4 + m, n + m))
+                free[:4, :n], free[4:, n:] = only, np.eye(m)
+                inv = free @ np.linalg.inv(free.T @ A @ free + 1e-12 * np.trace(A) * np.eye(n + m)) @ free.T
         except np.linalg.LinAlgError:
             return p, None, -1., np.zeros(0)
-        if only_shift:
-            inv[:2], inv[:, :2] = 0, 0
-            inv[2:, 2:] = np.linalg.inv(A[2:, 2:] + 1e-12 * np.trace(A) * np.eye(4))
         step = inv @ (J.T @ (wt * e))
         p = p + step[:4]
         cov = inv[:4, :4] * float((wt * e * e).sum() / wt.sum()) * 16                   # 16：隣どうしの画素の雑音はつながっているので、独立な数だけの時より誤差は大きい（なました広さの分）
         if slack == SLACK:
             # 区画ごとの言い分の食い違い。線の太さや明るさのむらのように、雑音でない合わなさがある時は、こちらが大きい
             area = ((ys + c[1]) * PARTS / h).astype(int) * PARTS + ((xs + c[0]) * PARTS / w).astype(int)
-            pull = np.stack([np.bincount(area, J[:, j] * wt * e, PARTS ** 2) for j in range(6)], 1)
+            pull = np.stack([np.bincount(area, J[:, j] * wt * e, PARTS ** 2) for j in range(J.shape[1])], 1)
             cov = cov, (inv @ (pull.T @ pull) @ inv)[:4, :4]
         else:
             cov = cov, 0 * cov
-        cw, ct = W - W.mean(), T - T.mean()
+        like = W if along is None else k * W + b
+        cw, ct = like - like.mean(), T - T.mean()
         agree = float((cw * ct).sum() / (np.sqrt((cw ** 2).sum() * (ct ** 2).sum()) + 1e-12))
         if slack == SLACK and np.abs(step[:2]).max() * far < .002 and np.abs(step[2:4]).max() < .002:
             break
@@ -307,13 +343,20 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
             if (abs(t) < NEAR and .8 < z < 1.25) or (far and .4 < z < 2.5):
                 q = np.radians(t)
                 tries.append(slid(np.float64([z * np.cos(q), z * np.sin(q), 0, 0])))
-    best = max((_refine(ra, tb, oa, ob, p, 25) for p in tries), key=lambda r: r[2])
-    ways = [best[0]]                                                                      # 回りと大きさも動かす答え
-    if mark is not None:
-        ways.append(_refine(ra, tb, oa, ob, mark * np.float64([1, 1, s, s]), 25)[0])
-    free = len(ways)
-    if same and not far:
-        ways.append(max((_refine(ra, tb, oa, ob, p, 25, True) for p in tries[:2]), key=lambda r: r[2])[0])        # ずれだけの答え
+    across = _across(b, miss_test) if loose and same else None
+    strip = across is not None
+    if strip:                                                                             # 帯：横切る向きのずれと回りだけ。幅の違いは、この後のなだらかな直しで
+        rigid, along = np.zeros((4, 2)), np.float64([across[1], -across[0]])
+        rigid[1, 0], rigid[2:, 1] = 1, across
+        tries[1][:2], tries[1][2:] = still[:2], across * (across @ tries[1][2:])
+        ways, free = [max((_refine(ra, tb, oa, ob, p, 25, rigid, along) for p in tries[:2]), key=lambda r: r[2])[0]], 1
+    else:
+        ways, free = [max((_refine(ra, tb, oa, ob, p, 25) for p in tries), key=lambda r: r[2])[0]], 1       # 回りと大きさも動かす答え
+        if mark is not None:
+            ways.append(_refine(ra, tb, oa, ob, mark * np.float64([1, 1, s, s]), 25)[0])
+        free = len(ways)
+        if same and not far:
+            ways.append(max((_refine(ra, tb, oa, ob, p, 25, SHIFT) for p in tries[:2]), key=lambda r: r[2])[0])        # ずれだけの答え
 
     def apart(p, q):                                                                      # 四隅で、どれだけ違うか（px）
         return float(np.hypot(*(p - q)[:2]) * np.hypot(*tb.shape) / 2 + np.hypot(*(p - q)[2:]))
@@ -324,7 +367,7 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
         s = s2
         if free == 2 and apart(ways[0], ways[1]) < 1:                                     # 二つの始め方が同じ答えに着いたら、一つでよい
             ways, free = ways[1:], 1
-        done = [_refine(ra, tb, oa, ob, p, 12, k == free) for k, p in enumerate(ways)]
+        done = [_refine(ra, tb, oa, ob, p, 12, rigid if strip else SHIFT if k == free else None, along if strip else None) for k, p in enumerate(ways)]
         ways = [d[0] for d in done]
         if level != levels[-1] and len(ways) > 1 and all(d[1] is not None for d in done):     # 次の段は 4 倍の手間。はっきり負けている始め方は、ここで落とす
             lose = [_unlike(d[3], FINE) for d in done]
@@ -351,8 +394,8 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
                 pick = free
         # 同じ形がくり返す絵・線が一方向だけの絵では、大きくずらすと、変わった所が画面の外に出て、残りがぴったり合う。
         # 動かさなくても合わない所が一か所だけなら、動かさない。変わった所を、黙って画面の外へ追い出さないため
-        if same and _seen(done[pick][0], tb, oa, ob) < SEEN:
-            stay = _refine(ra, tb, oa, ob, still, 1, True)
+        if same and not strip and _seen(done[pick][0], tb, oa, ob) < SEEN:
+            stay = _refine(ra, tb, oa, ob, still, 1, SHIFT)
             if stay[1] is not None and _one_place(ra, tb, oa, ob, (still,), None, max(sd, FINE)):
                 return Laid(np.eye(2, 3), "動かさない", 0., stay[2])
         p, cov, agree, _ = done[pick]
@@ -368,8 +411,8 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
     if error > (LOST_LOOSE if loose else LOST) or agree < (2 * LIKE if far_turn else LIKE):
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", error, agree)
     if same and moved < max(SURE * error, .03):
-        return Laid(np.eye(2, 3), "そのまま", error, agree)
-    return Laid(_matrix(p, b.shape, a.shape), "重ねた", error, agree)
+        return Laid(np.eye(2, 3), "そのまま", error, agree, strip=strip)
+    return Laid(_matrix(p, b.shape, a.shape), "重ねた", error, agree, strip=strip)
 
 
 def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.ndarray, np.ndarray]:

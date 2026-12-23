@@ -303,8 +303,10 @@ def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.n
         again = _compare(ref, test, rules, leave, True, None, goods)
         a, b = (g.get("place", {}).get("agree", -1.) for g in (got, again))
         if again["verdict"] != "比べられない" and 1 - b < .5 * (1 - a):
-            again["notes"].append(f"絵が大きく回っていた（{again['place']['turn']:g} 度）ので、回して合わせた")
             got = again
+    turn = got.get("place", {}).get("turn", 0.)
+    if abs(turn) > AL.NEAR:
+        got["notes"].append(f"絵が大きく回っていた（{turn:g} 度）ので、回して合わせた")
     got.pop("place_matters", None)
     return got
 
