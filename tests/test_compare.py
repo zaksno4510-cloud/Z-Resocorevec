@@ -303,3 +303,14 @@ def test_long_weak_line_is_traced(seed):
     b -= 1.8 * 6 * line
     got = compare(P(noisy(a, seed=seed)), P(noisy(b, seed=seed + 40)))["changes"]
     assert len(got) == 1 and got[0]["kind"] == "増えた" and got[0]["box"][2] > 220             # 前の版は、7 つに切れる事があった
+
+
+@pytest.mark.parametrize("wider", (1.5, 3., -2.))
+def test_ring_is_not_swallowed(wider):
+    """物が一回り太る・やせると、差は輪になる。真ん中の 1 画素だけを言って、輪を消さない"""
+    y, x = np.mgrid[:240, :260]
+    r = np.hypot(x - 140, y - 120)
+    thing = lambda d: 1000 + 200 * (x > 40) * (x < 60) + 150 * (y > 200) * (y < 215) + 160 * np.clip(d / 2 - r + .5, 0, 1)                   # noqa: E731
+    got = compare(P(noisy(thing(24), seed=1)), P(noisy(thing(24 + wider), seed=2)))
+    ring = np.abs(r - 12 - wider / 4) < abs(wider) / 4
+    assert got["changes"] and (got["_"]["numbers"][ring] > 0).mean() > .7, [(c["kind"], c["px"]) for c in got["changes"]]

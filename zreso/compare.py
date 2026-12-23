@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from . import align as AL
+from . import align as AL, size as Z0
 from .read import Picture
 
 ROUND = (.7, 1.4, 2.8, 5.6, 11.2)        # px：丸い窓の広さ（標準偏差）
@@ -389,17 +389,32 @@ def _compare(ref, test, rules, leave, far) -> dict:
         here = [float(score(n, np.s_[y:y + 1, x:x + 1])[0, 0]) for n in range(len(KERNELS))]
         n = int(np.argmax(here))
         peak = F[n][y, x] / KERNELS[n].sum()                  # 窓の重みで割って、差の大きさ（雑音の何倍か）に直す
+        # 物が一回り太る・やせると差は輪になり、広い窓の山は「何も変わっていない真ん中」に立つ。
+        # 窓の中に、細かい窓でも確かで、倍より濃い所があるなら、そちらが本当の山
+        for j in range(n if n < len(ROUND) else 0):
+            r = int(np.ceil(2 * ROUND[n]))
+            near = np.s_[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
+            v = np.where((score(j, near) > line) & use[near] & ~taken[near], F[j][near] @ peak, 0) / KERNELS[j].sum()
+            if v.max() > 2 * float(peak @ peak):
+                dy, dx = np.unravel_index(int(v.argmax()), v.shape)
+                y, x, n = near[0].start + int(dy), near[1].start + int(dx), j
+                peak = F[n][y, x] / KERNELS[n].sum()
+                break
         # 広がり：山の半分より強く、つながっている所。窓のぼけを減らすため、細かい窓で足りる強さなら細かい窓で見る
         fine = next((j for j in range(len(ROUND)) if np.linalg.norm(peak) / 2 * KERNELS[j].sum() > 2.5 * unit[j]), None)
         fine = n if fine is None or (n < len(ROUND) and fine > n) else fine
         shape = (F[fine] @ peak) / KERNELS[fine].sum()
         lab, _ = ndimage.label((shape > .5 * float(peak @ peak)) & use, np.ones((3, 3)))
+        spread = ROUND[n] if n < len(ROUND) else 1.
         where = lab == lab[y, x] if lab[y, x] else np.zeros((h, w), bool)
         where[y, x] = True
         ys, xs = np.nonzero(where)
-        away = np.maximum(1, int(np.ceil(1.5 * (ROUND[n] if n < len(ROUND) else 1.))))
+        away = np.maximum(1, int(np.ceil(1.5 * spread)))
         y0, y1, x0, x1 = max(0, ys.min() - away), min(h, ys.max() + away + 1), max(0, xs.min() - away), min(w, xs.max() + away + 1)
         area = cv2.dilate(where[y0:y1, x0:x1].astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * away + 1,) * 2)) > 0
+        strong = shape[y0:y1, x0:x1] / float(peak @ peak)      # まわりを片付ける時、強い差を黙って消さない。同じ向きなら、この傷に入れる。逆向きなら、残して別に取り出す
+        where[y0:y1, x0:x1] |= area & (strong > .5) & use[y0:y1, x0:x1]
+        area &= (strong > -.5) | where[y0:y1, x0:x1]
         diff = np.median(R[where], 0) if where.sum() > 4 else R[where].mean(0)
         loud = float(np.abs(diff).max())
         if (least is None or loud >= least) and where.sum() >= rules.least_px:
@@ -428,6 +443,16 @@ def _compare(ref, test, rules, leave, far) -> dict:
         rows += lines
     base["limit"] = _limits(sig, use, unit, K, test)
     out = _places(rows, A, first, b0, R, sig, see, test, numbers)
+    sizes = Z0.Sizes(first, b0, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0.)
+    sizes.put(out)
+    for r in out:                                             # 前にも今にも同じ所に物があるなら、新しい物・消えた物ではなく、形が変わった
+        if r["kind"] in ("増えた", "消えた") and "move" in r.get("size", {}):
+            r["kind"] = "形が変わった"
+    _moved(out, A, b0, numbers)
+    sizes.put([r for r in out if "move" in r])
+    for r in out:
+        if "to" in r or "came_from" in r:
+            r["move"] = [round(v, 1) for v in r["size"]["move"][0]] if "move" in r.get("size", {}) else r["move"]
     busy = np.zeros((h, w), np.uint8)
     for r in rows + maybe:
         busy[r["where"]] = 1
@@ -630,19 +655,25 @@ def _places(rows, A, first, B, R, sig, see, test, numbers) -> list:
         if test.spacing:
             row["mm2"] = round(int(m.sum()) * test.spacing[0] * test.spacing[1], 4)
         out.append(row)
-    return _moved(out, A, B, numbers)
+    return out
 
 
 def _moved(rows, A, B, numbers) -> list:
     """逆向きの差が、同じ広さ・同じ強さで、すぐ近くに一組だけあれば、動いた。遠い物どうしはつながない（消えた物を「動いた」と言う方が危ない）。"""
-    size = lambda r: np.float64([r["px"], *np.atleast_1d(r["difference"])])                  # noqa: E731
-    may = [r for r in rows if r["kind"] in ("消えた", "増えた", "形が変わった")]
+    def wide(r):                                              # 画素より細かく測れていれば、そちらで比べる
+        q = r.get("size", {})
+        return q["area"][0] if "area" in q else q["width"][0] * q["length"][0] if "width" in q and "length" in q else r["px"]
+    def lump(p, q):                                           # 面積で比べられる時や、隣り合う三日月どうしの時は、囲みの形までは求めない
+        near = np.hypot(*np.subtract(p["at"], q["at"])) < 1.2 * max(*p["box"][2:], *q["box"][2:])
+        return all("area" in r.get("size", {}) for r in (p, q)) or near and all({"area", "length"} & set(r.get("size", {})) for r in (p, q))
+    size = lambda r: np.float64([wide(r), *np.atleast_1d(r["difference"])])                  # noqa: E731
+    may = [r for r in rows if r["kind"] in ("消えた", "増えた", "形が変わった") or {"area", "width"} & set(r.get("size", {}))]
     fits: dict = {}
     for i, p in enumerate(may):
         for q in may[:i]:
             u, v = size(p), size(q)
             if max(u[0], v[0]) < 1.4 * min(u[0], v[0]) and np.linalg.norm(u[1:] + v[1:]) < .25 * np.linalg.norm(v[1:]) \
-                    and all(abs(x - y) <= max(2, .25 * max(x, y)) for x, y in zip(p["box"][2:], q["box"][2:])) \
+                    and (lump(p, q) or all(abs(x - y) <= max(2, .25 * max(x, y)) for x, y in zip(p["box"][2:], q["box"][2:]))) \
                     and np.hypot(*np.subtract(p["at"], q["at"])) < NEARBY * max(*p["box"][2:], *q["box"][2:]):
                 fits.setdefault(p["no"], []).append(q)
                 fits.setdefault(q["no"], []).append(p)

@@ -6,6 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .size import tell
+
 RED, BLUE, YELLOW, PURPLE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (150, 140, 110), (120, 190, 205)          # 青緑赤
 MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE}
 
@@ -156,6 +158,9 @@ def say_changes(got: dict) -> str:
         deep = f"、断面 {c['box'][2] + 1}〜{c['box'][2] + c['box'][5]}" if len(c["box"]) == 6 else ""
         more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
         out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
+        fine = tell(c.get("size"))
+        if fine:
+            out.append("     " + "　".join(f"{k} {v}" for k, v in fine))
     if got.get("maybe"):
         out.append(f"候補（弱くて言い切れない。人が見て決める所）：{len(got['maybe'])} か所　" + "　".join(f"({m['at'][0]:g}, {m['at'][1]:g})" for m in got["maybe"][:12]) + ("　…" if len(got["maybe"]) > 12 else ""))
     if got.get("small"):

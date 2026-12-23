@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from .report import EASED, MARK, USUAL, look
+from .size import tell
 
 GROUP = {"増えた": "new", "消えた": "gone", "動いた（元の所）": "shape", "動いた（来た所）": "shape", "形が変わった": "shape", "変わった": "tone"}
 
@@ -39,7 +40,7 @@ def _write(got, names, size, slices, looks, path) -> None:
             if len(c["box"]) == 6:                                                 # 立体：平面の枠と、断面の範囲（始まり, 枚数）に分ける
                 x, y, z, w, h, d = c["box"]
                 r.update(box=[x, y, w, h], deep=[z, d])
-            rows.append({**r, "ratio": round(c["strength"] / got["threshold"], 3), "sure": sure, "group": GROUP[c["kind"]]})
+            rows.append({**r, "fine": tell(c.get("size")), "ratio": round(c["strength"] / got["threshold"], 3), "sure": sure, "group": GROUP[c["kind"]]})
     data = {"size": size, "rows": rows, "unit": got.get("unit") or "", "place": got.get("place"), "light": got.get("light"), "limit": got.get("limit"), "seen": got.get("seen"),
             "clipped": got.get("clipped"), "notes": got["notes"], "names": names, "normals": got.get("normals"),
             "colours": {**{GROUP[k]: list(c[::-1]) for k, c in MARK.items()}, "usual": list(USUAL[::-1]), "eased": list(EASED[::-1])}, "eased": len(got.get("eased", [])), "slices": slices, "looks": looks}

@@ -80,3 +80,19 @@ def solid(ref, test):
     if got["verdict"] == "比べられない":
         raise ValueError(got["why"])
     return [{"box": c["box"], "score": c["strength"]} for c in got["changes"]]
+
+
+def sizes(ref, test):
+    """大きさ・幅・動きを測る台（sizes.py）用"""
+    return compare(read(ref), read(test))["changes"]
+
+
+def sizes_by_pixels(ref, test):
+    """比べる相手：画素を数えるだけ（誤差は出せない）"""
+    import numpy as np
+    out = sizes(ref, test)
+    for c in out:
+        long = float(np.hypot(*c["box"][2:]))
+        sign = -1 if c["kind"] == "消えた" else 1
+        c["size"] = {"area": [c["px"], None], "length": [long, None], "width": [c["px"] / long, None], "area_change": [sign * c["px"], None], **({"move": [c["move"], None]} if "move" in c else {})}
+    return out
