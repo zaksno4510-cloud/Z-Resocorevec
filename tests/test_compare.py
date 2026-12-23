@@ -328,3 +328,18 @@ def test_strong_spot_is_not_lost_in_a_wide_faint_change():
     got = compare(P(noisy(a)), P(noisy(b, seed=2)))
     spot = [c for c in got["changes"] if abs(c["at"][0] - 93.5) < 3 and abs(c["at"][1] - 143.5) < 3]
     assert len(spot) == 1 and max(spot[0]["box"][2:]) < 16 and len(got["changes"]) > 1
+
+
+def test_thin_lines_are_seen_alike_at_any_angle():
+    """細長い窓の向きのすき間（8 方向の時は 11 度ずれた線が、同じ強さでも 1/8 しか見つからなかった）"""
+    from zreso.compare import KERNELS, LONG, ROUND, WAYS
+    y, x = np.mgrid[-40:41, -40:41].astype(np.float32)
+    for n, (thin, long) in enumerate(LONG):
+        kernels = KERNELS[len(ROUND) + n * WAYS:len(ROUND) + (n + 1) * WAYS]
+        got = []
+        for turn in np.arange(0, 180, 2.8125):
+            c, s = np.cos(np.deg2rad(turn)), np.sin(np.deg2rad(turn))
+            line = np.exp(-((c * x + s * y) / long) ** 2 / 2 - ((-s * x + c * y) / thin) ** 2 / 2)
+            line /= np.sqrt((line ** 2).sum())
+            got.append(max(float((line[40 - k.shape[0] // 2:41 + k.shape[0] // 2, 40 - k.shape[1] // 2:41 + k.shape[1] // 2] * k).sum()) for k in kernels))
+        assert min(got) > .88, (long, min(got))
