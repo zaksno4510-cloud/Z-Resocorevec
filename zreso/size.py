@@ -56,7 +56,29 @@ def link_of(z: np.ndarray, clean: np.ndarray) -> np.ndarray:
             out[LAG + dy, LAG + dx] = out[LAG - dy, LAG - dx] = (q[a] * q[b]).sum() / max(1., (m[a] * m[b]).sum())
     out /= max(out[LAG, LAG], 1e-12)
     far = np.hypot(*(np.mgrid[-LAG:LAG + 1, -LAG:LAG + 1]))
-    return np.where((np.abs(out) < .02) | (far > LAG + .5), 0, out)
+    return _possible(np.where((np.abs(out) < .02) | (far > LAG + .5), 0, out))
+
+
+def _possible(link: np.ndarray) -> np.ndarray:
+    """つながりの表を、ありうる表に直す。網目のようにくり返す雑音では、LAG で切った表の「周波数ごとの強さ」が大きく負になり、
+    足し合わせた雑音の分散まで負になる。強さの負の所を 0 に寄せる。切り口のさざ波（山の 1 割まで）は害が無いので、触らない"""
+    n, size = len(link), 4 * len(link)
+
+    def power(v):
+        q = np.zeros((size, size))
+        q[:n, :n] = v
+        return np.fft.fft2(np.roll(q, (-LAG, -LAG), (0, 1))).real
+    P = power(link)
+    if P.min() > -.1 * P.max():
+        return link
+    shape = link != 0
+    for _ in range(30):
+        link = np.where(shape, np.roll(np.fft.ifft2(np.maximum(P, 0)).real, (LAG, LAG), (0, 1))[:n, :n], 0)
+        P = power(link)
+        if P.min() > -.005:
+            break
+    link[LAG, LAG] += max(0., .005 - P.min())
+    return link / link[LAG, LAG]
 
 
 class Noise:
@@ -620,8 +642,10 @@ class Sizes:
                 continue
             try:
                 got = self._one(c)
-            except (np.linalg.LinAlgError, ValueError, FloatingPointError) as e:          # 測れなくても、見つけた違いは必ず残す。理由は答えに書く
-                got = {"why": f"測れなかった（{e}）"}
+                if not np.isfinite(np.concatenate([np.ravel(np.float64(q)) for k, v in got.items() if k != "why" for q in (v if isinstance(v, (list, tuple)) else [v])] or [[0.]])).all():
+                    got = {"why": "雑音のくせが強く、誤差を言えないので、大きさも言わない"}
+            except Exception as e:                                                       # 測る部品がどう転んでも、見つけた違いは必ず残す。理由は答えに書く
+                got = {"why": f"測れなかった（{type(e).__name__}：{e}）"}
             if self.px:
                 for k, n in (("area", 2), ("area_change", 2), ("area_before", 2), ("diameter", 1), ("width", 1), ("length", 1)):
                     if k in got and (n == 2 or self.square):

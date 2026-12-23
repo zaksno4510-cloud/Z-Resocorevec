@@ -150,3 +150,29 @@ def test_covered_by_another():
     rows = [{"no": 1, "kind": "増えた", "difference": 5., "strength": 9.}]
     s.put(rows)
     assert "重なって" in rows[0]["size"]["why"]
+
+
+@pytest.mark.parametrize("period", [5.3, 6.4, 7.7])
+def test_repeating_noise_does_not_break(period):
+    """網目の干渉のように、くり返す雑音。前は、足し合わせた雑音の分散が負になって落ちた"""
+    y, x = np.mgrid[:240, :260]
+    a, b = (np.uint16(paint(*m, seed=s, sd=50.) + 90. * (np.sin(2 * np.pi * (x * .9 + y * .4) / period + t) + np.sin(2 * np.pi * (y * .9 - x * .4) / period + t)))
+            for m, s, t in (((), 1, 0.), (((crack(130, 120, 3, 60), 1500.),), 2, 1.9)))
+    got = compare(P(a), P(b))
+    hit = [c for c in got["changes"] if c["box"][0] < 130 < c["box"][0] + c["box"][2] and c["box"][1] < 120 < c["box"][1] + c["box"][3]]
+    assert hit
+    v = hit[0]["size"]
+    assert "why" in v or all(np.isfinite(np.ravel(v[k])).all() for k in v)
+    if "length" in v:
+        assert abs(v["length"][0] - 60) < max(3 * v["length"][1], 3.)
+
+
+def test_broken_ruler_keeps_the_find(monkeypatch):
+    """測る部品がどう転んでも、見つけた違いは消えない"""
+    import zreso.size as Z
+
+    def broken(*_):
+        raise IndexError("わざと")
+    monkeypatch.setattr(Z, "line", broken)
+    got = compare(P(paint(seed=1)), P(paint((disc(130, 120, 14), 1500.), seed=2)))
+    assert len(got["changes"]) == 1 and "わざと" in got["changes"][0]["size"]["why"]
