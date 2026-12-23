@@ -8,7 +8,7 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 キャラクターの絵・作品のデータ・動画は含みません。
 
 ----------------------------------------------------------------------
-使っている物・確かめに使った物（2026-12-23 に、配布元の表示で確認）
+使っている物（2026-12-23 に、配布元の表示で確認）
 
 動かすのに要る物（このリポジトリには入れていません。入れる時に、それぞれの配布元から取ります）
   NumPy                    BSD-3-Clause ほか    Copyright (c) NumPy Developers
@@ -17,14 +17,3 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
   opencv-python-headless   MIT                  Copyright (c) Olli-Pekka Heinisuo
                            （配布物の中に FFmpeg を含みます。FFmpeg は LGPL-2.1。
                              まとめて一つのソフトにして配る時は、その表示も要ります）
-
-試験・確かめにだけ使った物（ソフトにもリポジトリにも入れていません）
-  pytest                   MIT
-  pydicom と、その試験用の絵  MIT ほか            Copyright (c) 2008-2020 Darcy Mason and pydicom contributors
-                           DICOM を同じ値で読めているかの答え合わせ
-  DeepPCB                  MIT                  Copyright (c) 2018 tangsanli5201
-                           https://github.com/tangsanli5201/DeepPCB
-                           本物の基板写真での確かめ
-
-そのほかの確かめの絵は、すべて自作の計算で作った物です（作るプログラムは .claude/skills/ と tests/）。
-新しい資料を使う時は、.claude/skills/image-analyzer-growth/references/licenses.md の決まりで選び、ここに書き足します。

@@ -120,4 +120,4 @@ python -m zreso things 断面のフォルダ -o 一覧
 
 試験は `python -m pytest tests`。精度の測り方は `.claude/skills/image-analyzer-growth/`、記録は `docs/記録/`。
 
-ライセンス：Apache-2.0。使っている物・確かめに使った資料の権利の表示は `NOTICE`。
+ライセンス：Apache-2.0。使っている物の権利の表示は `NOTICE`、確かめにだけ使った資料は `docs/確かめに使った資料.md`。
