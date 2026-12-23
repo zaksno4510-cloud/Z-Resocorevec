@@ -1,7 +1,8 @@
 """胸のレントゲンに似せた絵で、「左右の比較」と「別の正常な人たちとの比較」を確かめる台。
 
     python bodies.py make <素材フォルダ> [--seed 1] [--normals 12] [--count 24] [--clean 8]
-    python bodies.py run  <素材フォルダ> <zreso の場所> mirror|normal|both [-o 結果.json]
+    python bodies.py learn <素材フォルダ> <zreso の場所>              正常な人たちの台帳と、左右差の台帳を作る
+    python bodies.py run  <素材フォルダ> <zreso の場所> mirror|normal|both [-o 結果.json]        左右だけ・正常な人たちとの差・正常な人の左右差も知った上での左右
 
 人ごとに変える物：肺の幅と高さ・あばらの間隔と傾き・心臓の大きさ・体の厚み・ゆるい体のゆがみ・血管の枝（一人ずつ、左右でも別）・立ち位置と傾き（±3 度）・撮る量。
 正常でも左右で違う物：心臓（絵の右寄り）・横隔膜の高さ・血管の枝。ここを「違い」と言うかどうかが、この台の要。
@@ -126,6 +127,21 @@ def make(out: Path, seed, normals, count, clean):
     print(f"正常 {normals} 人・調べる絵 {len(rows)} 枚 → {out}")
 
 
+def _learn(job):
+    folder, zreso, how = job
+    sys.path.insert(0, zreso)
+    cv2.setNumThreads(1)
+    from zreso import mirror, normal
+    from zreso.read import read
+    folder, t = Path(folder), time.perf_counter()
+    people = [read(folder / n) for n in json.loads((folder / "truth.json").read_text(encoding="utf-8"))["normals"]]
+    if how == "normals":
+        normal.save(normal.build(people, people=True), folder / f"normals_{Path(zreso).name}.npz")
+    else:
+        mirror.save(mirror.build(people), folder / f"mirrors_{Path(zreso).name}.npz")
+    return how, round(time.perf_counter() - t)
+
+
 def _one(job):
     folder, zreso, r, how = job
     sys.path.insert(0, zreso)
@@ -144,12 +160,12 @@ def _one(job):
         got = {"verdict": "比べられない", "why": f"落ちた {type(e).__name__}: {e}", "changes": []}
     hits, extra = [None] * len(r["truth"]), []
     for c in got["changes"]:
-        x, y, w, h = c["box"]
-        on = [k for k, t0 in enumerate(r["truth"]) if x - NEAR <= t0["at"][0] <= x + w + NEAR and y - NEAR <= t0["at"][1] <= y + h + NEAR and w * h <= 25 * t0["size"] ** 2]
+        on = {k for x, y, w, h in [c["box"], *([c["mirror"]["box"]] if "mirror" in c else [])] for k, t0 in enumerate(r["truth"])
+              if x - NEAR <= t0["at"][0] <= x + w + NEAR and y - NEAR <= t0["at"][1] <= y + h + NEAR and w * h <= 25 * t0["size"] ** 2}          # 左右の比べは、組のどちらかに入っていれば当たり
         for k in on:
-            hits[k] = max(hits[k] or 0, c["strength"])
+            hits[k] = max(hits[k] or [0, 0], [c["strength"], c.get("times_goods") or 0])
         if not on:
-            extra.append([x, y, w, h, c["strength"], c.get("times_goods")])
+            extra.append([*c["box"], c["strength"], c.get("times_goods")])
     return {"no": r["no"], "truth": r["truth"], "hits": hits, "extra": extra, "error": got.get("why") if got["verdict"] == "比べられない" else None, "place": got.get("place"), "axis": got.get("axis"), "seconds": round(time.perf_counter() - t, 1)}
 
 
@@ -172,6 +188,13 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="do", required=True)
     q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--normals", type=int, default=12); q.add_argument("--count", type=int, default=24); q.add_argument("--clean", type=int, default=8)
+    q = s.add_parser("learn"); q.add_argument("folder", type=Path); q.add_argument("zreso", type=Path)
     q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("zreso", type=Path); q.add_argument("how", choices=("mirror", "normal", "both")); q.add_argument("-o", "--out", type=Path); q.add_argument("--jobs", type=int, default=4)
     a = p.parse_args()
-    make(a.folder, a.seed, a.normals, a.count, a.clean) if a.do == "make" else run(a.folder, a.zreso, a.how, a.out, a.jobs)
+    if a.do == "make":
+        make(a.folder, a.seed, a.normals, a.count, a.clean)
+    elif a.do == "learn":
+        with ProcessPoolExecutor(2) as ex:
+            print(*ex.map(_learn, [(str(a.folder), str(a.zreso.resolve()), how) for how in ("normals", "mirrors")]))
+    else:
+        run(a.folder, a.zreso, a.how, a.out, a.jobs)

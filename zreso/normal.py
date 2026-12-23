@@ -23,13 +23,13 @@ FEW = 5                      # これより少ないと、場所ごとの揺れ�
 
 def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.ndarray, AL.Laid] | None:
     """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方)。見えない所は NaN。位置を合わせられなければ None"""
-    laid = AL.align(v, aim, m, off)
+    laid = AL.align(v, aim, m, off, loose=rules.loose)
     if rules.tilt:
         laid = TL.tilt(v, aim, m, off, laid)
     if laid.how == "確かめられない":
         return None
     if rules.bend:
-        laid = AL.bend(v, _for_bend(v, aim, m, off, laid, one, goal, rules), m, off, laid)
+        laid = AL.bend(v, _for_bend(v, aim, m, off, laid, one, goal, rules), m, off, laid, rules.loose)
     v, m = AL.lay(v, m, laid, aim.shape[:2])
     v = v if v.ndim == 3 else v[..., None]
     if rules.light == "fit" and (~(m | off)).sum() >= 400:
@@ -37,8 +37,11 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.
     return np.where(m[..., None], np.nan, v).astype(np.float32), laid
 
 
-def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True) -> Picture:
-    """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。"""
+def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True, people: bool = False) -> Picture:
+    """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。
+
+    people は、同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを大きく直し、真ん中の形へ重ね直す（1 枚目の人の形に寄らないように）"""
+    rules = Rules(light=light, bend=bend, tilt=tilt and not people, loose=people)
     if len(pictures) < 2:
         raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
     raw = [_prepare(p) for p in pictures]
@@ -53,7 +56,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     stack = []
     for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
         if k:
-            got = onto(v, m, aim, off, pictures[k], pictures[0], Rules(light=light, bend=bend, tilt=tilt))
+            got = onto(v, m, aim, off, pictures[k], pictures[0], rules)
             if got is None:
                 raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
             stack.append(got[0])
@@ -61,6 +64,12 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
             stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
     stack = np.stack(stack)
     aim, spread, count, odd = _sum_up(stack)
+    if people:
+        whole = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=pictures[0].unit)
+        again = [onto(v, m, aim, count < max(2, len(raw) // 2), p, whole, rules) for (v, m), p in zip(raw, pictures)]
+        if all(g is not None for g in again):
+            stack = np.stack([g[0] for g in again])
+            aim, spread, count, odd = _sum_up(stack)
     off = count < max(2, len(raw) // 2)
     aim = np.where(off[..., None], 0, aim)
     for k, o in enumerate(odd):
@@ -77,6 +86,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     out.spread, out.count = np.where(off[..., None], 0, spread).astype(np.float32), len(raw)
     out.goods = np.nan_to_num(stack - aim, nan=0.).astype(np.float32) * (len(raw) / (len(raw) - 1))        # 自分も真ん中に入っている分、外れは小さく出る。その分を戻す
     out.goods[:, off] = 0
+    out.loose = people
     return out
 
 
@@ -101,7 +111,7 @@ def _sum_up(S: np.ndarray):
 def save(p: Picture, path) -> None:
     with open(path, "wb") as f:
         most = 0. if p.goods is None else float(np.abs(p.goods).max())
-        np.savez_compressed(f, kind="zreso-normal-1", goods=np.zeros(0, np.int16) if p.goods is None else np.int16(np.rint(p.goods * (32000 / (most + 1e-30)))), most=most, mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
+        np.savez_compressed(f, kind="zreso-normal-1", goods=np.zeros(0, np.int16) if p.goods is None else np.int16(np.rint(p.goods * (32000 / (most + 1e-30)))), most=most, loose=p.loose, mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
                             spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
 
 
@@ -115,6 +125,7 @@ def load(path) -> Picture:
             p = Picture(z["mean"], unit=str(z["unit"]) or None, spacing=tuple(z["spacing"].tolist()) or None, missing=miss if miss.any() else None, colours=str(z["colours"]),
                         inverted=bool(z["inverted"]), name=path.name, notes=[str(n) for n in z["notes"]])
             p.spread, p.count = z["spread"], int(z["count"])
+            p.loose = "loose" in z.files and bool(z["loose"])
             if "goods" in z.files and z["goods"].size:       # 前の版で作った台帳には無い
                 p.goods = z["goods"].astype(np.float32) * (float(z["most"]) / 32000)
             return p

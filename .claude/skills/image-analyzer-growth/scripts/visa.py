@@ -111,14 +111,18 @@ def _one(job):
     if q["mask"]:
         marks = np.uint8(cv2.resize(np.float32(cv2.imread(str(root / q["mask"]), 0) > 0), marks.shape[::-1], interpolation=cv2.INTER_AREA) > .1)
     n, lab = cv2.connectedComponents(cv2.dilate(marks, np.ones((2 * NEAR + 1,) * 2, np.uint8)), connectivity=8)
-    hit, extra = {}, []
-    for c in got["changes"]:
+    hit, extra, maybe, extra_maybe, first = {}, [], {}, 0, None
+    for place, c in enumerate(got["changes"] + got.get("maybe", [])):
         x, y, w, h = c["box"]
-        seen = set(np.unique(lab[got["_"]["numbers"] == c["no"]])) - {0}
+        seen, sure = set(np.unique(lab[got["_"]["marks"] == c["no"]])) - {0}, place < len(got["changes"])
         for k in seen:
-            hit.setdefault(int(k), []).append([c["strength"], c.get("times_goods")])
-        if not seen:
+            (hit if sure else maybe).setdefault(int(k), []).append([c["strength"], c.get("times_goods")])
+        if seen:
+            first = first or place + 1
+        elif sure:
             extra.append([x, y, w, h, c["strength"], c.get("times_goods"), c["px"], c.get("kind")])
+        else:
+            extra_maybe += 1
     if draw:                                                 # 赤：配布元の傷の印、黄：当たりの知らせ、水色：余計な知らせ
         big = cv2.resize(np.uint8(np.clip(test.stored[..., ::-1], 0, 255)), None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         up = lambda m: cv2.findContours(cv2.resize(np.uint8(m), big.shape[1::-1], interpolation=cv2.INTER_NEAREST), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]          # noqa: E731
@@ -130,7 +134,7 @@ def _one(job):
         cv2.drawContours(big, up(marks), -1, (0, 0, 255), 1)
         Path(draw).mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(Path(draw) / q["image"]), big)
-    return {"image": q["image"], "object": q["object"], "label": q["label"], "marks": n - 1, "hit": hit, "extra": extra, "told": len(got["changes"]), "place": got.get("place"), "focus": got.get("focus"), "threshold": got.get("threshold"),
+    return {"image": q["image"], "object": q["object"], "label": q["label"], "marks": n - 1, "hit": hit, "maybe": maybe, "extra": extra, "extra_maybe": extra_maybe, "first": first, "told": len(got["changes"]), "place": got.get("place"), "focus": got.get("focus"), "threshold": got.get("threshold"),
             "error": got.get("why") if got["verdict"] == "比べられない" else None, "seconds": round(time.perf_counter() - t, 1)}
 
 
@@ -140,7 +144,9 @@ def show(rows) -> None:
         ok, ng = ([r for r in g if r["label"] == l] for l in ("normal", "anomaly"))
         if g:
             mid = lambda v: sorted(v)[len(v) // 2] if v else 0                                                                                  # noqa: E731
-            print(f"{name:5s} 傷の印を見つけた {sum(len(r['hit']) for r in ng)}/{sum(r['marks'] for r in ng)}　傷のある絵で一つは見つけた {sum(bool(r['hit']) for r in ng)}/{len(ng)}　"
+            both = sum(len({*r["hit"], *r["maybe"]}) for r in ng)
+            top = [r["first"] for r in ng if r["first"]]
+            print(f"{name:5s} 傷の印を見つけた {sum(len(r['hit']) for r in ng)}/{sum(r['marks'] for r in ng)}（候補も入れて {both}）　傷が上から 1 番 {sum(k == 1 for k in top)}・3 番まで {sum(k <= 3 for k in top)}/{len(ng)} 枚　候補の余計/枚 {sum(r['extra_maybe'] for r in g) / len(g):.1f}　傷のある絵で一つは見つけた {sum(bool(r['hit']) for r in ng)}/{len(ng)}　"
                   f"余計/枚 良品 {sum(len(r['extra']) for r in ok) / max(len(ok), 1):.1f}（真ん中 {mid([len(r['extra']) for r in ok])}）・傷あり {sum(len(r['extra']) for r in ng) / max(len(ng), 1):.1f}　"
                   f"何も言わなかった良品 {sum(not r['told'] for r in ok)}/{len(ok)}　比べられない {sum(bool(r['error']) for r in g)}　{mid([r['seconds'] for r in g])} 秒/枚")
 

@@ -19,6 +19,7 @@ STEEP = .45              # 奥行きの違いで、絵の端がこれより多�
 TELL = .3                # px：いちばん大きく動く隅が、これより小さい傾きは、言わない
 LAST = 40                # 最後に詰める回数の上限
 TAKE = 40                # 目印が、これだけ同じ向きを言えば、始め方に使う
+STILL = .2               # px：一つ手前の細かさで、元の答えとの違いがこれより小さければ、もう合っている（いちばん細かい段は、時間の 4 分の 3 を使う）
 
 
 def _full(M) -> np.ndarray:
@@ -248,6 +249,8 @@ def tilt(ref, test, miss_ref, miss_test, laid: AL.Laid) -> AL.Laid:
         got = [got[k] for k in keep]
         ways = [np.linalg.inv(U) @ g[0] @ V for g in got]
         ways = [H / H[2, 2] for H in ways]
+        if len(sizes) > 1 and size == sizes[1] and laid.how != "確かめられない" and np.hypot(*(_corners(ways[0], h, w) - _corners(flat, h, w)).T).max() < STILL:
+            return laid
     g = _refine(ra, tb, oa, ob, got[0][0], LAST, 8) or got[0]             # 良い方だけを、最後まで詰める（形の少ない絵では、なかなか止まらない）
     return _choose(ra, tb, oa, ob, a, laid, flat, g[0], g, sd, (h, w))
 

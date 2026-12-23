@@ -24,10 +24,13 @@ LIMIT = .06              # これを超える伸び縮みは「なだらか」�
 FINE = .02               # 値の幅の 2 %：節の間をまっすぐつなぐ粗い表し方なので、雑音がこれより小さくても、これより細かくは信じない
 BENT = .15               # px：これより小さい「ゆるやかなずれ」は、無いとみなす
 BLURS = 4., 2., 1.       # px：なだらかなずれを合わせる時の、絵のぼかし方の順
+LOOSE = (16.,) * 4 + (8.,) * 4 + (4.,) * 4 + (2., 2., 1.)            # 別の物どうし（人と人・右と左）を合わせる時の順。形が何十 px も違うので、うんとぼかした絵から始める
+FREE = 2.5               # その時の、ありそうな伸び縮みと上限を、何倍まで許すか
 PLAIN = .5               # px：手がかりの少ない絵では、ずれがこれより大きい時だけ信じる
 FLAT = .33               # 1 px ならした雑音が作る傾きの 2 乗の、雑音の 2 乗に対する割合（二枚の差の雑音で数えて、二つの向きの合計）
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
+LOST_LOOSE = 5.          # px：別の物どうしの時の、その上限。形が同じでない分だけ誤差は大きく出るが、この後で、なだらかに直す
 LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描き直し・縮小・圧縮で、これくらいは合わない
 SEEN = .9                # 重なりがこれより減る答えを選ぶ前に、動かさなくても一か所を除いて合うかを確かめる
 PARTS = 8                # 誤差を出す時に、絵を 8×8 の区画に分ける
@@ -255,8 +258,8 @@ def _matrix(p, test_shape, ref_shape):
     return np.column_stack([A, d + p[2:4] - A @ c])
 
 
-def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, far: bool = False) -> Laid:
-    """ふつうは、20 度・2 割の違いまでを探す。丸い物ばかりの絵は逆さでも似てしまうので、大きく回すのは far=True の時だけ。"""
+def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, far: bool = False, loose: bool = False) -> Laid:
+    """loose は、別の物どうし（人と人・右と左）の時。ふつうは、20 度・2 割の違いまでを探す。丸い物ばかりの絵は逆さでも似てしまうので、大きく回すのは far=True の時だけ。"""
     a, b = one_tone(ref, miss_ref), one_tone(test, miss_test)
     k = min(a.shape[1] / b.shape[1], a.shape[0] / b.shape[0])
     same = a.shape == b.shape
@@ -362,7 +365,7 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
     error = max(float(np.sqrt(np.einsum("ij,jk,ik->i", corner, q, corner).max())) for q in cov)
     moved = float(np.abs(corner @ (p - still)).max())
     far_turn = abs(np.degrees(np.arctan2(p[1], p[0]))) > NEAR
-    if error > LOST or agree < (2 * LIKE if far_turn else LIKE):
+    if error > (LOST_LOOSE if loose else LOST) or agree < (2 * LIKE if far_turn else LIKE):
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", error, agree)
     if same and moved < max(SURE * error, .03):
         return Laid(np.eye(2, 3), "そのまま", error, agree)
@@ -401,12 +404,12 @@ def where(laid: Laid, h: int, w: int):
     return M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
 
 
-def _gentle(H, r, d, stiff, knot) -> np.ndarray:
+def _gentle(H, r, d, stiff, knot, free=1.) -> np.ndarray:
     """½ sᵀHs − rᵀs ＋（d＋s の伸び縮みの重さ）が一番小さくなる一歩 s。重さは 2 乗、LIMIT を超えると 20 乗で効く。必ず下る分だけ進む。"""
-    n = len(d)
-    ease = 1 / (STRETCH * knot) ** 2
-    far = lambda q: np.hypot(*(stiff @ q).T) / knot / LIMIT                              # noqa: E731
-    cost = lambda s: .5 * s @ H @ s - r @ s + .5 * ease * (LIMIT * knot) ** 2 * float((far(d + s.reshape(2, n).T) ** 2 + far(d + s.reshape(2, n).T) ** 20 / 10).sum())      # noqa: E731
+    n, limit = len(d), LIMIT * free
+    ease = 1 / (STRETCH * free * knot) ** 2
+    far = lambda q: np.hypot(*(stiff @ q).T) / knot / limit                              # noqa: E731
+    cost = lambda s: .5 * s @ H @ s - r @ s + .5 * ease * (limit * knot) ** 2 * float((far(d + s.reshape(2, n).T) ** 2 + far(d + s.reshape(2, n).T) ** 20 / 10).sum())      # noqa: E731
     s = np.zeros(2 * n)
     now = cost(s)
     for _ in range(25):
@@ -426,18 +429,21 @@ def _gentle(H, r, d, stiff, knot) -> np.ndarray:
     return s.reshape(2, n).T
 
 
-def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, laid: Laid) -> Laid:
+def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, laid: Laid, loose: bool = False) -> Laid:
     """全体を重ねた後に残る、ゆるやかなずれを足した Laid。雑音で説明できる分しか合わなければ、何も足さない。明るさは、合わせてから渡す。
 
     倍は 1 と決めておく。ここで当てはめ直すと、地が広く物の少ない絵では、雑音に引かれて回すたびに 0 へ縮み、何も無い所を何 px も曲げる。
 
     節ごとのずれ d を、(差 − 明るさの傾き・d)² ÷ 雑音² と、となりの節との差² ÷ ありそうな伸び縮み² の和が一番小さくなるように解く。
-    手がかりの無い所は、まわりに引かれて なだらかにつながる。変わった所は重みを下げるので、傷には引っぱられない。"""
+    手がかりの無い所は、まわりに引かれて なだらかにつながる。変わった所は重みを下げるので、傷には引っぱられない。
+
+    loose は、別の物どうし（人と人・右と左）の時。形のなだらかな違いそのものを大きく直す。同じ物の前と後には使わない（大きさの変化まで直してしまう）"""
+    steps, free = (LOOSE, FREE) if loose else (BLURS, 1.)
     if laid.how == "確かめられない":
         return laid
     a, b = one_tone(ref, miss_ref, (test, miss_test)), one_tone(test, miss_test, (ref, miss_ref))
     h, w = b.shape
-    softs = {q: cv2.GaussianBlur(b, (0, 0), q) for q in dict.fromkeys(BLURS)}
+    softs = {q: cv2.GaussianBlur(b, (0, 0), q) for q in dict.fromkeys(steps)}
     skip = max(1, round(max(h, w) / 600))                                               # 大きい絵は、画素をとばして解く
     xs, ys = (np.arange(skip // 2, n, skip, dtype=np.float32) for n in (w, h))
     knot = KNOT * skip
@@ -452,8 +458,9 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     pick = np.ix_(ys.astype(int), xs.astype(int))
     
     trust, looked = np.ones(P.shape[0]), 0
-    for turn in range(-len(BLURS) + 1, 12):                                              # 初めの何回かは、ぼかした絵で大まかに（細い字や線は、ずれが太さを超えると、合わせ所を見失う）
-        blur = BLURS[min(turn + len(BLURS) - 1, len(BLURS) - 1)]
+    for turn in range(-len(steps) + 1, 12):                                              # 初めの何回かは、ぼかした絵で大まかに（細い字や線は、ずれが太さを超えると、合わせ所を見失う）
+        blur = steps[min(turn + len(steps) - 1, len(steps) - 1)]
+        near = max(1., blur / 2) if loose else 1.                                         # px：まだこれくらいずれている、と見ておく
         soft, alone = softs[blur], 4 * np.pi * (blur ** 2 + .27)                          # alone：つながった雑音の、何画素で独立な 1 個か
         A, gone = lay(a, miss_ref, now, (h, w))
         A = cv2.GaussianBlur(A, (0, 0), blur)
@@ -466,7 +473,7 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
             mid = np.median(e)
             s = 1.4826 * np.median(np.abs(e - mid)) + 1e-6
             e = e - mid
-            wt = 1 / (1 + e * e / (9 * s * s + 9 * (gx * gx + gy * gy) * max(.1, .5 ** max(turn, 0)) ** 2)) ** 2
+            wt = 1 / (1 + e * e / (9 * s * s + 9 * (gx * gx + gy * gy) * (near * max(.1, .5 ** max(turn, 0))) ** 2)) ** 2
             c = float((wt * (T - W)).sum() / (wt.sum() + 1e-12))
         e = T - W - c
         Q = P[ok]
@@ -477,14 +484,14 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         G = [gx, gy]
         H = np.block([[(Q.T @ Q.multiply((wt * G[i] * G[j])[:, None]).tocsr()).toarray() for j in (0, 1)] for i in (0, 1)])
         r = np.concatenate([Q.T @ (wt * g * e) for g in G])
-        step = _gentle(H, r, d, stiff, knot)
+        step = _gentle(H, r, d, stiff, knot, free)
         d = d + step
         # 全体のずれを直した絵の座標で解いているので、画素のずれも調べる絵の座標のまま
         for i in (0, 1):
             now.bend[..., i] = cv2.remap(np.float32(d[:, i].reshape(ny, nx)), *np.meshgrid(np.arange(w, dtype=np.float32) / knot, np.arange(h, dtype=np.float32) / knot), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         if np.abs(step).max() < .02 or turn in (4, 8):
             # 伸び縮みが上限に当たった所は、なだらかなずれではない。そこの手がかりは使わず、まわりのずれからつなぐ（本物の変化を、途中まで直して崩さない）
-            tight = np.hypot(*(stiff @ d).T) / knot > LIMIT
+            tight = np.hypot(*(stiff @ d).T) / knot > LIMIT * free
             if looked < 2 and tight.any():
                 looked += 1
                 trust[(P @ (abs(stiff).T @ tight.astype(float))) > 0] = 0
@@ -503,7 +510,7 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         return e, s
     (first, s0), (after, _) = left(laid), left(now)
     better = (_unlike(first, s0) - _unlike(after, s0)) * len(after) * min(16, skip * skip) / 16
-    K = 1 / (STRETCH * knot) ** 2 * (stiff.T @ stiff).toarray()
+    K = 1 / (STRETCH * free * knot) ** 2 * (stiff.T @ stiff).toarray()
     K = np.block([[K, np.zeros((n, n))], [np.zeros((n, n)), K]])
     free = float(np.trace(np.linalg.solve(H + K + 1e-3 * np.eye(2 * n), H)))              # 手がかりが実際に決めた節の数。雑音に合わせただけでも、合い方はこの数くらい良くなる
     most = np.hypot(*d.T).max()

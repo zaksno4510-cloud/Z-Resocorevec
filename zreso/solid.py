@@ -12,7 +12,8 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
-from . import compare as C
+from . import compare as C, flex
+from .bulk import Bulks
 from .compare import Rules, _mad, _noise, _over
 from .volume import Volume
 
@@ -20,6 +21,7 @@ SCALES = (.7, 1.4, 2.8, 5.6)             # px：窓の広さ（標準偏差、�
 POINTS = 200000                          # 位置合わせに使う点の数
 GROW = .4                                # 雑音だけの立体で、偶然の山が狙いの回数になる値（160 個ずつ、薄い断面と厚い断面で確かめた）
 TELL = (3., 6., 12.)                     # px：見つけられる弱さを言う、球の直径
+THICK = 1.5                              # 断面の間隔が、よこの画素のこの倍より広い時は、切り方の違いを見込む
 
 
 # ───────── 位置合わせ（ずれと傾き。大きさは変えない。大きさの違いは変化かもしれないので）
@@ -130,16 +132,48 @@ def align(ref, test, off_ref, off_test, gr, gt) -> dict:
 
 
 def lay(v, off, laid, shape):
-    if laid["how"] == "そのまま" and v.shape == shape:
+    flex = laid.get("flex")
+    if laid["how"] == "そのまま" and v.shape == shape and flex is None:
         return v, off
     fill = np.where(off, np.median(v[~off]), v) if off.any() else v
-    out = ndimage.affine_transform(fill, laid["M"], laid["plus"], shape, order=3, mode="nearest", output=np.float32)
+    if flex is None:
+        put = lambda q, order, **k: ndimage.affine_transform(q, laid["M"], laid["plus"], shape, order=order, output=np.float32, **k)      # noqa: E731
+    else:
+        put = lambda q, order, **k: _flow(q, laid, shape, order, **k)                       # noqa: E731
+    out = put(fill, 3, mode="nearest")
     # 端から 1 画素（1 断面）の内側は、間を補う材料が片側にしか無い。狂った値で比べるより、「比べていない」と言う
     hole = ndimage.binary_dilation(off).astype(np.float32) if off.any() else np.zeros(v.shape, np.float32)
     for k in range(3):
         hole[tuple(slice(None) if j != k else [0, -1] for j in range(3))] = 1
-    gone = ndimage.affine_transform(hole, laid["M"], laid["plus"], shape, order=1, mode="constant", cval=1.) > .01
-    return out, gone
+    return out, put(hole, 1, mode="constant", cval=1.) > .01
+
+
+def _flow(v, laid, shape, order, **k):
+    """なだらかなずれも入れて、v を今の立体の場所に置き直す。大きい立体でも足りるよう、断面を何枚かずつ"""
+    out, v = np.empty(shape, np.float32), ndimage.spline_filter(v, order, output=np.float32) if order > 1 else v
+    step = max(1, 4_000_000 // (shape[1] * shape[2]))
+    for a in range(0, shape[0], step):
+        p = np.stack(np.meshgrid(np.arange(a, min(a + step, shape[0])), *(np.arange(n) for n in shape[1:]), indexing="ij")).astype(np.float64)
+        ndimage.map_coordinates(v, origin(laid, p), order=order, prefilter=False, output=out[a:a + step], **k)
+    return out
+
+
+def _between(A, laid) -> np.ndarray:
+    """断面の切り方の違いで起こりうる差の、もと。厚い断面では、細い血管が、前は 7 枚目、今は 8 枚目に濃く写る、という事が起こる。
+    となりの断面との値の変わり方 × 断面の位置の端数（前の断面とぴったり重なる所は 0、ちょうど間は 1）"""
+    s = ndimage.gaussian_filter(A, (0, .7, .7))
+    out = ndimage.maximum_filter1d(s, 3, axis=0) - ndimage.minimum_filter1d(s, 3, axis=0)
+    for k in range(len(A)):
+        p = np.stack(np.meshgrid([k], *(np.arange(n) for n in A.shape[1:]), indexing="ij")).astype(np.float64)
+        f = origin(laid, p)[0][0] % 1
+        out[k] *= 4 * f * (1 - f)
+    return out
+
+
+def origin(laid, p):
+    """今の立体の場所 p（画素。3, …）に当たる、前の立体の場所（画素）"""
+    x = np.tensordot(laid["M"], p, (1, 0)) + laid["plus"].reshape(3, *[1] * (np.ndim(p) - 1))
+    return x if laid.get("flex") is None else x + laid["flex"].at(p) / laid["gap"].reshape(3, *[1] * (np.ndim(p) - 1))
 
 
 # ───────── 窓
@@ -198,9 +232,10 @@ def _light(A, B, use):
             w = np.where(np.abs(e) < 4.7 * s, (1 - (e / 4.7 / s) ** 2) ** 2, 0)
         if best is None or s < best[0]:
             best = (s, k)
-    k = best[1]
-    out = (k[0] * (A - np.median(a)) + k[1]).astype(np.float32)
-    return out, {"times": round(float(k[0]), 4), "plus": round(float(np.median((out - A)[use])), 4)}
+    k, mid = best[1], np.median(a)
+    tone = lambda v: (k[0] * (v - mid) + k[1]).astype(np.float32)                                    # noqa: E731
+    out = tone(A)
+    return out, {"times": round(float(k[0]), 4), "plus": round(float(np.median((out - A)[use])), 4)}, tone
 
 
 # ───────── 比べる
@@ -224,7 +259,18 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
         return cannot("値のある画素がありません")
     gr, gt = (np.float64(p.spacing or (1, 1, 1)) for p in (ref, test))
     laid = align(a, b, ma, mb, gr, gt)
+    laid["gap"], fit = gr, rules.light == "fit" and not test.unit       # HU のように単位のある値は、そのものに意味があるので合わせない
     base["place"] = laid["told"]
+    if rules.bend and laid["how"] != "確かめられない":
+        near = a
+        if fit:
+            A, gone = lay(a, ma, laid, b.shape)
+            if (~(gone | mb)).sum() > 2000:
+                near = _light(A, b, ~(gone | mb))[2](a)
+        bent, told = flex.bend(near, b, ma, mb, laid["M"], laid["plus"], gr, gt)
+        if bent is not None:
+            laid["flex"] = bent
+            base["place"] = {**laid["told"], "flex_mm": told["most_mm"], "flex_middle_mm": told["middle_mm"]}
     A, gone = lay(a, ma, laid, b.shape)
     use = ~(gone | mb)
     base["seen"] = round(float(use.mean()), 4)
@@ -234,9 +280,9 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
         notes.append("位置を確かめる手がかりが足りない。ずれていないものとして比べた")
     if use.sum() < 2000:
         return cannot("重なる所が、ほとんどありません")
-    told = None
-    if rules.light == "fit" and not test.unit:                # HU のように単位のある値は、そのものに意味があるので合わせない
-        A, told = _light(A, b, use)
+    told, tone = None, lambda v: v                            # noqa: E731
+    if fit:
+        A, told, tone = _light(A, b, use)
     base["light"] = [told] if told else None
     R = np.where(use, b - A, 0).astype(np.float32)
     flat = float(np.mean(gt[1:]))
@@ -248,13 +294,15 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     whole = np.abs(b - np.rint(b)).max() == 0
     sig, k = _noise(R, level, steep, use, max(.41 if whole else 0., 1e-7 * float(np.abs(A).max() + 1e-30)))
     Z = np.where(use, R / sig, 0).astype(np.float32)
-    rough = np.where(use, k * steep / sig, 0).astype(np.float32)
+    rough = [np.where(use, k * steep / sig, 0).astype(np.float32)]
     del level, steep
+    if laid["how"] == "重ねた" and max(gr[0], gt[0]) > THICK * flat:
+        rough.append(np.where(use, _between(A, laid) / sig, 0).astype(np.float32))
 
     widths = _widths(gt)
     K, weak = (threshold(t, int(use.sum()), widths) for t in (rules.false_per_picture, rules.false_per_picture + rules.maybe_per_picture))
     F = [_filter(Z, w) for w in widths]
-    soft = [ndimage.gaussian_filter(rough, w) for w in widths]
+    soft = [[ndimage.gaussian_filter(r, w) for w in widths] for r in rough]
     total = [_area(w)[0] for w in widths]
     clean = use.copy()
 
@@ -262,15 +310,15 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
         at = np.flatnonzero(clean)
         at = at[np.random.default_rng(0).integers(0, len(at), 200000)] if len(at) > 200000 else at
         unit, more = [], []
-        for f, q, t in zip(F, soft, total):
+        for n, (f, t) in enumerate(zip(F, total)):
             v = f.ravel()[at]
             m = max(_mad(v), .3)
             m *= float(np.clip(np.quantile(np.abs(v), .99) / m / 2.576, 1, 1.4))
             unit.append(m)
-            more.append(_over(v[:, None], q.ravel()[at], m, t))
+            more.append([_over(v[:, None], q[n].ravel()[at], m, t) for q in soft])
         return unit, more
     unit, more = yardsticks()
-    score = lambda n, box=np.s_[:, :, :]: np.abs(F[n][box]) / np.hypot(unit[n], more[n] * soft[n][box])      # noqa: E731
+    score = lambda n, box=np.s_[:, :, :]: np.abs(F[n][box]) / np.sqrt(unit[n] ** 2 + sum((m * q[n][box]) ** 2 for m, q in zip(more[n], soft)))      # noqa: E731
 
     def peaks(box=np.s_[:, :, :]):
         out = score(0, box)
@@ -339,8 +387,17 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     base["limit"] = _limits(sig, use, unit, K, widths, gt, bool(test.spacing))
     marks = np.zeros(b.shape, np.int32)
     out, guess = (_places(q, marks, A, b, R, sig, use, gt, test, taken) for q in (rows, maybe))
+    if test.spacing and (out or guess):
+        there = lambda p: origin(laid, np.asarray(p) / gt[:, None]) * gr[:, None]                         # noqa: E731
+        Bulks(tone(a), b, ma, mb, R, sig, use, marks, gr, gt, there).put(out + guess)
     return {"verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": float(best.max()) > line, "threshold": round(K, 2),
-            "_": {"ref": A, "see": use, "marks": marks, "usual": usual & (marks == 0), "diff": R}}
+            "_": {"ref": A, "see": use, "marks": marks, "usual": usual & (marks == 0), "diff": R, "where": lambda c: _mm(laid, c, a.shape, b.shape, gr, gt)}}
+
+
+def _mm(laid, c, old, new, gr, gt):
+    """今の場所 → 前の場所。どちらも、立体の真ん中を 0 とした mm（3, …。奥, たて, よこ）"""
+    side = lambda v: np.reshape(v, (3, *[1] * (np.ndim(c) - 1)))                                     # noqa: E731
+    return (origin(laid, c / side(gt) + side((np.float64(new) - 1) / 2)) - side((np.float64(old) - 1) / 2)) * side(gr)
 
 
 def _spread(f, half, at, use):

@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -41,7 +41,9 @@ SLIP = .76                               # 縁の違いの、これだけ以上�
 LITTLE = .7                              # 重なりがこれより少ない時も
 WIDE = .35                               # 見える所のこれだけ以上が違えば、同じ物の前後とは言わない
 TELL = (3., 8., 20.)                     # px：見つけられる弱さを言う、丸い傷の直径
-GOODS = 2.               # 良品どうしの違いの、いちばん大きい物のこの倍までは、良品の範囲
+# 良品どうしの違いの、いちばん大きい物の何倍までを「良品の範囲」、何倍からを「確か」と言うか（その間は候補）。良品が少ないほど、いちばん大きい物も小さく出るので、倍を上げる。
+# 8 枚での 1.25 と 2 は、本物の基板写真（VisA、調整用の 32 枚）で決めた。ほかの枚数は、ふつうの散らばりなら同じ割合で偶然に越える倍（16 枚から先は、本物のすその重さを見て下げない）
+GOODS = (2, 3, 4, 5, 6, 8, 12, 16), (3.16, 2.13, 1.73, 1.54, 1.4, 1.25, 1.08, 1.), (8.55, 4.37, 3.22, 2.65, 2.33, 2., 1.66, 1.5)
 WANDER = 2               # px：良品どうしで、部品の置き場所が動く分
 
 
@@ -60,6 +62,7 @@ class Rules:
     least_px: int = 1                    # これより小さい所は数えない
     bend: bool = True                    # 呼吸や置き方による、広い範囲のなだらかなずれを直す（直した量は答えに書く）
     tilt: bool = True                    # 斜めから撮った分（パース）を直す。平らな面の絵で効く（何度傾いていたかは答えに書く）
+    loose: bool = False                  # 別の物どうし（人と人・右と左）を比べる。形のなだらかな違いそのものを、大きく直してから比べる
     focus: bool = True                   # 二枚の細かさ（ぼけ方）が違う時、細かい方を粗い方にそろえる
     waver: bool = True                   # 縁が絵の全体で 1〜2 px ゆれている時、その範囲の動きを、違いでなく「ふだんの揺れ」（灰）とみなす
     clip: bool = True                    # いちばん上・下の値は「振り切れて分からない」とみなす。塗った色そのものの絵では False
@@ -286,13 +289,16 @@ def _prepare(p: Picture) -> tuple[np.ndarray, np.ndarray]:
 
 
 
-def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.ndarray | None = None, laid: AL.Laid | None = None) -> dict:
-    """基準の絵 ref と、調べる絵 test の、違う所。leave は比べない範囲（調べる絵と同じ大きさの真偽）。laid は、もう分かっている重ね方（あれば、位置を探さない）"""
+def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.ndarray | None = None, laid: AL.Laid | None = None, goods: np.ndarray | None = None) -> dict:
+    """基準の絵 ref と、調べる絵 test の、違う所。leave は比べない範囲（調べる絵と同じ大きさの真偽）。laid は、もう分かっている重ね方（あれば、位置を探さない）。
+    goods は、良品どうし（正常どうし）の違い（枚, 高さ, 幅, 色）で、調べる絵の場所と明るさに直した物。台帳（normal）が基準の時は、台帳が持っている"""
     rules = rules or Rules()
-    got = _compare(ref, test, rules, leave, False, laid)
+    if ref.loose and not rules.loose:
+        rules = replace(rules, loose=True, tilt=False)        # 人ごとに形の違う台帳
+    got = _compare(ref, test, rules, leave, False, laid, goods)
     if rules.turned and (got.get("place_matters") or got.get("differs", 0) > MANY or got.get("seen", 1) < LITTLE):
         # 違う所が多過ぎる時・重なりが少ない時は、位置の間違いを疑う。大きく回した答えの方が、はっきりよく合えばそちら
-        again = _compare(ref, test, rules, leave, True)
+        again = _compare(ref, test, rules, leave, True, None, goods)
         a, b = (g.get("place", {}).get("agree", -1.) for g in (got, again))
         if again["verdict"] != "比べられない" and 1 - b < .5 * (1 - a):
             again["notes"].append(f"絵が大きく回っていた（{again['place']['turn']:g} 度）ので、回して合わせた")
@@ -327,7 +333,7 @@ def _least(ref, test, fit) -> float:
     return max(.29 * max(abs(ref.step), abs(test.step)) * np.sqrt(2), 1e-7 * float(np.abs(fit).max() + 1e-30))
 
 
-def _compare(ref, test, rules, leave, far, laid=None) -> dict:
+def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     """場所は全部、調べる絵の画素で言う（左上の画素のまん中が 0, 0）。"_" の中は、図を描くための配列。"""
     a, ma = _prepare(ref)
     b, mb = _prepare(test)
@@ -349,13 +355,13 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
         raise CompareError("比べない範囲の大きさが、調べる絵と違います")
 
     given = laid is not None
-    laid = laid or AL.align(a, b, ma, mb | leave, far)
+    laid = laid or AL.align(a, b, ma, mb | leave, far, rules.loose)
     if laid.how == "動かさない":
         base["notes"].append("同じ形がくり返す絵で、位置が一つに決まらない。動かさなくても一か所を除いて合うので、動かさずに比べた")
     if rules.tilt and not given and laid.how != "動かさない":
         laid = TL.tilt(a, b, ma, mb | leave, laid)
     if rules.bend:
-        stiff, laid = laid, AL.bend(a, _for_bend(a, b, ma, mb | leave, laid, ref, test, rules), ma, mb | leave, laid)
+        stiff, laid = laid, AL.bend(a, _for_bend(a, b, ma, mb | leave, laid, ref, test, rules), ma, mb | leave, laid, rules.loose)
     A, gone = AL.lay(a, ma, laid, mb.shape)
     A = A if A.ndim == 3 else A[..., None]
     see = ~(gone | mb | leave)
@@ -591,12 +597,15 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
     if ref.goods is not None:                                 # 良品どうしでも、これくらいは違う、という範囲の中なら、違いと数えず灰色で見せる
         lay = lambda g: np.dstack([_change(v, light[c]) for c, v in enumerate(np.moveaxis(AL.lay(g, ma, laid, mb.shape)[0].reshape(h, w, C), -1, 0))])          # noqa: E731
         goods = np.stack([lay(g) for g in ref.goods])
+    if goods is not None:
+        inside, sure = (float(np.interp(len(goods), GOODS[0], v)) for v in GOODS[1:])
         for r in rows + maybe:
             r["beyond"] = _beyond(r["where"], R, goods)
-        left = [r for r in rows + maybe if r["beyond"] < GOODS]
+            r["rank"] = min(r["strength"] / K, r["beyond"] / sure)                       # 雑音に対しても、良品の違いに対しても、はっきりしている順
+        left = [r for r in rows + maybe if r["beyond"] < inside]
         for r in left:
             usual |= r["where"]
-        rows, maybe = ([r for r in q if not any(r is s for s in left)] for q in (rows, maybe))
+        rows, maybe = [r for r in rows if r["beyond"] >= sure], [r for r in rows if inside <= r["beyond"] < sure] + [r for r in maybe if r["beyond"] >= inside]
         base["within_goods"] = len(left)
         if left:
             base["notes"].append(f"良品 {len(goods)} 枚の中でも、同じ所が同じくらい違う {len(left)} か所は、違いと数えず灰色で見せた")
@@ -617,12 +626,12 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
         busy[r["where"]] = 1
     # 色の図・見る画面のため：違う所ひとつずつの番号（1〜：確か、そのあと：候補）
     marks, guess = numbers.copy(), []
-    for r in sorted(maybe, key=lambda r: -r["strength"]):
+    for r in sorted(maybe, key=lambda r: -r.get("rank", r["strength"])):
         no = len(out) + len(guess) + 1
         marks[r["where"] & (marks == 0)] = no
         ys, xs = np.nonzero(r["where"])
         guess.append({"no": no, "kind": _kind(r["where"], first, b0, see, busy), "at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": _box(r["where"]), "px": len(ys),
-                      "strength": r["strength"], "difference": round(float(r["diff"][0]), 4) if C == 1 else [round(float(v), 4) for v in r["diff"]],
+                      "strength": r["strength"], **({"times_goods": round(r["beyond"], 1)} if "beyond" in r else {}), "difference": round(float(r["diff"][0]), 4) if C == 1 else [round(float(v), 4) for v in r["diff"]],
                       **_levels(r["where"], A, b0), **({"mm2": round(len(ys) * test.spacing[0] * test.spacing[1], 4)} if test.spacing else {})})
     eased_at = _eased(eased & (marks == 0), laid.bend)
     return {"eased": eased_at, "verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": more, "threshold": round(K, 2),
@@ -874,13 +883,13 @@ def _places(rows, A, first, B, R, sig, see, test, numbers) -> list:
     for k, r in zip(_joined(rows), rows):
         group.setdefault(k, []).append(r)
     out = []
-    for g in sorted(group.values(), key=lambda g: -max(r["strength"] for r in g)):
+    for g in sorted(group.values(), key=lambda g: -max(r.get("rank", r["strength"]) for r in g)):
         m = np.any([r["where"] for r in g], 0)
         ys, xs = np.nonzero(m)
         y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
         no = len(out) + 1
         numbers[m] = no
-        lead = max(g, key=lambda r: r["strength"])
+        lead = max(g, key=lambda r: r.get("rank", r["strength"]))
         d = lead["diff"]
         kind = _kind(m, first, B, see, lay)
         cy, cx = float(ys.mean()), float(xs.mean())
