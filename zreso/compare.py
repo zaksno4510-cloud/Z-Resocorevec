@@ -300,7 +300,8 @@ def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.n
     if ref.loose and not rules.loose:
         rules = replace(rules, loose=True, tilt=False)        # 人ごとに形の違う台帳
     got = _compare(ref, test, rules, leave, False, laid, goods)
-    if rules.turned and (got.get("place_matters") or got.get("differs", 0) > MANY or got.get("seen", 1) < LITTLE):
+    whole = 1. if ref.missing is None else 1 - float(ref.missing.mean())          # 台を見ない台帳などで、初めから見えない分は、重なりの少なさに数えない
+    if rules.turned and (got.get("place_matters") or got.get("differs", 0) > MANY or got.get("seen", 1) < LITTLE * whole):
         # 違う所が多過ぎる時・重なりが少ない時は、位置の間違いを疑う。大きく回した答えの方が、はっきりよく合えばそちら
         again = _compare(ref, test, rules, leave, True, None, goods)
         a, b = (g.get("place", {}).get("agree", -1.) for g in (got, again))

@@ -19,6 +19,8 @@ from .read import Picture, ReadError
 
 ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
 FEW = 5                      # これより少ないと、場所ごとの揺れは当てにしにくい
+LIVELY = 2.5                 # 良品どうしの違いが、台の何倍より大きければ、台ではなく、動く部品とみなすか
+ALIKE = 1.5                  # 平均に残った細かい模様が、雑音だけの時の何倍より強ければ、その模様は物の側の物（どの良品にもある）とみなすか
 
 
 def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.ndarray, AL.Laid] | None:
@@ -40,11 +42,12 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.
     return np.where(m[..., None], np.nan, v).astype(np.float32), laid
 
 
-def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True, people: bool = False) -> Picture:
+def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True, people: bool = False, thing: bool = False) -> Picture:
     """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。
 
     people は、同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを大きく直し、真ん中の形へ重ね直す（1 枚目の人の形に寄らないように）。
-    左右がそろった絵なら、一人ずつの左右差も覚える（左右の比較 mirror で使う）"""
+    左右がそろった絵なら、一人ずつの左右差も覚える（左右の比較 mirror で使う）。
+    thing は、物の上だけを見る時。物の外（台や布）は「比べていない所」になる"""
     rules = Rules(light=light, bend=bend, tilt=tilt and not people, loose=people)
     if len(pictures) < 2:
         raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
@@ -80,6 +83,13 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
             ends = [_ends_on(p, l, m, off.shape) for p, l, (_, m) in zip(pictures, laids, raw)]
             aim, spread, count, odd = _sum_up(stack)
     off = count < max(2, len(raw) // 2)
+    if thing:
+        ground = _ground(stack, aim, count)
+        if ground is None:
+            notes.append("どの絵にも共通の模様が見つからず、物と台を見分けられない。絵の全体を比べる")
+        else:
+            off |= ground
+            notes.append(f"物の外（良品どうしで模様がそろわず、絵の縁につながる所。台や布）とみなした、絵の {ground.mean():.0%} は比べない")
     aim = np.where(off[..., None], 0, aim)
     for k, o in enumerate([] if people else odd):             # 別の人たちは、形が一人ずつ違う。違う所がある事は、知らせにならない
         lab, n = ndimage.label(ndimage.binary_opening(o))
@@ -100,6 +110,26 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         from .mirror import learn                             # 左右の比較は、この台帳を使う側なので、ここで読む
         learn(out, pictures, laids)
     return out
+
+
+def _ground(S, mean, count) -> np.ndarray | None:
+    """物の外（台・布・糸くず）：良品どうしで細かい模様がそろわず、絵の縁につながる所。模様がそろっていなければ、平均には、一枚ずつの外れの 1/√枚数 しか残らない。
+    物の中の、模様の無い所は、まわりを物に囲まれているので入らない。物と台を見分けられなければ None"""
+    n, full = len(S), count == len(S)
+    fine = lambda v: v - cv2.GaussianBlur(v, (0, 0), 3.).reshape(v.shape)                              # noqa: E731
+    power = lambda v: cv2.GaussianBlur((fine(np.float32(v)) ** 2).sum(-1), (0, 0), 6.)                 # noqa: E731
+    differ = np.mean([power(np.where(np.isfinite(q), q - mean, 0)) for q in S], 0) * n / (n - 1)
+    alike = power(mean) > ALIKE ** 2 / n * differ
+    if not alike.all():                                       # 置くたびに向きの変わる部品（足の付いたランプなど）は、模様はそろわないが、台よりずっと大きく違う
+        alike |= differ > LIVELY ** 2 * np.median(differ[~alike])
+    alike &= cv2.erode(np.uint8(full), np.ones((25, 25), np.uint8), borderValue=1) > 0
+    alike = ndimage.binary_fill_holes(cv2.morphologyEx(np.uint8(alike), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0)
+    lab, k = ndimage.label(alike)
+    if not k:
+        return None
+    px = np.bincount(lab.ravel())
+    px[0] = 0
+    return ~np.isin(lab, np.flatnonzero(px >= .05 * px.max())) if .02 < px.max() / alike.size else None
 
 
 def _ends_on(p: Picture, laid, m, shape) -> np.ndarray:

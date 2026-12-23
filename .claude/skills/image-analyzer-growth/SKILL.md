@@ -84,7 +84,44 @@ python scripts/sizes.py run 素材_大きさ -o 今.json
 python scripts/bench.py make 素材_くせ --seed 1 --fields streak,cloud,grid,soft
 ```
 
-本物の基板の写真（DeepPCB）でも測れる。取り方と、言って良い事の範囲は `scripts/boards.py` の頭に書いてある。`last` の組は、最後に一度だけ見る。見た後で直したら、`more` で、まだ見ていない組を足して確かめ直す：
+斜めから・近くや遠くから撮った二枚（`--far` は遠さも、`--lens .03` はレンズの歪みも足す）。正面から撮った組（0 度）が悪くなっていないかを、必ず並べて読む：
+
+```bash
+python scripts/tilt.py make 素材_斜め --seed 1
+python scripts/tilt.py run 素材_斜め <zreso のあるフォルダ>
+```
+
+別々の物どうしを比べる仕組み（`normal --people`・`mirror`・丸い所と細長い所）は、次の二つの台で測る。どちらも、先に `learn` で台帳を作る。良品・正常な人の絵で何を言ったか（余計）を、見つけた数と同じ重さで見る：
+
+```bash
+python scripts/welds.py make 素材_溶接 --seed 1
+python scripts/welds.py learn 素材_溶接 <zreso のあるフォルダ>
+python scripts/welds.py run 素材_溶接 <zreso のあるフォルダ> -o 今.json
+```
+
+```bash
+python scripts/bodies.py make 素材_胸 --seed 1
+python scripts/bodies.py learn 素材_胸 <zreso のあるフォルダ>
+python scripts/bodies.py run 素材_胸 <zreso のあるフォルダ> normal -o 今.json
+```
+
+呼吸で動いた立体と、体積の ±：
+
+```bash
+python scripts/breaths.py make 素材_呼吸 --seed 1
+python scripts/breaths.py run 素材_呼吸 <zreso のあるフォルダ> -o 今.json
+```
+
+台帳（`.npz`）の名前には zreso のフォルダの名前が入る。版を変えたのに古い台帳で測る間違いを防ぐため、測る版はフォルダごと写して、名前を変えて固める。測っている間は、その版のファイルを触らない。
+
+本物の基板の写真は二つある。VisA は色つきで、別々の個体を手で置き直して撮った物（取り方は `scripts/visa.py` の頭）。`調整` の組で直し、`確かめ` の組は版を固めてから一度だけ見る：
+
+```bash
+python scripts/visa.py normal 素材/visa <zreso のあるフォルダ> --refs 12 --scale .4 --only-thing
+python scripts/visa.py run 素材/visa <zreso のあるフォルダ> 調整 --refs 12 --scale .4 -o 今.json
+```
+
+DeepPCB は白黒 2 色で、傷の多くは人が描き足した物。取り方と、言って良い事の範囲は `scripts/boards.py` の頭に書いてある。`last` の組は、最後に一度だけ見る。見た後で直したら、`more` で、まだ見ていない組を足して確かめ直す：
 
 ```bash
 python scripts/boards.py run 素材/pcb dev -o 今.json

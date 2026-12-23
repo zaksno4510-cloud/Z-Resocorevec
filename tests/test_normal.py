@@ -87,3 +87,29 @@ def test_what_good_ones_also_do_is_not_told():
     assert here(more, 185, 180) and here(more, 185, 180)[0]["times_goods"] > 2
     flaw = compare(good, lit(22, 20., 15.))
     assert here(flaw, 75, 74) and not here(flaw, 185, 180)
+
+
+def test_only_the_thing_not_the_cloth_under_it():
+    """物の下に敷いた布は、撮るたびに織り目も糸くずも違う。thing を選ぶと、物の上だけを比べ、見ていない割合を答えに書く"""
+    y, x = np.mgrid[:160, :200].astype(np.float32)
+    board = (np.abs(x - 100) < 55) & (np.abs(y - 80) < 35)
+    look = 120 + 40 * np.sin(x / 5) * np.sin(y / 7) + 25 * (((x // 12) + (y // 10)) % 2)
+
+    def shoot(seed, scratch=False):
+        r = np.random.default_rng([9, seed])
+        cloth = 60 + cv2.GaussianBlur(r.normal(0, 1, x.shape).astype(np.float32), (0, 0), 1.2) * 25
+        for _ in range(4):                                    # 糸くず
+            a, b = r.uniform(12, 188), r.uniform(6, 26) if r.random() < .5 else r.uniform(134, 154)
+            cloth += 60 * np.exp(-((x - a) ** 2 + (y - b) ** 2) / 8)
+        v = np.where(board, look, cloth) + r.normal(0, 2, x.shape)
+        if scratch:
+            v = v + 45 * np.exp(-((x - 110) ** 2 / 200 + (y - 72) ** 2 / 3))
+        return Picture(np.float32(v), name=str(seed))
+    goods = [shoot(s) for s in range(6)]
+    book = build(goods, thing=True)
+    seen = ~book.missing
+    assert seen[board].all() and .24 < seen.mean() < .6 and any("物の外" in n for n in book.notes)
+    got = compare(book, shoot(50, True))
+    assert any(abs(c["at"][0] - 110) < 12 and abs(c["at"][1] - 72) < 5 for c in got["changes"]) and got["seen"] < .6
+    out = lambda g: sum(not board[int(c["at"][1]), int(c["at"][0])] for c in g["changes"])              # noqa: E731
+    assert out(got) <= 1 < out(compare(build(goods), shoot(50, True)))

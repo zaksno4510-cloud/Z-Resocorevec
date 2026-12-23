@@ -1,7 +1,7 @@
 """本物の基板写真（VisA、Amazon、CC BY 4.0）で確かめる台。別々の個体を、手で置き直して撮った写真。
 
     curl -s https://amazon-visual-anomaly.s3.us-west-2.amazonaws.com/VisA_20220922.tar | python -I visa.py pick 1cls.csv 素材/visa      （1.9 GB を流しながら、選んだ 288 枚だけを取り出す。写真はリポジトリに入れない）
-    python visa.py normal 素材/visa <zreso の場所> --refs 8 [--scale .5]           良品の台帳を作る
+    python visa.py normal 素材/visa <zreso の場所> --refs 8 [--scale .5] [--only-thing]           良品の台帳を作る（--only-thing：台は見ない）
     python visa.py run    素材/visa <zreso の場所> 調整 [--refs 8] [-o 結果.json]   （確かめ は、版を固めてから一度だけ）
 
 1cls.csv は https://github.com/amazon-science/spot-diff の split_csv にある（Apache-2.0）。
@@ -76,14 +76,14 @@ def _rules(field):
 
 
 def _normal(job):
-    root, zreso, thing, refs, scale, start = job
+    root, zreso, thing, refs, scale, start, only = job
     sys.path.insert(0, zreso)
     import cv2
     cv2.setNumThreads(1)
     from zreso import normal as N
     t = time.perf_counter()
     rows = [q for q in json.loads((Path(root) / "list.json").read_text(encoding="utf-8"))["rows"] if q["object"] == thing and q["use"] == "基準"][start:start + refs]
-    p = N.build([_read(Path(root) / q["image"], scale) for q in rows])
+    p = N.build([_read(Path(root) / q["image"], scale) for q in rows], **({"thing": True} if only else {}))
     out = Path(root) / f"normal_{thing}_{refs}_{scale:g}_{Path(zreso).name}.npz"
     N.save(p, out)
     return thing, round(time.perf_counter() - t, 1), p.notes
@@ -158,13 +158,15 @@ if __name__ == "__main__":
     for do in ("normal", "run"):
         q = s.add_parser(do); q.add_argument("root", type=Path); q.add_argument("zreso", type=Path); q.add_argument("--refs", type=int, default=8); q.add_argument("--scale", type=float, default=.5)
         q.add_argument("--things", default=",".join(THINGS)); q.add_argument("--jobs", type=int, default=4)
+        if do == "normal":
+            q.add_argument("--only-thing", action="store_true", help="台（下に敷いた布）は見ない")
     q.add_argument("use", choices=("調整", "確かめ")); q.add_argument("--most", type=int, default=99); q.add_argument("--field", default="general"); q.add_argument("--draw", type=Path); q.add_argument("--fix", default=""); q.add_argument("-o", "--out", type=Path)
     a = p.parse_args()
     if a.do == "pick":
         pick(a.table, a.root)
     elif a.do == "normal":
         with ProcessPoolExecutor(a.jobs) as ex:
-            for g in ex.map(_normal, [(str(a.root), str(a.zreso.resolve()), t, a.refs, a.scale, 0) for t in a.things.split(",")]):
+            for g in ex.map(_normal, [(str(a.root), str(a.zreso.resolve()), t, a.refs, a.scale, 0, a.only_thing) for t in a.things.split(",")]):
                 print(*g, flush=True)
     else:
         rows, count = [], {}

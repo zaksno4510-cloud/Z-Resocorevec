@@ -115,6 +115,7 @@ def main(argv=None) -> int:
     n.add_argument("pictures", nargs="+", help="同じ物を、同じ撮り方で撮った正常な絵（5 枚以上がおすすめ）")
     n.add_argument("-o", "--out", type=Path, required=True, help="書き出す台帳（名前.npz）")
     n.add_argument("--people", action="store_true", help="同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを直して重ね、左右差も覚える（8 人以上がおすすめ）")
+    n.add_argument("--thing", action="store_true", help="物の上だけを見る。台や布（良品どうしで模様がそろわず、絵の縁につながる所）は比べない。何割を見ていないかは、答えに必ず書く")
     i = sub.add_parser("mirror", help="左右の比較：一枚の絵を左右に返して重ね、左右で違う所を見つける（過去の絵が無くても使える）")
     i.add_argument("test", help="左右がそろった物（体の正面など）の絵")
     i.add_argument("--normals", help="normal --people で作った台帳（.npz）。正常な人にもある左右差は、違いに数えない")
@@ -249,7 +250,7 @@ def main(argv=None) -> int:
             _out(a, "間隔の答え", got, [("間隔の図.png", R.gaps_picture(got, test or ref))])
             return int(any(q["history"] in ("広がった", "狭くなった") for q in got["gaps"]))
         if a.what == "normal":
-            got = N.build([load(p) for p in a.pictures], people=a.people)
+            got = N.build([load(p) for p in a.pictures], people=a.people, thing=a.thing)
             N.save(got, a.out)
             print(f"正常 {got.count} {'人' if a.people else '枚'}を覚えました" + (f"（左右差は {len(got.gaps)} 人分）" if got.gaps is not None else "") + f" → {a.out}")
             for note in got.notes:
