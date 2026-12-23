@@ -8,8 +8,8 @@ import numpy as np
 
 from .size import tell
 
-RED, BLUE, YELLOW, PURPLE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (150, 140, 110), (120, 190, 205)          # 青緑赤
-MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE}
+RED, BLUE, YELLOW, PURPLE, GREEN, ORANGE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (90, 170, 40), (20, 125, 250), (150, 140, 110), (120, 190, 205)          # 青緑赤
+MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE, "左右で違う": GREEN, "丸い影": ORANGE}
 
 
 def save(path, picture) -> None:
@@ -151,6 +151,11 @@ def say_changes(got: dict) -> str:
     if p and p.get("bend_px"):
         far = [e for e in got.get("eased", []) if e["px"] >= 30]
         out.append(f"なだらかなずれ（呼吸・置き方など）：最大 {p['bend_px']:g} px を直して比べた" + (f"。直したら合った所 {len(far)} か所は「ずれを直したら合った所」（薄い黄）として残してある" if far else ""))
+    if p and p.get("flex_mm"):
+        out.append(f"なだらかなずれ（呼吸・姿勢など）：最大 {p['flex_mm']:g} mm・真ん中 {p['flex_middle_mm']:g} mm を直して比べた")
+    if got.get("axis"):
+        (x0, y0), (x1, y1) = got["axis"]
+        out.append(f"左右の軸：絵の上の端で x = {x0:g}、下の端で x = {x1:g}" + (f"。正常な人 {got['people']} 人の左右差の範囲と見比べた" if got.get("people") else "。正常な人の左右差は見ていないので、心臓のように、もともと左右で違う所も出る"))
     if got.get("focus"):
         f = got["focus"]
         out.append(f"細かさ：{'前' if f['was_px'] else '今'}の絵の方が細かいので、{max(f.values()):g} px ぼかして、そろえてから比べた。粗い方に写っていない細かい違いは、分からない")
@@ -162,12 +167,12 @@ def say_changes(got: dict) -> str:
         size = f"{c['px']} px" + (f"（{c['mm2']:g} mm²）" if "mm2" in c else f"（{c['mm3']:g} mm³" + (f"、直径 {c['diameter_mm']:g} mm の球に相当" if "diameter_mm" in c else "") + "）" if "mm3" in c else "")
         deep = f"、断面 {c['box'][2] + 1}〜{c['box'][2] + c['box'][5]}" if len(c["box"]) == 6 else ""
         more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
-        out.append(f"  {c['no']}. {c['kind']}{more}　場所 ({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
-        fine = tell(c.get("size"))
+        out.append(f"  {c['no']}. {c['kind']}{more}　場所 {c.get('side', '')}({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
         if c.get("cells"):
             out.append("     " + tell_cells(c))
-        if fine:
-            out.append("     " + "　".join(f"{k} {v}" for k, v in fine))
+        for fine in (tell(c.get("size")), tell_volume(c.get("volume")), tell_goods(c, unit)):
+            if fine:
+                out.append("     " + "　".join(f"{k} {v}" for k, v in fine))
     if got.get("maybe"):
         out.append(f"候補（弱くて言い切れない。人が見て決める所）：{len(got['maybe'])} か所　" + "　".join(f"({m['at'][0]:g}, {m['at'][1]:g})" for m in got["maybe"][:12]) + ("　…" if len(got["maybe"]) > 12 else ""))
     if got.get("small"):
@@ -181,6 +186,50 @@ def say_changes(got: dict) -> str:
     if got.get("clipped"):
         out.append(f"両方とも振り切れていて、違いが分からない所：{got['clipped']:.1%}")
     return "\n".join(out + [f"注意：{n}" for n in got["notes"]])
+
+
+def tell_volume(v: dict | None) -> list:
+    """立体の、細かく測った体積を、人が読む (見出し, 文) の並びに。± は 2 倍にして「ほぼこの中」の幅で書く"""
+    if not v:
+        return []
+    if "most" in v:
+        return [("体積", f"{v['most']:g} mm³ 以下（{v['why']}）")]
+    if "change" not in v:
+        return [("体積", f"言えない（{v['why']}）")]
+    pm = lambda q, sign="": _round(q[0], 2 * q[1], sign) + " mm³"                                       # noqa: E731
+    d = v["change"]
+    out = []
+    if "now" in v:
+        whole = v["now"] if v["now"][0] else v["was"]
+        ball = f"（直径 {(6 * whole[0] / np.pi) ** (1 / 3):.3g} mm の球に相当）"
+        if not (v["now"][0] and v["was"][0]):                 # まるごと増えた・消えた
+            return [("体積", pm(whole) + ball)]
+        out.append(("体積", f"前 {pm(v['was'])} → 今 {pm(v['now'])}{ball}"))
+    if abs(d[0]) <= 2 * d[1]:
+        return out + [("体積の変化", f"誤差の中（{_round(2 * d[1], 0)} mm³ より小さい）")]
+    return out + [("体積の変化", pm(d, "+") + (f"（{100 * d[0] / v['was'][0]:+.0f} %）" if v.get("was", [0])[0] else ""))]
+
+
+def _round(v, e, sign="") -> str:
+    """誤差 e の 2 桁目までの数"""
+    n = max(0, 1 - int(np.floor(np.log10(max(e or abs(v) or 1, 1e-6)))))
+    return f"{sign if v > 0 else ''}{v:.{n}f}" + (f" ± {e:.{n}f}" if e else "")
+
+
+def tell_goods(c: dict, unit: str = "") -> list:
+    """正常な絵の範囲・左右の組・丸い影の、(見出し, 文) の並び"""
+    out = []
+    if "mirror" in c:
+        x, y = c["mirror"]["at"]
+        out.append(("向かい側", f"{'絵の左' if c['side'] == '絵の右' else '絵の右'}の ({x:g}, {y:g})。値は、この側 {c['now']:g}{unit}・向かい側 {c['was']:g}{unit}" if not isinstance(c["now"], list) else f"{'絵の左' if c['side'] == '絵の右' else '絵の右'}の ({x:g}, {y:g})"))
+    if "shape" in c:
+        s = c["shape"]
+        out.append(("まわりより", f"値が{s['side']}{s['kind']}い影。直径のめやす {s['diameter_px']:g} px" + (f"（{s['diameter_mm']:g} mm）" if "diameter_mm" in s else "")))
+        if s.get("times_people"):
+            out.append(("正常な人の、その近くで一番強い所の", f"{s['times_people']:g} 倍"))
+    if "times_goods" in c:
+        out.append(("正常な絵どうしの違いの、一番大きい所の", f"{c['times_goods']:g} 倍"))
+    return out
 
 
 def tell_cells(c: dict) -> str:

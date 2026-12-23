@@ -40,10 +40,13 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.
 def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True, people: bool = False) -> Picture:
     """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。
 
-    people は、同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを大きく直し、真ん中の形へ重ね直す（1 枚目の人の形に寄らないように）"""
+    people は、同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを大きく直し、真ん中の形へ重ね直す（1 枚目の人の形に寄らないように）。
+    左右がそろった絵なら、一人ずつの左右差も覚える（左右の比較 mirror で使う）"""
     rules = Rules(light=light, bend=bend, tilt=tilt and not people, loose=people)
     if len(pictures) < 2:
         raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
+    if people and len(pictures) < 3:
+        raise CompareError("別の人たちの台帳には、3 人以上要ります（8 人以上がおすすめ）")
     raw = [_prepare(p) for p in pictures]
     if len({v.shape for v, _ in raw}) > 1:
         raise CompareError("正常の絵の大きさか、色の持ち方がそろっていません")
@@ -64,11 +67,12 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
             stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
     stack = np.stack(stack)
     aim, spread, count, odd = _sum_up(stack)
+    laids = None
     if people:
         whole = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=pictures[0].unit)
         again = [onto(v, m, aim, count < max(2, len(raw) // 2), p, whole, rules) for (v, m), p in zip(raw, pictures)]
         if all(g is not None for g in again):
-            stack = np.stack([g[0] for g in again])
+            stack, laids = np.stack([g[0] for g in again]), [g[1] for g in again]
             aim, spread, count, odd = _sum_up(stack)
     off = count < max(2, len(raw) // 2)
     aim = np.where(off[..., None], 0, aim)
@@ -87,6 +91,9 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     out.goods = np.nan_to_num(stack - aim, nan=0.).astype(np.float32) * (len(raw) / (len(raw) - 1))        # 自分も真ん中に入っている分、外れは小さく出る。その分を戻す
     out.goods[:, off] = 0
     out.loose = people
+    if people:
+        from .mirror import learn                             # 左右の比較は、この台帳を使う側なので、ここで読む
+        learn(out, pictures, laids)
     return out
 
 
@@ -108,10 +115,22 @@ def _sum_up(S: np.ndarray):
     return np.nan_to_num(mean), np.nan_to_num(sd), n, odd
 
 
+def _pack(v) -> tuple:
+    """(16 bit に詰めた物, いちばん大きい値)"""
+    if v is None:
+        return np.zeros(0, np.int16), 0.
+    most = float(np.abs(v).max())
+    return np.int16(np.rint(v * (32000 / (most + 1e-30)))), most
+
+
+def _open(z, name, most) -> np.ndarray | None:
+    return z[name].astype(np.float32) * (float(z[most]) / 32000) if name in z.files and z[name].size else None      # 前の版で作った台帳には、無い
+
+
 def save(p: Picture, path) -> None:
+    (goods, most), (gaps, most_gap) = _pack(p.goods), _pack(p.gaps)
     with open(path, "wb") as f:
-        most = 0. if p.goods is None else float(np.abs(p.goods).max())
-        np.savez_compressed(f, kind="zreso-normal-1", goods=np.zeros(0, np.int16) if p.goods is None else np.int16(np.rint(p.goods * (32000 / (most + 1e-30)))), most=most, loose=p.loose, mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
+        np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
                             spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
 
 
@@ -126,8 +145,7 @@ def load(path) -> Picture:
                         inverted=bool(z["inverted"]), name=path.name, notes=[str(n) for n in z["notes"]])
             p.spread, p.count = z["spread"], int(z["count"])
             p.loose = "loose" in z.files and bool(z["loose"])
-            if "goods" in z.files and z["goods"].size:       # 前の版で作った台帳には無い
-                p.goods = z["goods"].astype(np.float32) * (float(z["most"]) / 32000)
+            p.goods, p.gaps = _open(z, "goods", "most"), _open(z, "gaps", "most_gap")
             return p
     except (OSError, ValueError, KeyError, EOFError) as error:
         raise ReadError(f"{path.name}：正常の台帳として読めません") from error

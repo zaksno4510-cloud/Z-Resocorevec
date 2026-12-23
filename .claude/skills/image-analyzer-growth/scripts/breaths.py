@@ -34,6 +34,14 @@ def _soft(d, w):
     return 1 / (1 + np.exp(np.clip(d / w, -40, 40)))
 
 
+def _egg(P, mid, axes):
+    """だ円の面までの、おおよその距離（mm。外が正）。どの向きの縁も同じ鈍さで描くため、引き伸ばしの分を割り戻す"""
+    side = lambda v: np.reshape(np.float64(v), (3, *[1] * (P.ndim - 1)))                  # noqa: E731
+    u = (P - side(mid)) / side(axes)
+    q = np.sqrt((u ** 2).sum(0)) + 1e-9
+    return (q - 1) * q / (np.sqrt(((u / side(axes)) ** 2).sum(0)) + 1e-9)
+
+
 def _breath(P, deep, way):
     """今の場所 → 前の場所 の、ずれ（mm。奥＝頭から足へ, たて＝前から後ろへ, よこ）"""
     z, y, x = P
@@ -58,14 +66,16 @@ def _body(rng):
         z, y, x = P
         rib = np.cos((z - .35 * y) / 22 * 2 * np.pi)
         skin = np.sqrt((y / 72) ** 2 + (x / 88) ** 2)
-        v = -1000 + 1000 * _soft((skin - 1) * 78, .4) + 45 * _soft((skin - .93) * 78, .4)
+        even = skin / (np.sqrt((y / 72 ** 2) ** 2 + (x / 88 ** 2) ** 2) + 1e-9)                               # その向きの、1 あたりの長さ（mm）
+        v = -1000 + 1000 * _soft((skin - 1) * even, .4) + 45 * _soft((skin - .93) * even, .4)
         v += 420 * _soft((np.abs((skin - .86) * 78) - 3.5), .4) * _soft(-(rib - .45) * 12, .4)               # あばら
         air = np.zeros_like(z)
         for c, r in lungs:
-            q = np.sqrt((((P - c.reshape(3, *[1] * (P.ndim - 1))) / r.reshape(3, *[1] * (P.ndim - 1))) ** 2).sum(0))
-            air = np.maximum(air, _soft((q - 1) * r.min(), .4))
-        air = air * _soft(z - dome + 9 * ((np.abs(x) - 39) / 30) ** 2 + 5 * (y / 45) ** 2, .4)                 # 横隔膜
-        air = air * _soft(-(np.sqrt((((P - heart.reshape(3, *[1] * (P.ndim - 1))) / np.float64([34, 27, 27]).reshape(3, *[1] * (P.ndim - 1))) ** 2).sum(0)) - 1) * 27, .4)
+            air = np.maximum(air, _soft(_egg(P, c, r), .4))
+        floor = 9 * ((np.abs(x) - 39) / 30) ** 2 + 5 * (y / 45) ** 2
+        lean = np.sqrt(1 + (18 * (np.abs(x) - 39) / 900) ** 2 + (10 * y / 2025) ** 2)
+        air = air * _soft((z - dome + floor) / lean, .4)                                                       # 横隔膜
+        air = air * _soft(-_egg(P, heart, (34, 27, 27)), .4)
         v -= 890 * air
         for a, way, r, long in tubes:
             q = P - a.reshape(3, *[1] * (P.ndim - 1))
@@ -170,7 +180,7 @@ def _one(job):
     off = None
     if "where" in got["_"]:                                   # 重ねた場所の間違い（mm）
         c, want = np.load(folder / r["moved"])
-        off = np.sqrt(((got["_"]["where"](c) - want) ** 2).sum(0)).ravel()
+        off = np.sqrt(((got["_"]["where"](c) - want) ** 2).sum(0))[(want[1] / 72) ** 2 + (want[2] / 88) ** 2 < .9]          # 体の中だけ。外の空気には、合わせる手がかりが無い
         off = [round(float(np.quantile(off, q)), 2) for q in (.5, .95)]
     return {**{k: r[k] for k in ("field", "no", "deep", "truth")}, "hits": hits, "extra": extra, "off": off, "place": got.get("place"), "error": got.get("why") if got["verdict"] == "比べられない" else None, "seconds": round(time.perf_counter() - t, 1)}
 

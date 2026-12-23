@@ -13,7 +13,7 @@ from scipy import ndimage
 from scipy.signal import fftconvolve
 from scipy.special import erf
 
-from .size import _solve, blur_of
+from .size import _solve
 
 
 def _mad(v):
@@ -26,6 +26,7 @@ SMALL = 3.2              # 半径がぼけのこの倍より小さければ、�
 MODEL = .015             # 当てはめる形そのもののあいまいさ（濃さに対する割合）
 CLEAR = .4               # 誤差が答えのこの割合を超えたら、体積は「これ以下」とだけ言う
 EGG = .25                # 軸ごとの太さの違い（対数、1 標準偏差）
+EDGE = 1., 2.            # 画素：縁の鈍りを測る、ならしの強さ
 POINTS = 6000            # 玉の当てはめに使う画素の上限
 
 
@@ -46,29 +47,69 @@ def draw(P, mid, axes, blur):
 
 
 def blur3(v, use, sigma, gap) -> tuple[np.ndarray, float]:
-    """(ぼけの標準偏差 mm（奥, たて, よこ）, そのあいまいさ（割合）)。よこの面は平面と同じ測り方、奥は、奥の方を向いた縁から同じ理屈で"""
-    count = len(v)
-    show = np.linspace(count * .15, count * .85, 7).astype(int)
-    got = [blur_of(v[k], use[k], sigma) for k in show]
-    good = [s for s, e in got if e < .5]
-    flat, vague = (float(np.median(good)), .08) if len(good) >= 2 else (1., .35)
-    deep, sure = None, False
-    if count >= 12:
-        g = [np.gradient(ndimage.gaussian_filter(v.astype(np.float32), (t, 1., 1.)), axis=0) for t in (1., 2.)]
-        side = ndimage.gaussian_filter(v.astype(np.float32), (1., 1., 1.))
-        side = np.hypot(*(np.gradient(side, axis=k) for k in (1, 2)))
-        G = [np.abs(q) for q in g]
-        top = (G[0] >= ndimage.maximum_filter1d(G[0], 3, axis=0)) & (G[0] > 6 * sigma * .2) & (G[0] * gap[1] / gap[0] > 2 * side) & ndimage.binary_erosion(use, np.ones((5, 3, 3), bool))
-        top[:3] = top[-3:] = False
-        if top.sum() >= 30:
-            r2 = (G[0][top] / np.maximum(G[1][top], 1e-9)) ** 2
-            s2 = (4. - r2) / np.maximum(r2 - 1, 1e-3) - 1 / 3
-            s2 = s2[(s2 > .04) & (s2 < 9)]
-            if len(s2) >= 30:
-                deep, sure = float(np.sqrt(np.median(s2))), True
-    if deep is None:
-        deep = max(.3, flat * float(np.mean(gap[1:])) / gap[0])                          # 縁が無い時：断面の厚みの分か、よこと同じ mm の、大きい方
-    return np.float64([deep * gap[0], flat * gap[1], flat * gap[2]]), vague if sure else max(vague, .15)
+    """(ぼけの標準偏差 mm（奥, たて, よこ）, そのあいまいさ（割合）)。
+
+    はっきりした縁を 2 通りの強さでならし、縁の鈍り方の比から、縁に直角な向きのぼけを出す。いろいろな向きの縁の答えを、奥とよこに分けて解く。
+    断面ごとに測ると、断面をまたいで傾いた縁の分だけ、大きく出てしまう"""
+    gap, side = np.float64(gap), np.float64([1, 1, 1]) / gap
+    slabs = [slice(0, len(v))] if v.size < 3e7 else [slice(int(k), int(k) + 14) for k in np.linspace(0, len(v) - 14, 6)]
+    got = []
+    for cut in slabs:
+        q, ok = v[cut].astype(np.float32), ndimage.binary_erosion(use[cut], np.ones((3, 7, 7), bool))
+        grads = []
+        for t in EDGE:
+            w = ndimage.gaussian_filter(q, t)
+            grads.append([ndimage.correlate1d(w, [-.5, 0, .5], axis=k) * float(side[k]) for k in range(3)])
+        G = [np.sqrt(sum(d * d for d in g)) for g in grads]
+        way = np.argmax([np.abs(d) for d in grads[0]], axis=0)                             # 縁の向き：一番近い軸の前後より高い所を、山とみなす
+        top = np.zeros(q.shape, bool)
+        for k in range(3):
+            top |= (way == k) & (G[0] >= ndimage.maximum_filter1d(G[0], 3, axis=k))
+        top &= ok & (G[0] > 8 * sigma * .2 * float(side.max()))
+        top[:2] = top[-2:] = False
+        at = np.flatnonzero(top)
+        if len(at) > 20000:                                                                # はっきりした方から半分、その中からばらばらに
+            g = G[0].ravel()[at]
+            at = at[g >= np.quantile(g, .5)]
+            at = np.random.default_rng(0).choice(at, min(len(at), 20000), replace=False)
+        if not len(at):
+            continue
+        n = np.stack([d.ravel()[at] for d in grads[0]]) / G[0].ravel()[at]
+        spot = np.stack(np.unravel_index(at, q.shape)).astype(np.float64)
+        step = .75 / np.sqrt(((n * side[:, None]) ** 2).sum(0))                            # 画素で .75 ずつ、縁に直角に前後を見て、山の本当の高さを出す
+        high, bend = [], []
+        for g in G:
+            l, c, r = (np.log(np.maximum(ndimage.map_coordinates(g, spot + m * step * n * side[:, None], order=1), 1e-9)) for m in (-1, 0, 1))
+            curve = np.minimum(l + r - 2 * c, -1e-3)
+            high.append(c - (r - l) ** 2 / (8 * curve))
+            bend.append(np.abs(r - l) / -curve / 2)                                         # 山からのずれ（step の何倍か）
+        good = (bend[0] < 1) & (bend[1] < 2.5)
+        got.append(np.stack([*(n ** 2), high[0] - high[1]])[:, good])
+    if not got or sum(q.shape[1] for q in got) < 60:
+        return np.float64([max(1., .5 * gap[1] / gap[0]) * gap[0], gap[1], gap[2]]), .35
+    *n2, tall = np.concatenate(got, 1)
+    n2 = np.stack(n2)
+    r2 = np.exp(2 * tall)
+    one = (n2 * gap[:, None] ** 2).sum(0)                                                  # 縁に直角な向きの、1 画素の長さの 2 乗
+    s2 = one * (EDGE[1] ** 2 - r2 * EDGE[0] ** 2) / np.maximum(r2 - 1, 1e-3) - (n2 ** 2 * gap[:, None] ** 2).sum(0) / 3        # 1/3：傾きの出し方（前後の画素の差）の分
+    keep = (s2 > .04 * one) & (s2 < 9 * one)
+    deep, flat, s2 = n2[0][keep], 1 - n2[0][keep], s2[keep]
+    if (flat > .8).sum() < 30:
+        return np.float64([max(1., .5 * gap[1] / gap[0]) * gap[0], gap[1], gap[2]]), .35
+    X, k = np.column_stack([deep, flat]), None
+    both = (deep > .5).sum() >= 30
+    weight = 1 / one[keep]
+    weight = weight * np.where(deep > .5, 1 / max(1, (deep > .5).sum()), 1 / max(1, (deep <= .5).sum()))
+    if not both:
+        X[:, 0] = 0
+    w = weight.copy()
+    for _ in range(40):                                                                    # 真ん中の値で決めるのと同じ、外れに強い解き方
+        k = np.linalg.lstsq((X * w[:, None]).T @ X, (X * w[:, None]).T @ s2, rcond=None)[0]
+        w = weight / np.maximum(np.abs(s2 - X @ k), .02 * float(np.median(s2)))
+    wide = float(np.sqrt(max(k[1], .04 * gap[1] ** 2)))
+    if not both:                                                                           # 奥を向いた縁が無い時：断面の厚みの分か、よこと同じ mm の、大きい方
+        return np.float64([max(.3 * gap[0], wide), wide, wide]), .15
+    return np.float64([np.sqrt(max(k[0], .04 * gap[0] ** 2)), wide, wide]), .08
 
 
 def link3(z, clean) -> np.ndarray:
@@ -347,7 +388,6 @@ class Bulks:
                 if near.mean() < .25:
                     return None                                                           # まわりも同じ濃さ。物ではなく、まわりそのもの（明暗を取り違えない）
                 ground = float(np.median(v[ring][near]))
-        share = fall[core] if fall[core].min() > .2 else share
         high = float(np.median((v[core] - ground) / share))
         s = float(np.median(sd)) * .7
         near = float(np.sqrt((s / max(share.mean(), .2)) ** 2 * (1 / max(1., core.sum() / 4) + 1 / max(1., max(bare.sum(), ring.sum()) / 4))))

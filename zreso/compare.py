@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from . import align as AL, focus as FO, habit as HB, size as Z0, tilt as TL, waver as WV
+from . import align as AL, focus as FO, habit as HB, shapes as SH, size as Z0, tilt as TL, waver as WV
 from .read import Picture
 
 ROUND = (.7, 1.4, 2.8, 5.6, 11.2)        # px：丸い窓の広さ（標準偏差）
@@ -45,6 +45,8 @@ TELL = (3., 8., 20.)                     # px：見つけられる弱さを言�
 # 8 枚での 1.25 と 2 は、本物の基板写真（VisA、調整用の 32 枚）で決めた。ほかの枚数は、ふつうの散らばりなら同じ割合で偶然に越える倍（16 枚から先は、本物のすその重さを見て下げない）
 GOODS = (2, 3, 4, 5, 6, 8, 12, 16), (3.16, 2.13, 1.73, 1.54, 1.4, 1.25, 1.08, 1.), (8.55, 4.37, 3.22, 2.65, 2.33, 2., 1.66, 1.5)
 WANDER = 2               # px：良品どうしで、部品の置き場所が動く分
+APART = 4.               # px：別の物どうし（人と人・右と左）で、なだらかなずれを直した後にも残る、縁の場所の違い
+ROUND_ONE = "丸い影"      # 正常な人たちの範囲から外れた、丸い影（差ではなく、形の強さで見つけた物）の名前
 
 
 class CompareError(ValueError):
@@ -585,6 +587,8 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
             maybe = [m for m in maybe if not (m["where"] & cv2.dilate(r["where"].astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)).any()]
         rows += found
     slack = laid.slack                                        # 何枚もまとめた絵だけ。二枚だけの時にも使うと、線画の線に乗った傷まで消えた（80 個中 3 個）
+    if slack is None and rules.loose:                         # 別の物どうしは、なだらかなずれを直しても、縁の場所が少しずつ違う
+        slack = np.full((h, w), APART, np.float32)
     if slack is not None:                                     # まとめると雑音が減り、縁に重ねた時の直し残りが目立つ。その範囲で説明できる物は、違いと言わず灰色で見せる
         worn = _worn(np.float32(b0 - R / 2)) / sig
         slope = [g.reshape(R.shape) / sig for g in _slopes(b0 - R / 2)]
@@ -609,6 +613,7 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         base["within_goods"] = len(left)
         if left:
             base["notes"].append(f"良品 {len(goods)} 枚の中でも、同じ所が同じくらい違う {len(left)} か所は、違いと数えず灰色で見せた")
+    shapes = _shapes(ref, goods, b0 - R, b0, use, base) if ref.loose and ref.goods is not None and C == 1 else []
     base["limit"] = _limits(sig, use, unit, K, test, [v for v, _ in habits])
     out = _places(rows, A, first, b0, R, sig, see, test, numbers)
     sizes = Z0.Sizes(first - lines, b0 - lines, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0.)
@@ -621,6 +626,15 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     for r in out:
         if "to" in r or "came_from" in r:
             r["move"] = [round(v, 1) for v in r["size"]["move"][0]] if "move" in r.get("size", {}) else r["move"]
+    if shapes and out:                                        # 差でも見つかった物は、二度言わない。そのまわりに出る影も
+        away = ndimage.distance_transform_edt(numbers == 0)
+        shapes = [s for s in shapes if away[s["where"]].min() > .5 * s["diameter_px"]]
+    for s in shapes:
+        if s["strength"] >= 1:
+            out.append(_shape_row(s, len(out) + 1, K, test.spacing))
+            numbers[s["where"]] = len(out)
+    faint = [s for s in shapes if s["strength"] < 1]
+    maybe = [r for r in maybe if not any((r["where"] & s["where"]).any() for s in shapes)]
     busy = np.zeros((h, w), np.uint8)
     for r in rows + maybe:
         busy[r["where"]] = 1
@@ -633,9 +647,32 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         guess.append({"no": no, "kind": _kind(r["where"], first, b0, see, busy), "at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": _box(r["where"]), "px": len(ys),
                       "strength": r["strength"], **({"times_goods": round(r["beyond"], 1)} if "beyond" in r else {}), "difference": round(float(r["diff"][0]), 4) if C == 1 else [round(float(v), 4) for v in r["diff"]],
                       **_levels(r["where"], A, b0), **({"mm2": round(len(ys) * test.spacing[0] * test.spacing[1], 4)} if test.spacing else {})})
+    for s in faint:
+        guess.append(_shape_row(s, len(out) + len(guess) + 1, K, test.spacing))
+        marks[s["where"] & (marks == 0)] = guess[-1]["no"]
     eased_at = _eased(eased & (marks == 0), laid.bend)
     return {"eased": eased_at, "verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": more, "threshold": round(K, 2),
             "_": {"ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased & (marks == 0), "bend": laid.bend, "diff": R, "laid": laid, "base": ma.shape}}
+
+
+def _shapes(ref, goods, fit, now, use, base) -> list:
+    """正常な人たちの範囲から外れた、丸い影"""
+    n = len(goods)
+    got = SH.beyond(now[..., 0], fit[..., 0] + goods[..., 0] * ((n - 1) / n), ~use)      # goods は、平均に自分が入っている分だけ大きくしてある。元の濃さに戻す
+    if got is None:
+        base["notes"].append(f"正常な人の絵が {n} 枚しか無いので、丸い影が正常の範囲から外れているかは見ていない（{SH.FEW} 枚から。8 枚以上がおすすめ）")
+        return []
+    base["shapes"] = {k: v for k, v in got[1].items() if not k.startswith("_")}
+    return got[0]
+
+
+def _shape_row(s, no, K, spacing) -> dict:
+    size = {"kind": s["shape"], "side": s["side"], "diameter_px": s["diameter_px"], "times_people": s["times_people"]}
+    mm = {}
+    if spacing:
+        size["diameter_mm"] = round(s["diameter_px"] * float(np.sqrt(spacing[0] * spacing[1])), 2)
+        mm = {"mm2": round(s["px"] * spacing[0] * spacing[1], 4)}
+    return {"no": no, "kind": ROUND_ONE, "at": s["at"], "box": s["box"], "px": s["px"], "strength": round(s["strength"] * K, 2), "difference": s["difference"], "was": s["was"], "now": s["now"], **mm, "shape": size}
 
 
 def _slopes(v) -> list:

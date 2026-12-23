@@ -1,7 +1,7 @@
 """胸のレントゲンに似せた絵で、「左右の比較」と「別の正常な人たちとの比較」を確かめる台。
 
     python bodies.py make <素材フォルダ> [--seed 1] [--normals 12] [--count 24] [--clean 8]
-    python bodies.py learn <素材フォルダ> <zreso の場所>              正常な人たちの台帳と、左右差の台帳を作る
+    python bodies.py learn <素材フォルダ> <zreso の場所>              正常な人たちの台帳（左右差も入る）を作る
     python bodies.py run  <素材フォルダ> <zreso の場所> mirror|normal|both [-o 結果.json]        左右だけ・正常な人たちとの差・正常な人の左右差も知った上での左右
 
 人ごとに変える物：肺の幅と高さ・あばらの間隔と傾き・心臓の大きさ・体の厚み・ゆるい体のゆがみ・血管の枝（一人ずつ、左右でも別）・立ち位置と傾き（±3 度）・撮る量。
@@ -128,18 +128,16 @@ def make(out: Path, seed, normals, count, clean):
 
 
 def _learn(job):
-    folder, zreso, how = job
+    folder, zreso = job
     sys.path.insert(0, zreso)
     cv2.setNumThreads(1)
-    from zreso import mirror, normal
+    from zreso import normal
     from zreso.read import read
     folder, t = Path(folder), time.perf_counter()
     people = [read(folder / n) for n in json.loads((folder / "truth.json").read_text(encoding="utf-8"))["normals"]]
-    if how == "normals":
-        normal.save(normal.build(people, people=True), folder / f"normals_{Path(zreso).name}.npz")
-    else:
-        mirror.save(mirror.build(people), folder / f"mirrors_{Path(zreso).name}.npz")
-    return how, round(time.perf_counter() - t)
+    book = normal.build(people, people=True)
+    normal.save(book, folder / f"normals_{Path(zreso).name}.npz")
+    return f"正常 {book.count} 人・左右差 {0 if book.gaps is None else len(book.gaps)} 人・{time.perf_counter() - t:.0f} 秒", book.notes
 
 
 def _one(job):
@@ -155,7 +153,7 @@ def _one(job):
             from zreso.compare import compare
             got = compare(normal.load(folder / f"normals_{Path(zreso).name}.npz"), test)
         else:
-            got = mirror.compare(test, normals=mirror.load(folder / f"mirrors_{Path(zreso).name}.npz") if how == "both" else None)
+            got = mirror.compare(test, normals=normal.load(folder / f"normals_{Path(zreso).name}.npz") if how == "both" else None)
     except Exception as e:
         got = {"verdict": "比べられない", "why": f"落ちた {type(e).__name__}: {e}", "changes": []}
     hits, extra = [None] * len(r["truth"]), []
@@ -194,7 +192,6 @@ if __name__ == "__main__":
     if a.do == "make":
         make(a.folder, a.seed, a.normals, a.count, a.clean)
     elif a.do == "learn":
-        with ProcessPoolExecutor(2) as ex:
-            print(*ex.map(_learn, [(str(a.folder), str(a.zreso.resolve()), how) for how in ("normals", "mirrors")]))
+        print(*_learn((str(a.folder), str(a.zreso.resolve()))))
     else:
         run(a.folder, a.zreso, a.how, a.out, a.jobs)

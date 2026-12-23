@@ -4,28 +4,28 @@
   なだらかに直す  右と左の形は、ぴったり同じではない。なだらかな違い（幅・高さ）は直してから比べ、直した量を書く
   組で言う      左右で違う所は、右と左の両方に出る。一つの組にまとめ、両方の場所と値を書く
   どちらとは言わない  左右を比べただけでは、濃い側と薄い側のどちらが「いつもと違う」のかは決まらない
-  正常の左右差   心臓のように、正常でも左右で違う所がある。正常な人たちの絵を渡せば（build）、その人たちの左右差の範囲に入る所は、違いと数えず灰色で見せる
+  正常の左右差   心臓のように、正常でも左右で違う所がある。正常な人たちの台帳（normal の people=True）を渡せば、その人たちの左右差の範囲に入る所は、違いと数えず灰色で見せる
 
 「絵の左・絵の右」で言う。体の左右とは限らない（胸の絵は、向かって左が体の右の事が多い）。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import replace
 
 import cv2
 import numpy as np
 
 from . import align as AL, compare as C, normal as N
-from .read import Picture, ReadError
+from .read import Picture
 
 LIKE = .6                # 返した絵との似かたがこれより低ければ、左右がそろった物とは言わない
 MATE = .3                # 向かい側の印と、これだけ重なれば、同じ組
+FEW = 3                  # 正常な人の左右差は、これだけの人数から
 
 
 def flip(p: Picture) -> Picture:
     turn = lambda v: None if v is None else v[:, ::-1].copy()                              # noqa: E731
-    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, count=1, name=f"{p.name}（左右を返した絵）", notes=[])
+    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, loose=False, count=1, name=f"{p.name}（左右を返した絵）", notes=[])
 
 
 def _axis(p: Picture, leave=None) -> AL.Laid:
@@ -57,14 +57,6 @@ def _over(laid: AL.Laid, h: int, w: int):
     return w - 1 - u, v
 
 
-@dataclass
-class Normals:
-    """正常な人たちの左右差。place：重ねるための、真ん中の絵　gaps：一人ずつの左右差（人, 高さ, 幅, 色）"""
-    place: Picture
-    gaps: np.ndarray
-    count: int
-
-
 def _gaps(p: Picture, rules) -> tuple[np.ndarray, np.ndarray]:
     """(左右差：この側 − 向かい側, 見えない所)"""
     laid = _axis(p)
@@ -77,26 +69,34 @@ def _gaps(p: Picture, rules) -> tuple[np.ndarray, np.ndarray]:
     return np.dstack(out).astype(np.float32), gone
 
 
-def build(pictures: list[Picture]) -> Normals:
-    """正常な人たちの絵から、左右差の範囲を作る（8 人以上がおすすめ）"""
-    if len(pictures) < 3:
-        raise C.CompareError("正常な人の絵は、3 枚以上要ります（8 枚以上がおすすめ）")
+def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> None:
+    """正常な人たちの台帳 book（normal.build の people=True が作る）に、一人ずつの左右差（この側 − 向かい側）を足す。左右がそろった絵でなければ、足さずに、わけを書く。
+    laids：もう分かっている、一人ずつの重ね方"""
     rules = C.Rules(loose=True, tilt=False)
-    mean = N.build(pictures, people=True)                     # 全員を、一つの形へ重ねた真ん中の絵
-    aim, off = C._prepare(mean)
-    out = []
-    for p in pictures:
-        d, gone = _gaps(p, rules)
+    aim, off = C._prepare(book)
+    out, odd = [], []
+    for k, p in enumerate(pictures):
         v, m = C._prepare(p)
-        got = N.onto(v, m, aim, off, p, mean, rules)
-        if got is None:
+        try:
+            d, gone = _gaps(p, rules)
+        except C.CompareError:
+            odd.append(p.name)
             continue
-        times = _times(v, m, aim, off, got[1])
-        d, hole = AL.lay(d, gone, got[1], off.shape)
+        laid = laids[k] if laids else (N.onto(v, m, aim, off, p, book, rules) or [None, None])[1]
+        if laid is None:
+            odd.append(p.name)
+            continue
+        times = _times(v, m, aim, off, laid)
+        d, hole = AL.lay(d, gone, laid, off.shape)
         d = d.reshape(aim.shape) * times
         d[hole | off] = 0
         out.append(d)
-    return Normals(replace(mean, spread=None, goods=None), np.float32(out), len(out))
+    if len(out) < FEW:
+        book.notes.append("左右に返しても重ならない絵なので、左右の比較（mirror）の台帳には使えない")
+        return
+    if odd:
+        book.notes.append(f"{len(odd)} 枚（{'、'.join(odd[:3])}{' など' if len(odd) > 3 else ''}）は、左右に返すと重ならないので、左右差の範囲には使っていない")
+    book.gaps = np.float32(out)
 
 
 def _times(v, m, aim, off, laid) -> np.ndarray:
@@ -106,26 +106,7 @@ def _times(v, m, aim, off, laid) -> np.ndarray:
     return np.float32([C._match_light(np.where(see, A[..., c], np.median(A[..., c][see])), np.where(off, 0, aim[..., c]), see)[1]["times"] for c in range(aim.shape[2])])
 
 
-def save(n: Normals, path) -> None:
-    most = float(np.abs(n.gaps).max()) + 1e-30
-    with open(path, "wb") as f:
-        np.savez_compressed(f, kind="zreso-mirror-1", place=n.place.stored, missing=np.zeros(n.place.stored.shape[:2], bool) if n.place.missing is None else n.place.missing,
-                            gaps=np.int16(np.rint(n.gaps * (32000 / most))), most=most, count=n.count, unit=n.place.unit or "", colours=n.place.colours)
-
-
-def load(path) -> Normals:
-    path = Path(path)
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            if str(z["kind"]) != "zreso-mirror-1":
-                raise KeyError
-            place = Picture(z["place"], unit=str(z["unit"]) or None, missing=z["missing"] if z["missing"].any() else None, colours=str(z["colours"]), name=path.name)
-            return Normals(place, z["gaps"].astype(np.float32) * (float(z["most"]) / 32000), int(z["count"]))
-    except (OSError, ValueError, KeyError, EOFError) as error:
-        raise ReadError(f"{path.name}：左右差の台帳として読めません") from error
-
-
-def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None = None, normals: Normals | None = None) -> dict:
+def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None = None, normals: Picture | None = None) -> dict:
     """左右で違う所。戻り値は compare と同じ形で、changes の一つが一組。at・box は差のはっきりした側、mirror はその向かい側。was は向かい側の値、now はこの側の値"""
     rules = replace(rules or C.Rules(), loose=True, tilt=False, turned=False)
     h, w = p.stored.shape[:2]
@@ -135,10 +116,12 @@ def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None =
         leave = leave | (cv2.remap(leave.astype(np.float32), np.float32(x), np.float32(y), cv2.INTER_LINEAR) > 0)
     goods = None
     if normals is not None:
-        (v, m), (b, mb) = C._prepare(normals.place), C._prepare(p)
+        if normals.gaps is None:
+            raise C.CompareError("この台帳には、正常な人の左右差が入っていません。normal --people で作った台帳を渡してください")
+        (v, m), (b, mb) = C._prepare(normals), C._prepare(p)
         if v.shape[2] != b.shape[2]:
             raise C.CompareError("正常な人たちの絵と、色の持ち方（灰・色）が違います")
-        on = N.onto(v, m, b, mb, normals.place, p, rules)
+        on = N.onto(v, m, b, mb, normals, p, rules)
         if on is None:
             raise C.CompareError("正常な人たちの絵と、位置を合わせられません")
         times = _times(v, m, b, mb, on[1])
@@ -146,7 +129,7 @@ def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None =
     got = C.compare(flip(p), p, rules, leave, laid, goods)
     got["axis"] = _line(laid, h, w)
     if normals is not None:
-        got["people"] = normals.count
+        got["people"] = len(normals.gaps)
     if got["_"].get("numbers") is not None:
         _pairs(got, h, w)
     got["verdict"] = {"違う所がある": "左右で違う所がある", "違いは見つからない": "左右の違いは見つからない"}.get(got["verdict"], got["verdict"])

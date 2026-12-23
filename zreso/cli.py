@@ -1,6 +1,6 @@
-"""使い方：python -m zreso compare 基準 調べる絵 ／ past 古い絵 … 今の絵 ／ motion 前の絵 今の絵 ／ things 絵 ／ follow 古い絵 … 新しい絵
+"""使い方：python -m zreso compare 基準 調べる絵 ／ mirror 絵 ／ past 古い絵 … 今の絵 ／ motion 前の絵 今の絵 ／ things 絵 ／ follow 古い絵 … 新しい絵
 
-終わりの番号（compare）：0 違いなし　1 違う所がある　2 比べられない・失敗
+終わりの番号（compare・mirror・past）：0 違いなし　1 違う所がある　2 比べられない・失敗
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, compare as C, gap as G, ledger as L, motion as M, normal as N, past as P, report as R, sheet as H, solid as S, tree as E, view as V
+from . import __version__, compare as C, gap as G, ledger as L, mirror as I, motion as M, normal as N, past as P, report as R, sheet as H, solid as S, tree as E, view as V
 from .read import ReadError, read
 from .volume import Volume, read as read_volume
 
@@ -114,6 +114,12 @@ def main(argv=None) -> int:
     n = sub.add_parser("normal", help="正常な絵を何枚か覚えて、compare の基準（.npz）を作る")
     n.add_argument("pictures", nargs="+", help="同じ物を、同じ撮り方で撮った正常な絵（5 枚以上がおすすめ）")
     n.add_argument("-o", "--out", type=Path, required=True, help="書き出す台帳（名前.npz）")
+    n.add_argument("--people", action="store_true", help="同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを直して重ね、左右差も覚える（8 人以上がおすすめ）")
+    i = sub.add_parser("mirror", help="左右の比較：一枚の絵を左右に返して重ね、左右で違う所を見つける（過去の絵が無くても使える）")
+    i.add_argument("test", help="左右がそろった物（体の正面など）の絵")
+    i.add_argument("--normals", help="normal --people で作った台帳（.npz）。正常な人にもある左右差は、違いに数えない")
+    i.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
+    i.add_argument("--leave", help="比べない範囲の絵（黒でない所を比べない。同じ大きさ）")
     u = sub.add_parser("past", help="同じ物を何度も撮った絵を全部使い、今だけ・途中から・少しずつの変化を見つける")
     u.add_argument("pictures", nargs="+", help="古い順。最後が今の絵（3 枚以上がおすすめ）")
     u.add_argument("--when", nargs="+", help="撮った日（2024-05-01）か日数を、絵と同じ数だけ")
@@ -141,9 +147,9 @@ def main(argv=None) -> int:
     t.add_argument("ref")
     f = sub.add_parser("follow", help="古い順に並べて、同じ物を追う（変化の台帳）")
     f.add_argument("pictures", nargs="+")
-    for q in (c, u, m, e, g, t, f):
+    for q in (c, i, u, m, e, g, t, f):
         q.add_argument("-o", "--out", type=Path, help="答え（JSON）と図を入れるフォルダ")
-    for q in (c, u, m, e, g, t, f, n):
+    for q in (c, i, u, m, e, g, t, f, n):
         q.add_argument("--spacing", type=float, help="画素の間隔 mm（ファイルに無い時）")
         q.add_argument("--unit", help="値の単位（ファイルに無い時）")
         q.add_argument("--page", type=int, help="何枚も入ったファイルの、何枚目か（0 から）")
@@ -163,15 +169,27 @@ def main(argv=None) -> int:
             v.unit = a.unit or v.unit
             return v
         return read(path, a.page, a.spacing, a.unit)
+
+    def left_out():
+        if not a.leave:
+            return None
+        v = read(a.leave).stored
+        return (v if v.ndim == 2 else v.max(-1)) > 0
     try:
+        if a.what == "mirror":
+            p = read(a.test, a.page, a.spacing, a.unit)
+            got = I.compare(p, rules(a.field), left_out(), N.load(a.normals) if a.normals else None)
+            print(R.say_changes(got))
+            _out(a, "左右の答え", got, [("比べた図.png", R.changes_picture(got, p)), ("差の色.png", R.colour_picture(got, p))])
+            if a.out and got["_"].get("marks") is not None:
+                V.save(got, I.flip(p), p, a.out / "見る画面.html")
+                print(f"ブラウザで開くと、切り替えて見られる：{a.out / '見る画面.html'}")
+            return {"同じ": 0, "左右の違いは見つからない": 0, "左右で違う所がある": 1}.get(got["verdict"], 2)
         if a.what == "compare":
             if a.solid or Path(a.test).is_dir():
                 return _solid(a, load)
-            ref, test, leave = load(a.ref), read(a.test, a.page, a.spacing, a.unit), None
-            if a.leave:
-                leave = read(a.leave).stored
-                leave = (leave if leave.ndim == 2 else leave.max(-1)) > 0
-            got = C.compare(ref, test, rules(a.field), leave)
+            ref, test = load(a.ref), read(a.test, a.page, a.spacing, a.unit)
+            got = C.compare(ref, test, rules(a.field), left_out())
             laid = _sheet(a, got, ref, test)
             print(R.say_changes(got))
             _out(a, "比べた答え", got, [("比べた図.png", R.changes_picture(got, test)), ("差の色.png", R.colour_picture(got, test)), *laid])
@@ -231,9 +249,9 @@ def main(argv=None) -> int:
             _out(a, "間隔の答え", got, [("間隔の図.png", R.gaps_picture(got, test or ref))])
             return int(any(q["history"] in ("広がった", "狭くなった") for q in got["gaps"]))
         if a.what == "normal":
-            got = N.build([load(p) for p in a.pictures])
+            got = N.build([load(p) for p in a.pictures], people=a.people)
             N.save(got, a.out)
-            print(f"正常 {got.count} 枚を覚えました → {a.out}")
+            print(f"正常 {got.count} {'人' if a.people else '枚'}を覚えました" + (f"（左右差は {len(got.gaps)} 人分）" if got.gaps is not None else "") + f" → {a.out}")
             for note in got.notes:
                 print(f"注意：{note}")
             return 0

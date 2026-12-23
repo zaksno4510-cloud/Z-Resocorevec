@@ -11,10 +11,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .report import EASED, MARK, USUAL, look, tell_cells, tell_when
+from .report import EASED, MARK, USUAL, look, tell_cells, tell_goods, tell_volume, tell_when
 from .size import tell
 
-GROUP = {"増えた": "new", "消えた": "gone", "動いた（元の所）": "shape", "動いた（来た所）": "shape", "形が変わった": "shape", "変わった": "tone"}
+GROUP = {"増えた": "new", "消えた": "gone", "動いた（元の所）": "shape", "動いた（来た所）": "shape", "形が変わった": "shape", "変わった": "tone", "左右で違う": "side", "丸い影": "round"}
 
 
 def _png(a) -> str:
@@ -40,8 +40,9 @@ def _write(got, names, size, slices, looks, path) -> None:
             if len(c["box"]) == 6:                                                 # 立体：平面の枠と、断面の範囲（始まり, 枚数）に分ける
                 x, y, z, w, h, d = c["box"]
                 r.update(box=[x, y, w, h], deep=[z, d])
-            rows.append({**r, "fine": [*([tell_cells(c).split("：", 1)] if c.get("cells") else []), *tell_when(c, got.get("times", []), got.get("dated", False), f" {got['unit']}" if got.get("unit") else ""), *tell(c.get("size"))], "ratio": round(c["strength"] / got["threshold"], 3), "sure": sure, "group": GROUP[c["kind"]]})
-    data = {"size": size, "rows": rows, "unit": got.get("unit") or "", "place": got.get("place"), "light": got.get("light"), "limit": got.get("limit"), "seen": got.get("seen"),
+            rows.append({**r, "fine": [*([tell_cells(c).split("：", 1)] if c.get("cells") else []), *tell_when(c, got.get("times", []), got.get("dated", False), f" {got['unit']}" if got.get("unit") else ""), *tell(c.get("size")), *tell_volume(c.get("volume")), *tell_goods(c, f" {got['unit']}" if got.get("unit") else "")], "ratio": round(c["strength"] / got["threshold"], 3), "sure": sure, "group": GROUP[c["kind"]]})
+    words = ["左右を返した絵", "元の絵", "向かい側の値", "この側の値"] if got.get("axis") else ["正常の平均", "今", "正常の値", "今の値"] if got.get("normals") else ["過去", "今", "過去の値", "今の値"]
+    data = {"size": size, "rows": rows, "words": words, "unit": got.get("unit") or "", "place": got.get("place"), "light": got.get("light"), "limit": got.get("limit"), "seen": got.get("seen"),
             "clipped": got.get("clipped"), "notes": got["notes"], "names": names, "normals": got.get("normals"),
             "colours": {**{GROUP[k]: list(c[::-1]) for k, c in MARK.items()}, "usual": list(USUAL[::-1]), "eased": list(EASED[::-1])}, "eased": len(got.get("eased", [])), "slices": slices, "looks": looks}
     page = (Path(__file__).parent / "view.html").read_text(encoding="utf-8")

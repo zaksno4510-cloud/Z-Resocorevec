@@ -38,6 +38,7 @@ class Picture:
     spread: np.ndarray | None = None         # 正常の台帳の時だけ：場所ごとの揺れ（高さ, 幅, 色）と、もとの枚数
     count: float = 1
     goods: np.ndarray | None = None          # 正常の台帳の時だけ：1 枚ごとの、真ん中からの外れ（枚, 高さ, 幅, 色）。見えない所は 0
+    gaps: np.ndarray | None = None           # 正常な人たちの台帳の時だけ：一人ずつの左右差（この側 − 向かい側。人, 高さ, 幅, 色）
     loose: bool = False                      # 正常の台帳の時だけ：別の物どうし（別の人たち）を、形のなだらかな違いを直して重ねた物か
     edges: np.ndarray | None = None          # 何枚かをまとめた絵の時だけ：どの絵でも振り切れていた所（ends と同じ形）
 

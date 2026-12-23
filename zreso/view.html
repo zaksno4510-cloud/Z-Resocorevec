@@ -38,8 +38,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}dt{color:va
 <h1 id="head"></h1><div class="files" id="files"></div>
 <div id="deep" hidden><h2>断面 <span id="slno"></span></h2><input type="range" id="slice" min="0" value="0" aria-label="断面"><p class="note">上下の矢印キーでも送れます。違う所を選ぶと、その断面へ移ります。</p><div class="seg" id="looks"></div></div>
 <h2>見る絵</h2>
-<div class="seg" id="which"><button data-p="old">過去</button><button data-p="now">今</button><button data-p="diff">差</button></div>
-<p class="note">スペースキーを押すたびに、過去と今が入れ替わります。</p>
+<div class="seg" id="which"><button data-p="old"></button><button data-p="now"></button><button data-p="diff">差</button></div>
+<p class="note">スペースキーを押すたびに、<span id="swap"></span>が入れ替わります。</p>
 <h2>感度</h2>
 <input type="range" id="sense" aria-label="感度"><div class="ends"><span>確かな所だけ</span><span id="count"></span><span>弱い候補まで</span></div>
 <h2>色</h2><div id="keys"></div>
@@ -50,8 +50,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}dt{color:va
 </aside>
 <script>
 const D=/*DATA*/null;
-const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),[W,H]=D.size,N=D.slices.length,cache={},NAMES={new:'新しく出た・増えた',gone:'消えた・減った',shape:'場所や形が変わった',tone:'濃さや色が変わった',eased:'ずれを直したら合った所',usual:'ふだんの揺れの範囲',blind:'比べていない所'};
-let pic={},sl=0,lk=0,thick=178,show='now',pick=null,on={new:1,gone:1,shape:1,tone:1,eased:1,usual:0,blind:1},view=null,ids=null,over=document.createElement('canvas');over.width=W;over.height=H;
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),[W,H]=D.size,N=D.slices.length,cache={},NAMES={new:'新しく出た・増えた',gone:'消えた・減った',shape:'場所や形が変わった',tone:'濃さや色が変わった',side:'左右で違う',round:'正常の範囲に無い丸い影',eased:'ずれを直したら合った所',usual:'ふだんの揺れの範囲',blind:'比べていない所'};
+let pic={},sl=0,lk=0,thick=178,show='now',pick=null,on={new:1,gone:1,shape:1,tone:1,side:1,round:1,eased:1,usual:0,blind:1},view=null,ids=null,over=document.createElement('canvas');over.width=W;over.height=H;
 const css=k=>k==='blind'?'repeating-linear-gradient(45deg,#969696 0 2px,transparent 2px 5px)':`rgb(${D.colours[k]})`;
 const weakest=Math.min(1,...D.rows.map(r=>r.ratio)),sense=$('sense');
 sense.min=0;sense.max=100;sense.value=100;
@@ -85,7 +85,7 @@ function list(){
  if(!pick){const p=document.createElement('p');p.className='note';p.textContent=rows.length?'絵の印か、上の一覧を選ぶと、数値と根拠が出ます。':'この感度では、違う所は見つかっていません。';E.append(p);return}
  const dl=document.createElement('dl'),r=pick,u=D.unit?' '+D.unit:'';
  row(dl,'変わり方',r.kind+(r.to?`（${r.to} 番へ）`:r.came_from?`（${r.came_from} 番から）`:''));row(dl,'場所',`${r.at[0]}, ${r.at[1]} px`+(r.deep?`・断面 ${r.deep[0]+1}〜${r.deep[0]+r.deep[1]}`:''));row(dl,r.fine&&r.fine.length?'色の付いた広さ':'広さ',`${r.px} px`+(r.mm2?`（${r.mm2} mm²）`:r.mm3?`（${r.mm3} mm³`+(r.diameter_mm?`、直径 ${r.diameter_mm} mm の球に相当`:'')+'）':''));for(const [k,v] of r.fine||[])row(dl,k,v);
- const lv=v=>Array.isArray(v)?v.join(' / '):v;row(dl,'過去の値',lv(r.was)+u);row(dl,'今の値',lv(r.now)+u);row(dl,'差（明るさを合わせた後）',num(r.difference)+u+(!Array.isArray(r.now)&&r.now-r.difference>0&&!['HU','℃','度'].includes(D.unit)?`（${(100*r.difference/(r.now-r.difference)).toFixed(1)} %）`:''));if(r.move&&!(r.fine||[]).some(f=>f[0]==='動いた量'))row(dl,'動き',Math.hypot(...r.move).toFixed(1)+' px');
+ const lv=v=>Array.isArray(v)?v.join(' / '):v;row(dl,D.words[2],lv(r.was)+u);row(dl,D.words[3],lv(r.now)+u);row(dl,'差（明るさを合わせた後）',num(r.difference)+u+(!Array.isArray(r.now)&&r.now-r.difference>0&&!['HU','℃','度'].includes(D.unit)?`（${(100*r.difference/(r.now-r.difference)).toFixed(1)} %）`:''));if(r.move&&!(r.fine||[]).some(f=>f[0]==='動いた量'))row(dl,'動き',Math.hypot(...r.move).toFixed(1)+' px');
  row(dl,'根拠',`雑音と重ね残りから決めた線の ${r.ratio.toFixed(2)} 倍`);row(dl,'扱い',r.sure?'確か（偶然ではまず出ない）':'候補（偶然かもしれない。見て決める）');E.append(dl)}
 function choose(r,go){pick=r;if(r&&go&&view){const w=cv.clientWidth,h=cv.clientHeight;view.z=Math.max(view.z,3);view.x=w/2-r.at[0]*view.z;view.y=h/2-r.at[1]*view.z}if(r&&go&&r.deep)to(Math.round(r.at[2]));else paint()}
 function sw(p){show=p;for(const b of $('which').children)b.setAttribute('aria-pressed',b.dataset.p===p);draw()}
@@ -98,8 +98,8 @@ st.onpointerup=e=>{st.classList.remove('drag');if(hold&&hold.far<4){const b=cv.g
  choose(seen().filter(here).map(r=>[Math.hypot(r.box[0]+r.box[2]/2-x,r.box[1]+r.box[3]/2-y)-Math.max(r.box[2],r.box[3])/2,r]).filter(q=>q[0]<12/Math.min(view.z,1)).sort((a,b)=>a[0]-b[0])[0]?.[1]||null)}hold=null};
 st.addEventListener('wheel',e=>{e.preventDefault();const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,z=Math.min(40,Math.max(.1,view.z*Math.exp(-e.deltaY*.0015)));view.x=x-(x-view.x)*z/view.z;view.y=y-(y-view.y)*z/view.z;view.z=z;draw()},{passive:false});
 $('head').textContent=D.rows.some(r=>r.sure)?`違う所 ${D.rows.filter(r=>r.sure).length} か所・候補 ${D.rows.filter(r=>!r.sure).length} か所`:`はっきりした違いは無い・候補 ${D.rows.length} か所`;
-$('files').textContent=`${D.names[0]} → ${D.names[1]}`;
-for(const k in NAMES){const l=document.createElement('label'),c=document.createElement('input'),i=document.createElement('i'),s=document.createElement('span');l.className='k';c.type='checkbox';c.checked=!!on[k];c.onchange=()=>{on[k]=c.checked;if(pick&&!on[pick.group])pick=null;paint()};i.style.background=css(k);s.id='n_'+k;l.append(c,i,NAMES[k],s);$('keys').append(l)}
+$('files').textContent=`${D.names[0]} → ${D.names[1]}`;$('which').children[0].textContent=D.words[0];$('which').children[1].textContent=D.words[1];$('swap').textContent=`「${D.words[0]}」と「${D.words[1]}」`;
+for(const k in NAMES){if((k==='side'||k==='round')&&!D.rows.some(r=>r.group===k))continue;const l=document.createElement('label'),c=document.createElement('input'),i=document.createElement('i'),s=document.createElement('span');l.className='k';c.type='checkbox';c.checked=!!on[k];c.onchange=()=>{on[k]=c.checked;if(pick&&!on[pick.group])pick=null;paint()};i.style.background=css(k);s.id='n_'+k;l.append(c,i,NAMES[k],s);$('keys').append(l)}
 {const dl=document.createElement('dl'),p=D.place;if(D.normals)row(dl,'基準',`正常 ${D.normals} 枚`);if(p)row(dl,'位置合わせ',p.how+(p.shift_mm&&p.how==='重ねた'?`：ずれ ${p.shift_mm.map(v=>v.toFixed(1)).join(', ')} mm・傾き ${p.turn}°`:p.how==='重ねた'?`：ずれ ${p.shift.map(v=>v.toFixed(1)).join(', ')} px・回り ${p.turn}°・大きさ ${p.size} 倍`:''));if(p&&p.bend_px)row(dl,'なだらかなずれ',`最大 ${p.bend_px} px を直した（薄い黄の所）`);if(p&&p.error_px!=null)row(dl,'位置の誤差',p.error_px+' px');
  if(D.light)row(dl,'明るさ合わせ',D.light.map(l=>l.times+' 倍').join(' / '));row(dl,'比べた広さ',(100*D.seen).toFixed(1)+' %');if(D.clipped)row(dl,'振り切れ',(100*D.clipped).toFixed(1)+' %');
  for(const l of D.limit||[])row(dl,`直径 ${l.diameter_px} px`,`差 ${l.least_difference} より弱いと、見つからない事がある`);$('how').append(dl);

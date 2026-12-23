@@ -21,6 +21,7 @@ SCALES = (.7, 1.4, 2.8, 5.6)             # px：窓の広さ（標準偏差、�
 POINTS = 200000                          # 位置合わせに使う点の数
 GROW = .4                                # 雑音だけの立体で、偶然の山が狙いの回数になる値（160 個ずつ、薄い断面と厚い断面で確かめた）
 TELL = (3., 6., 12.)                     # px：見つけられる弱さを言う、球の直径
+SAME, PUSHED = .15, 3.                   # 体積の違いが（誤差の 2 倍を足しても）この割合より小さく、動きがこの mm より小さければ、「押されただけ」
 THICK = 1.5                              # 断面の間隔が、よこの画素のこの倍より広い時は、切り方の違いを見込む
 
 
@@ -390,8 +391,28 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     if test.spacing and (out or guess):
         there = lambda p: origin(laid, np.asarray(p) / gt[:, None]) * gr[:, None]                         # noqa: E731
         Bulks(tone(a), b, ma, mb, R, sig, use, marks, gr, gt, there).put(out + guess)
+        if laid.get("flex") is not None:
+            push = [c for c in out + guess if _pushed(c)]
+            for c in push:
+                m = marks == c["no"]
+                usual |= m
+                marks[m] = 0
+            out, guess = ([c for c in q if c not in push] for q in (out, guess))
+            if push:
+                base["pushed"] = push
+                notes.append(f"{len(push)} か所は、前と今の体積が誤差の中で同じ。まわりが伸び縮みして押されただけと見て、違いに数えず、灰色で見せた")
     return {"verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": float(best.max()) > line, "threshold": round(K, 2),
             "_": {"ref": A, "see": use, "marks": marks, "usual": usual & (marks == 0), "diff": R, "where": lambda c: _mm(laid, c, a.shape, b.shape, gr, gt)}}
+
+
+def _pushed(c) -> bool:
+    """まわりに押されて動いただけの物か。固い物は、まわりが伸び縮みしても形が変わらないので、前を今の形に合わせると、縁に差が残る。
+    そう言うのは、前と今の体積の違いが誤差で説明でき、「変わっていない」と言えるだけ細かく測れた時だけ"""
+    v = c.get("volume") or {}
+    if not {"now", "was", "change", "moved"} <= v.keys():
+        return False
+    d, e = v["change"]
+    return abs(d) < 2 * e and abs(d) + 2 * e < SAME * max(v["now"][0], v["was"][0]) and v["moved"] < PUSHED
 
 
 def _mm(laid, c, old, new, gr, gt):
