@@ -272,7 +272,11 @@ def test_breathing_is_eased_but_not_hidden():
     a = P(noisy(v, 12))
     calm = compare(a, P(noisy(breathe(v), 12, 2)))
     assert not calm["changes"] and calm["place"]["bend_px"] > 1.5 and calm["eased"] and "なだらかなずれ" in say(calm)
-    assert len(compare(a, P(noisy(breathe(v), 12, 2)), Rules(bend=False))["changes"]) > 10
+    bare = compare(a, P(noisy(breathe(v), 12, 2)), Rules(bend=False, waver=False))["changes"]
+    # 前は 15 か所のうち 9 か所が「差の無い 1 画素」だった。数でなく、本当に動いた縁を、その濃さで言っているかを見る
+    assert len(bare) > 5 and min(c["px"] for c in bare) > 5 and sum(abs(c["difference"]) > 100 for c in bare) > 5
+    rough = compare(a, P(noisy(breathe(v), 12, 2)), Rules(bend=False))                      # ずれを直さない時は「縁が全体でゆれている」と言い、動いた所を灰色で見せる
+    assert rough["waver"]["places"] > 5 and rough["_"]["usual"].sum() > 100 and any("ゆれている" in n for n in rough["notes"])
     got = compare(a, P(noisy(breathe(w), 12, 2)))
     assert [c["kind"] for c in got["changes"]] == ["増えた"]
 
@@ -314,3 +318,13 @@ def test_ring_is_not_swallowed(wider):
     got = compare(P(noisy(thing(24), seed=1)), P(noisy(thing(24 + wider), seed=2)))
     ring = np.abs(r - 12 - wider / 4) < abs(wider) / 4
     assert got["changes"] and (got["_"]["numbers"][ring] > 0).mean() > .7, [(c["kind"], c["px"]) for c in got["changes"]]
+
+
+def test_strong_spot_is_not_lost_in_a_wide_faint_change():
+    """薄く広い差の隣の、はっきりした小さな傷は、別の物として言う（本物の基板で、傷が 148×146 の薄い枠に飲み込まれた）"""
+    a, b = scene(), scene()
+    b[60:130, 60:130] += 30
+    b[140:148, 90:98] += 1500                                 # 薄い所から 10 px
+    got = compare(P(noisy(a)), P(noisy(b, seed=2)))
+    spot = [c for c in got["changes"] if abs(c["at"][0] - 93.5) < 3 and abs(c["at"][1] - 143.5) < 3]
+    assert len(spot) == 1 and max(spot[0]["box"][2:]) < 16 and len(got["changes"]) > 1

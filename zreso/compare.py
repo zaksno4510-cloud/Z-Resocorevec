@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from . import align as AL, size as Z0
+from . import align as AL, habit as HB, size as Z0, waver as WV
 from .read import Picture
 
 ROUND = (.7, 1.4, 2.8, 5.6, 11.2)        # px：丸い窓の広さ（標準偏差）
@@ -23,6 +23,7 @@ LONG = ((1., 5.), (1., 10.))             # px：細長い窓の（太さ, 長さ
 WAYS = 8
 NEARBY = 4.                              # 大きさの何倍までの近さなら、同じ物が動いたとみなすか
 JOIN = 10.                               # px：切れ端どうしのすき間が、長さの半分（ただしここまで）なら、一つの物
+ALIKE = 4.                              # 差の大きさがこの倍より違う物は、近くても別の物
 TRACE = 3.                               # 線をたどる時、雑音の何倍までを「続いている」とみなすか
 LINES = .01                              # 傷の無い絵 1 枚あたり、偶然の線を何回まで許すか
 ENDS = 8                                 # いちばん暗い段と明るい段を、さらに分ける数
@@ -32,6 +33,8 @@ BINS = 24                                # 雑音を測る、明るさの段
 ENOUGH = 60000                           # 画素：ばらつきを測るのに使う数
 MOST = 300                               # 一つずつ取り出す数の上限
 MANY = .05                               # 見える所のこれだけ以上が違えば、位置の間違いも疑う
+TWO = .8                                # 画素のこれだけ以上が白か黒の端にある絵は、2 値の絵とみなす
+FAINT = .1                              # 2 値の絵で、白と黒の差の何割より小さい差を、雑音とみなすか
 LITTLE = .7                              # 重なりがこれより少ない時も
 WIDE = .35                               # 見える所のこれだけ以上が違えば、同じ物の前後とは言わない
 TELL = (3., 8., 20.)                     # px：見つけられる弱さを言う、丸い傷の直径
@@ -51,6 +54,8 @@ class Rules:
     light: str = "fit"                   # fit：全体の明るさの違いを合わせる　keep：合わせない（値そのものに意味がある時）
     least_px: int = 1                    # これより小さい所は数えない
     bend: bool = True                    # 呼吸や置き方による、広い範囲のなだらかなずれを直す（直した量は答えに書く）
+    waver: bool = True                   # 縁が絵の全体で 1〜2 px ゆれている時、その範囲の動きを、違いでなく「ふだんの揺れ」（灰）とみなす
+    clip: bool = True                    # いちばん上・下の値は「振り切れて分からない」とみなす。塗った色そのものの絵では False
     turned: bool = True                  # そのままで比べられない時は、大きく回した位置も試す
     evidence: tuple = ()                 # 本物の絵で確かめた記録
 
@@ -96,8 +101,8 @@ def _terms(shape, order: int) -> np.ndarray:
     return np.stack([x ** i * y ** j for i in range(order + 1) for j in range(order + 1 - i)])
 
 
-def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int = 1) -> tuple[np.ndarray, dict]:
-    """基準を、調べる絵の明るさへ。倍（場所で少し変わってよい）と足し（ゆるい傾きまで）。変わった所には引っぱられない。"""
+def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int = 1, floor: float = 0.) -> tuple[np.ndarray, dict]:
+    """基準を、調べる絵の明るさへ。倍（場所で少し変わってよい）と足し（ゆるい傾きまで）。変わった所には引っぱられない。floor：意味のある、いちばん小さい差"""
     mul, add = _terms(ref.shape, 1), _terms(ref.shape, 2)
     at = np.flatnonzero(see)
     at = at[:: max(1, len(at) // 40000)]
@@ -107,7 +112,15 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
     X = np.concatenate([mul.reshape(3, -1)[:, at] * (R - mid) / wide, add.reshape(6, -1)[:, at]]).T
     keep = 1e-6 * len(T) * np.eye(9)
     tukey = lambda e, s: np.where(np.abs(e) < 4.7 * s, (1 - (e / (4.7 * s)) ** 2) ** 2, 0)                        # noqa: E731
-    tiny = 1e-9 * (np.abs(T).max() + 1)
+    # 「合っている」とみなす幅の下限。0 に近いと、背景に雑音の無い絵で、物の側の小さなばらつき（圧縮・丸め）が全部「合わない」になり、
+    # 背景だけに合う答え（倍 0）を選ぶ。背景が静かな時は、物の側の画素のばらつきからも決める
+    ways = (1., float(np.median(T)) / mid if mid else 1.)
+    tiny = max(1e-4 * wide, .28 * floor)                      # .28：EVEN でならした後に残る、丸めの分
+    things = np.abs(R - mid) > wide
+    first = [T - k * R for k in ways]
+    first = [e - np.median(e) for e in first]
+    if min(_mad(e) for e in first) <= tiny and things.sum() > 50:
+        tiny = max(tiny, min(.1 * wide, 1.4826 * min(float(np.median(np.abs(e[things]))) for e in first)))
 
     def settle(w):
         b = None
@@ -115,19 +128,15 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
             A = X * w[:, None]
             new = np.linalg.solve(A.T @ X + keep, A.T @ T)
             e = T - X @ new
-            w = tukey(e, _mad(e) + tiny)
+            w = tukey(e, max(_mad(e), tiny))
             if b is not None and np.abs(new - b).max() < 1e-6 * (np.abs(new).max() + 1e-12):
                 break
             b = new
         return new, w, e
     # 消えた物・現れた物に引っぱられた所から始めると、間違った明るさのまま落ち着く。出発点を三つ試し、一番多くの画素が合う物を採る
-    starts = [np.ones(len(T))]
-    for k in (1., float(np.median(T)) / mid if mid else 1.):
-        e = T - k * R
-        e = e - np.median(e)
-        starts.append(tukey(e, _mad(e) + tiny))
+    starts = [np.ones(len(T)), *(tukey(e, max(_mad(e), tiny)) for e in first)]
     ways = [settle(w) for w in starts]
-    s = min(_mad(e) for _, _, e in ways) + tiny
+    s = max(min(_mad(e) for _, _, e in ways), tiny)
     new, w, e = min(ways, key=lambda a: float(np.minimum((a[2] / s) ** 2, 9).sum()))
     # 雑音の乗った値どうしで線を引くと、倍がいつも小さく出て、暗い所・明るい所に偽の差が残る。基準の側の雑音の分を差し引く
     e = T - X @ new
@@ -243,6 +252,32 @@ def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.n
     return got
 
 
+def _for_bend(a, b, ma, mb, laid, ref, test, rules):
+    """なだらかなずれを見るための b。照明のむらと、雑音のくせを引いた絵。どちらも、縁の無い所を何 px も曲げて見せるため"""
+    A, gone = AL.lay(a, ma, laid, mb.shape)
+    use = ~(gone | mb)
+    if use.sum() < 400:
+        return b
+    A, out = A.reshape(b.shape), b.copy()
+    for c in range(b.shape[2]):
+        A0, b0 = np.where(gone, np.median(A[..., c][use]), A[..., c]), np.where(mb, 0, b[..., c])
+        fit, light = _match_light(A0, b0, use, ref.count, _least(ref, test, A0)) if rules.light == "fit" else (A0, None)
+        r = np.where(use, b0 - fit, 0)
+        sigma, _ = _noise(r, cv2.GaussianBlur((fit + np.where(use, b0, fit)) / 2, (0, 0), 1.), _steep(fit), use, _least(ref, test, fit))
+        habit = HB.find(r / sigma, use, 5.5, fit / sigma)
+        r = r - habit.lines * sigma if habit else r
+        if light and light["times"] > .05:
+            out[..., c] = np.where(use, A0 + r / light["times"], b[..., c])
+        elif habit:
+            out[..., c] = np.where(use, fit + r, b[..., c])
+    return out
+
+
+def _least(ref, test, fit) -> float:
+    """雑音は、丸めの分より小さくは言わない"""
+    return max(.29 * max(abs(ref.step), abs(test.step)) * np.sqrt(2), 1e-7 * float(np.abs(fit).max() + 1e-30))
+
+
 def _compare(ref, test, rules, leave, far) -> dict:
     """場所は全部、調べる絵の画素で言う（左上の画素のまん中が 0, 0）。"_" の中は、図を描くための配列。"""
     a, ma = _prepare(ref)
@@ -265,17 +300,27 @@ def _compare(ref, test, rules, leave, far) -> dict:
         raise CompareError("比べない範囲の大きさが、調べる絵と違います")
 
     laid = AL.align(a, b, ma, mb | leave, far)
+    if laid.how == "動かさない":
+        base["notes"].append("同じ形がくり返す絵で、位置が一つに決まらない。動かさなくても一か所を除いて合うので、動かさずに比べた")
     if rules.bend:
-        stiff, laid = laid, AL.bend(a, b, ma, mb | leave, laid)
+        stiff, laid = laid, AL.bend(a, _for_bend(a, b, ma, mb | leave, laid, ref, test, rules), ma, mb | leave, laid)
     A, gone = AL.lay(a, ma, laid, mb.shape)
     A = A if A.ndim == 3 else A[..., None]
     see = ~(gone | mb | leave)
     base["place"], base["seen"] = laid.told, round(float(see.mean()), 4)
     if see.sum() < 400:
         return cannot("重なる所が、ほとんどありません", place_matters=True)
-    lift = AL.lay(ref.clipped.astype(np.float32), np.zeros(ma.shape, bool), laid, mb.shape)[0] > .5
-    blind = lift & test.clipped & see
-    base["clipped"] = round(float(blind[see].mean()), 4)
+    blind, coarse = np.zeros(mb.shape, bool), 0.
+    if rules.clip:
+        ends = [np.atleast_3d(p.ends) for p in (ref, test)]
+        if all((e != 0).all(-1).mean() > TWO and min((e > 0).mean(), (e < 0).mean()) > .01 for e in ends):
+            base["notes"].append("白と黒だけの絵（2 値）。振り切れではなく、そういう値の絵として比べた。濃さの弱い違いは、絵になる前に消えていて分からない")
+            coarse = FAINT * float(np.ptp(b[see]))            # 縁のまわりの、圧縮やぼけによるちらつきを、違いと言わない
+        else:                                                 # 分からないのは、二枚とも同じ端に振り切れた所だけ。白が黒に変わった所は、一番大きい変化
+            lift = np.atleast_3d(AL.lay(ends[0].astype(np.float32), np.zeros(ma.shape, bool), laid, mb.shape)[0])
+            same = ((lift > .5) & (ends[1] > 0)) | ((lift < -.5) & (ends[1] < 0))
+            blind = same.all(-1) & see
+            base["clipped"] = round(float((same.any(-1) & see)[see].mean()), 4)
     use = see & ~blind
     if use.sum() < 400:
         return cannot("ほとんどの所が、振り切れています")
@@ -293,18 +338,35 @@ def _compare(ref, test, rules, leave, far) -> dict:
         shaky = AL.lay(shaky, ma, laid, mb.shape)[0].reshape(*mb.shape, C)
         base["normals"] = ref.count
     b0 = np.where(mb[..., None], 0, b)
-    R, light, sig, tilt = np.zeros_like(b0), [], np.zeros_like(b0), np.zeros_like(b0)
-    step = max(abs(ref.step), abs(test.step))
+    R, light, sig, tilt, habits, lines = np.zeros_like(b0), [], np.zeros_like(b0), np.zeros_like(b0), [], np.zeros_like(b0)
     for c in range(C):
         A0 = np.where(gone, np.median(A[..., c][see]), A[..., c])
-        fit, told = _match_light(A0, b0[..., c], use, ref.count) if rules.light == "fit" else (A0, None)
+        fit, told = _match_light(A0, b0[..., c], use, ref.count, max(_least(ref, test, A0), coarse)) if rules.light == "fit" else (A0, None)
         light.append(told)
         r = np.where(use, b0[..., c] - fit, 0)
         level, steep = cv2.GaussianBlur((fit + np.where(use, b0[..., c], fit)) / 2, (0, 0), 1.), _steep(fit)      # 明るさは二枚の平均で。片方だけで見ると、その絵の雑音に引かれる
-        sigma, k = _noise(r, level, steep, use, max(.29 * step * np.sqrt(2), 1e-7 * float(np.abs(fit).max() + 1e-30)))
+        floor = max(_least(ref, test, fit), coarse)
+        sigma, k = _noise(r, level, steep, use, floor)
+        habit = HB.find(r / sigma, use, _threshold(rules.false_per_picture, int(use.sum()), C))
+        if habit:                                             # くせを引き、残りの雑音で物差しを作り直す
+            lines[..., c] = np.where(use, habit.lines * sigma, 0)
+            r, was = np.where(use, r - lines[..., c], 0), sigma
+            sigma, k = _noise(r, level, steep, use, floor)
+            habits.append((habit, float(np.median((was / sigma)[use]))))
         R[..., c], sig[..., c], tilt[..., c] = r, sigma, k * steep if shaky is None else np.maximum(k * steep, np.maximum(shaky[..., c], 0))
     base["light"] = light if rules.light == "fit" else None
+    if habits:
+        h = max((v.told for v, _ in habits), key=lambda v: v["share"])
+        base["habit"] = h
+        base["notes"].append(f"雑音にくせ（{h['kind']}）があり、引いてから比べた。差のばらつきの {h['share']:.0%} がくせ。絵の全体に同じように出る変化は、くせに見えて引かれる事がある")
     Z = np.where(use[..., None], R / sig, 0).astype(np.float32)
+    waver, shook = WV.find(b0 - R, b0, sig, use, coarse > 0) if rules.waver else None, np.zeros(use.shape, bool)
+    if waver:                                                 # 縁がゆれただけの所は、取り出す前に外す。後から外すと、数百か所のゆれが、傷より先に上限を使い切る
+        still = waver.pop("where")
+        shook = still & (np.abs(Z) > WV.MOVED).any(-1)
+        Z[still] = 0
+        base["waver"] = {**waver, "places": int(ndimage.label(shook, np.ones((3, 3)))[1])}
+        base["notes"].append(f"物の縁が、絵の全体で {waver['px']:g} px ほどゆれている（縁のある所の {waver['share']:.0%}）。縁がこの範囲で動いただけの {base['waver']['places']} か所は、違いと数えず灰色で見せた")
     turn = np.eye(C, dtype=np.float32)
     if C > 1:                                                 # 色どうしの雑音のつながりを外す
         q = Z[use][:: max(1, int(use.sum()) // 50000)]
@@ -319,7 +381,12 @@ def _compare(ref, test, rules, leave, far) -> dict:
     F = [np.dstack([_filter(Z[..., c], k) for c in range(C)]) if C > 1 else _filter(Z[..., 0], k)[..., None] for k in KERNELS]
     soft = [cv2.GaussianBlur(rough, (0, 0), s) for s in (*ROUND, 2., 3.)]
     soft = [soft[n] if n < len(ROUND) else soft[len(ROUND) + (n - len(ROUND)) // WAYS] for n in range(len(KERNELS))]
-    clean = use.copy()                                        # まだ何も取り出していない所。雑音は、ここだけで測り直す
+    # くせを引く時に隠した所（強い傷）は、くせを埋めただけで、雑音は静かになっていない。そこの物差しには、引かない時の雑音を使う
+    raw = [max(v.noise(k) * t for v, t in habits) for k in KERNELS] if habits else None
+    hidden = np.max([v.hidden for v, _ in habits], 0).astype(np.float32) if habits else None
+    bare = [np.clip(_filter(hidden, k * k), 0, 1) for k in KERNELS] if habits else None
+    calm = use & ~still if waver else use                      # 縁のゆれを外した所は 0 が並ぶので、雑音を測るのに使わない
+    clean = calm.copy()                                       # まだ何も取り出していない所。雑音は、ここだけで測り直す
 
     def yardsticks():
         """(窓ごとの雑音, 画素ごとの物差し)。強い傷のすそが雑音に混ざると弱い傷が隠れるので、取り出すたびに測り直す"""
@@ -331,21 +398,22 @@ def _compare(ref, test, rules, leave, far) -> dict:
             m = max(_mad(inside), .3)
             m *= float(np.clip(np.quantile(np.abs(inside), .99) / m / 2.576, 1, 1.4))       # 雑音のすそが重い絵では、その分きびしく
             unit.append(m)
-            down.append(np.hypot(m, _over(inside, soft[n].ravel()[at], m, float(k.sum())) * soft[n]))
+            here = np.sqrt(m * m + bare[n] * max(0., raw[n] ** 2 - m * m)) if habits else m
+            down.append(np.hypot(here, _over(inside, soft[n].ravel()[at], m, float(k.sum())) * soft[n]))
         return unit, down
 
     unit, down = yardsticks()
-    least = None if rules.least is None else float(rules.least)
+    least = max(float(rules.least or 0), coarse) or None      # 2 値の絵では、白と黒の差のごく一部しかない差に、意味は無い
 
     def score(n, box=np.s_[:, :]):
         return np.sqrt((F[n][box] ** 2).sum(-1)) / down[n][box]
 
     best = np.max([score(n) for n in range(len(KERNELS))], 0)
-    best[~use] = 0
+    best[~calm] = 0
     hot = float((np.maximum(score(0), score(1)) > K)[use].mean())          # 広い窓は、強い傷のまわりまで広がって見えるので、細かい窓で数える
     base["differs"] = round(hot, 4)
     # ただの雑音よりは違うが、縁の重ね残りや、ふだんの揺れの範囲に入る所。数えないが、消さずに見せる
-    usual = use & (np.max([np.sqrt((F[n] ** 2).sum(-1)) / unit[n] for n in range(3)], 0) > K)
+    usual = shook | use & (np.max([np.sqrt((F[n] ** 2).sum(-1)) / unit[n] for n in range(3)], 0) > K)
     h, w = use.shape
     # ゆるやかなずれを直す前なら、違いに見えた所。直して消えた分も、黙って消さずに「ずれ」として見せる
     eased, first = np.zeros((h, w), bool), b0 - R             # first：明るさだけを合わせ、ずれは直す前の基準。変わり方の名前は、これと見比べて決める
@@ -377,12 +445,12 @@ def _compare(ref, test, rules, leave, far) -> dict:
                 continue
             if fresh:
                 break
-            clean = use & ~taken
+            clean = calm & ~taken
             if clean.sum() < 400:
                 break
             unit, down = yardsticks()
             best = np.max([score(n) for n in range(len(KERNELS))], 0)
-            best[~use | taken] = 0
+            best[~calm | taken] = 0
             fresh = True
             continue
         fresh = False
@@ -404,6 +472,16 @@ def _compare(ref, test, rules, leave, far) -> dict:
         fine = next((j for j in range(len(ROUND)) if np.linalg.norm(peak) / 2 * KERNELS[j].sum() > 2.5 * unit[j]), None)
         fine = n if fine is None or (n < len(ROUND) and fine > n) else fine
         shape = (F[fine] @ peak) / KERNELS[fine].sum()
+        if fine < n and shape[y, x] <= .5 * float(peak @ peak):
+            # 小さな差が散らばっていたり、細長い窓の端に強い点がかかったりすると、山は「何も無い所」に立つ。窓の中で一番濃い所へ移す
+            r = KERNELS[n].shape[0] // 2
+            near = np.s_[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
+            v = np.where(use[near] & ~taken[near], shape[near], -np.inf)
+            if v.max() > .5 * float(peak @ peak):
+                dy, dx = np.unravel_index(int(v.argmax()), v.shape)
+                y, x = near[0].start + int(dy), near[1].start + int(dx)
+                peak = F[fine][y, x] / KERNELS[fine].sum()    # 広がりも、そこの濃さで決める。薄く広い山のまま決めると、強い所が、まわりの薄い所と一つにまとめられる
+                shape = (F[fine] @ peak) / KERNELS[fine].sum()
         lab, _ = ndimage.label((shape > .5 * float(peak @ peak)) & use, np.ones((3, 3)))
         spread = ROUND[n] if n < len(ROUND) else 1.
         where = lab == lab[y, x] if lab[y, x] else np.zeros((h, w), bool)
@@ -433,17 +511,17 @@ def _compare(ref, test, rules, leave, far) -> dict:
                 F[j][Y0:Y1, X0:X1, c] -= _filter(cut[..., c], k)
             now = np.maximum(now, score(j, box))
         taken[y0:y1, x0:x1] |= area
-        now[taken[box] | ~use[box]] = 0                       # 取り出した所は、二度数えない
+        now[taken[box] | ~calm[box]] = 0                       # 取り出した所は、二度数えない
         best[box] = now
     more = float(best.max()) > line
     if whole is not None and min(h, w) >= 32:
-        lines = _trace(whole[..., 0], R, use, soft, unit, down, rows, K, _heavy(LINES, int(use.sum())))
-        for r in lines:                                       # 線として見つかった所に重なる候補は、二度言わない
+        found = _trace(whole[..., 0], R, use, soft, unit, down, rows, K, _heavy(LINES, int(use.sum())))
+        for r in found:                                       # 線として見つかった所に重なる候補は、二度言わない
             maybe = [m for m in maybe if not (m["where"] & cv2.dilate(r["where"].astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)).any()]
-        rows += lines
-    base["limit"] = _limits(sig, use, unit, K, test)
+        rows += found
+    base["limit"] = _limits(sig, use, unit, K, test, [v for v, _ in habits])
     out = _places(rows, A, first, b0, R, sig, see, test, numbers)
-    sizes = Z0.Sizes(first, b0, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0.)
+    sizes = Z0.Sizes(first - lines, b0 - lines, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0.)
     sizes.put(out)
     for r in out:                                             # 前にも今にも同じ所に物があるなら、新しい物・消えた物ではなく、形が変わった
         if r["kind"] in ("増えた", "消えた") and "move" in r.get("size", {}):
@@ -475,7 +553,7 @@ def _box(m) -> list:
     return [int(x.min()), int(y.min()), int(np.ptp(x)) + 1, int(np.ptp(y)) + 1]
 
 
-def _limits(sig, use, unit, K, test) -> list:
+def _limits(sig, use, unit, K, test, habits=()) -> list:
     """この絵で 9 割見つかるはずの、一番弱い差（値の単位で）。丸い傷・真ん中の雑音の所で。"""
     s = float(np.median(np.sqrt((sig[use] ** 2).mean(-1))))
     out = []
@@ -487,7 +565,7 @@ def _limits(sig, use, unit, K, test) -> list:
         for k, u in zip(KERNELS, unit):
             big = max(k.shape[0], disc.shape[0])
             pad = lambda v: np.pad(v, (big - v.shape[0]) // 2)                       # noqa: E731
-            gain = max(gain, float((pad(k) * pad(disc)).sum()) / u)
+            gain = max(gain, (min(h.seen(k, disc) for h in habits) if habits else float((pad(k) * pad(disc)).sum())) / u)
         row = {"diameter_px": d, "least_difference": float(f"{(K + 1.28) / gain * s:.3g}")}
         if test.spacing:
             row["diameter_mm"] = round(d * float(np.mean(test.spacing)), 3)
@@ -543,10 +621,13 @@ def _trace(z, R, use, soft, unit, down, rows, K, heavy) -> list:
                 ids = np.unique(lab[r["where"]])
                 for k in ids[ids > 0]:
                     mine.setdefault(int(k), []).append(r)
-        touched = {int(k) for r in rows for k in np.unique(lab[r["where"]]) if k}
+        touched: dict = {}                                    # 触れている違いの、差の大きさ
+        for r in rows:
+            for q in np.unique(lab[r["where"]]):
+                touched[int(q)] = max(touched.get(int(q), 0.), float(np.abs(r["diff"]).max()))
         for k in range(1, n + 1):
             group = mine.get(k, [])
-            if (k in touched and not group) or (not group and mass[k - 1] < heavy):
+            if not group and mass[k - 1] < heavy:
                 continue
             s = spots[k - 1]
             m = lab[s] == k
@@ -556,6 +637,12 @@ def _trace(z, R, use, soft, unit, down, rows, K, heavy) -> list:
             ridge = m & (f > max(level, 1.5 * unit[0]))        # 線の窓は太くぼけるので、幅は細かい窓で決める
             if not group and (ridge.sum() < 8 or _round(m)):
                 continue
+            if not group and k in touched:                     # もう言った物のすそなら、二度言わない。弱い物が触れているだけなら、強い線を捨てない
+                if touched[k] >= .5 * float(np.abs(np.median(R[s][ridge], 0)).max()):
+                    continue
+                ridge = ridge & ~np.any([r["where"][s] for r in rows], 0)
+                if ridge.sum() < 8:
+                    continue
             where = np.zeros(z.shape, bool)
             where[s] = ridge
             no += 1
@@ -581,13 +668,18 @@ def _round(m) -> bool:
 
 
 def _joined(rows) -> list:
-    """同じ向きの差で、すき間が小さい物は一つとみなす（薄いひびは、途切れて見つかる）。戻り値は、まとまりの番号"""
-    edge = []
+    """同じ向きの差で、強さも近く、すき間が小さい物は一つとみなす（薄いひびは、途切れて見つかる）。戻り値は、まとまりの番号
+
+    強さが大きく違う物はつながない。つなぐと、はっきりした傷が、まわりの薄く広い差の中に紛れる"""
+    edge, long = [], []
     for r in rows:
-        y, x = np.nonzero(r["where"] & ~ndimage.binary_erosion(r["where"]))
+        x, y, w, h = _box(r["where"])                         # 囲みは一度だけ出す（違いが多い本物の絵では、組ごとに出し直すと、ここが一番重くなる）
+        long.append(max(w, h))
+        m = np.pad(r["where"][y:y + h, x:x + w], 1)
+        y, x = (v + o - 1 for v, o in zip(np.nonzero(m & ~ndimage.binary_erosion(m)), (y, x)))
         step = max(1, len(y) // 200)
         edge.append(np.stack([y, x], 1)[::step])
-    own = list(range(len(rows)))
+    own, loud = list(range(len(rows))), [float(np.linalg.norm(r["diff"])) for r in rows]
 
     def top(k):
         while own[k] != k:
@@ -595,11 +687,11 @@ def _joined(rows) -> list:
         return k
     for i in range(len(rows)):
         for j in range(i):
-            gap = max(2., min(JOIN, .5 * max(max(_box(rows[k]["where"])[2:]) for k in (i, j))))
+            gap = max(2., min(JOIN, .5 * max(long[i], long[j])))
             if rows[i].get("line", 0) and rows[i].get("line", 0) == rows[j].get("line", 1):
                 own[top(i)] = top(j)
                 continue
-            if float(rows[i]["diff"] @ rows[j]["diff"]) > 0 and np.abs(edge[i].mean(0) - edge[j].mean(0)).max() < 600 \
+            if float(rows[i]["diff"] @ rows[j]["diff"]) > 0 and max(loud[i], loud[j]) < ALIKE * min(loud[i], loud[j]) and np.abs(edge[i].mean(0) - edge[j].mean(0)).max() < 600 \
                     and np.sqrt(((edge[i][:, None] - edge[j][None]) ** 2).sum(-1).min()) <= gap:
                 own[top(i)] = top(j)
     return [top(k) for k in range(len(rows))]

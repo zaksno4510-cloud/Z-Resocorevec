@@ -14,7 +14,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import align as AL
-from .compare import CompareError, _match_light, _prepare
+from .compare import CompareError, Rules, _for_bend, _match_light, _prepare
 from .read import Picture, ReadError
 
 ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
@@ -39,7 +39,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Pic
         if k:
             laid = AL.align(v, aim, m, off)
             if bend:
-                laid = AL.bend(v, aim, m, off, laid)
+                laid = AL.bend(v, _for_bend(v, aim, m, off, laid, pictures[k], pictures[0], Rules(light=light)), m, off, laid)
             if laid.how == "確かめられない":
                 raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
             v, m = AL.lay(v, m, laid, shape[:2])

@@ -54,18 +54,26 @@ class Picture:
         return abs(self.slope) if self.stored.dtype.kind in "iu" else 0.
 
     @property
-    def clipped(self) -> np.ndarray:
-        """振り切れて、本当の値が分からない所。"""
-        s, out = self.stored, np.zeros(self.stored.shape[:2], bool)
+    def ends(self) -> np.ndarray:
+        """振り切れて、本当の値が分からない所。上の端は 1、下の端は -1、ほかは 0（色ごと）。
+
+        端を分けて返す：白く飛んだ所が黒くつぶれたら「分からない」のでなく、一番大きい変化"""
+        s, out = self.stored, np.zeros(self.stored.shape, np.int8)
         if self.limits is None or self.colours == "色と透け":
             return out
         lo, hi = int(s.min()), int(s.max())
         tops = {self.limits[1], *((1 << b) - 1 for b in (8, 10, 12, 14, 16))} if self.limits[0] == 0 else {self.limits[1]}      # 12 bit を 16 bit の入れ物に入れた物も
-        for edge in ([hi] if hi in tops else []) + ([lo] if lo == self.limits[0] else []):
-            at = (s == edge) if s.ndim == 2 else (s == edge).any(-1)
-            if at.sum() >= ENOUGH:
-                out |= at
+        for edge, mark in ([(hi, 1)] if hi in tops else []) + ([(lo, -1)] if lo == self.limits[0] and lo < hi else []):
+            at = s == edge
+            if (at if s.ndim == 2 else at.any(-1)).sum() >= ENOUGH:
+                out[at] = mark
         return out
+
+    @property
+    def clipped(self) -> np.ndarray:
+        """どれかの色が振り切れている所"""
+        e = self.ends != 0
+        return e if e.ndim == 2 else e.any(-1)
 
 
 def _tiff_pages(raw: bytes) -> int:

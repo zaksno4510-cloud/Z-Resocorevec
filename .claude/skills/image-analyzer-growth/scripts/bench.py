@@ -21,7 +21,12 @@ seed 1 は作る時に使ってよい組。seed 1001 以上は「合格の判定
   thermal  32 bit 小数の TIFF。℃、負の値と、読めなかった所（NaN）がある
   colour   8 bit の色。明るさは同じで、色合いだけが違う傷（病理の染め・作物・印刷）
   weave    8 bit。くり返しの目（布・網・加工の跡）。雑音がとなりとつながっている
-後ろの四つは、半分の組で、置き直しのずれと別に、照明（露出）も変わる。
+  雑音にくせのある四つ（--fields streak,cloud,grid,soft と書いた時だけ作る）。どれも 16 bit で、傷も絵もレンズのぼけ .9 px を通る：
+  streak   行ごとに明るさが揺れる横しま（走査・ライン カメラ）
+  cloud    ゆっくりした雲状のむら（散乱線・超音波・フィルムの粒）。広いむらほど強い
+  grid     撮るたびに位相の変わる、細かい網目の干渉
+  soft     雑音も傷も、いっしょにならした絵。くせを引いても得はしないはずの組（得をしたら、どこかがおかしい）
+xray〜cel より後ろは、半分の組で、置き直しのずれと別に、照明（露出）も変わる。
 傷の強さ cnr = 傷とまわりの差 ÷ 雑音の標準偏差。大きさ size = 直径（ひびは長さ）px。
 """
 from __future__ import annotations
@@ -41,7 +46,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-FIELDS = ("xray", "ct", "surface", "cel", "photon", "thermal", "colour", "weave")       # 足す時は後ろへ（前の素材が変わらないように）
+FIELDS = ("xray", "ct", "surface", "cel", "photon", "thermal", "colour", "weave", "streak", "cloud", "grid", "soft")       # 足す時は後ろへ（前の素材が変わらないように）
+USUAL = FIELDS[:8]                    # 何も書かない時に作る分野
 PAIRS, CLEAN, PER = 16, 6, 5          # 傷のある組、傷の無い組、1 枚の傷の数：分野ごとに 80 個（当たり外れの POD は 60 個以上が目安）
 SIDE = 512
 CNR = (1.0, 60.0)                     # 強さは対数で均等に振る
@@ -123,7 +129,28 @@ def _plant(field, base, sigma, sign, rng):
     return base + add, truth
 
 
+def _habit(field, scene, sigma, rng):
+    """くせのある雑音。全部足した標準偏差が sigma"""
+    white = rng.normal(0, 1, scene.shape)
+    y, x = np.mgrid[:SIDE, :SIDE]
+    if field == "soft":
+        n = cv2.GaussianBlur(white, (0, 0), 1.3)
+        return cv2.GaussianBlur(scene, (0, 0), 1.3) + n * (sigma / n.std())
+    if field == "streak":
+        q = np.repeat(rng.normal(0, 1, (SIDE, 1)), SIDE, 1)
+    elif field == "cloud":
+        f = np.hypot(np.fft.fftfreq(SIDE)[:, None], np.fft.fftfreq(SIDE))
+        q = np.fft.ifft2(np.fft.fft2(rng.normal(0, 1, scene.shape)) / np.maximum(f, 1 / 48)).real
+    else:
+        a, t = rng.uniform(5, 8), rng.uniform(0, np.pi)
+        u, v = x * np.cos(t) + y * np.sin(t), y * np.cos(t) - x * np.sin(t)
+        q = np.sin(2 * np.pi * u / a + rng.uniform(0, 7)) + np.sin(2 * np.pi * v / a + rng.uniform(0, 7))
+    return scene + sigma * (.6 * white + .8 * (q - q.mean()) / q.std())
+
+
 def _noisy(field, scene, sigma, rng):
+    if field in FIELDS[8:]:
+        return _habit(field, scene, sigma, rng)
     if field == "photon":
         return rng.poisson(np.clip(scene, 0, None)).astype(np.float32)
     if field == "colour":
@@ -155,6 +182,13 @@ def _general(field, i, rng, clean):
             cv2.circle(s, c, int(rng.integers(3, 9)), (float(rng.integers(120, 160)), float(rng.integers(60, 100)), float(rng.integers(100, 150))), -1, cv2.LINE_AA)
         s = cv2.GaussianBlur(s, (0, 0), .8)
         way = np.float32([-.35, -.4637, 1.])                  # 青・緑・赤。明るさ（.114・.587・.299）の合計は 0
+    elif field in FIELDS[8:]:
+        sigma, kind, top = 150., np.uint16, 65535
+        s = 22000 + 4000 * x / SIDE + 1500 * np.sin(y / 70)
+        for _ in range(12):
+            c = tuple(int(v) for v in rng.integers(30, SIDE - 30, 2))
+            cv2.ellipse(s, c, tuple(int(v) for v in rng.integers(12, 60, 2)), float(rng.uniform(0, 180)), 0, 360, float(rng.uniform(19000, 30000)), -1, cv2.LINE_AA)
+        s = cv2.GaussianBlur(s, (0, 0), .9)
     else:
         kind, top = np.uint8, 255
         s = 130 + 22 * np.sin(2 * np.pi * (x + .05 * y) / 11.3) * np.sin(2 * np.pi * (y - .04 * x) / 9.1) + 12 * cv2.GaussianBlur(rng.normal(0, 1, (SIDE, SIDE)).astype(np.float32), (0, 0), 25) * 25
@@ -168,6 +202,8 @@ def _general(field, i, rng, clean):
             continue
         m = np.zeros((SIDE, SIDE), np.float32)
         cv2.circle(m, (int(px * 16), int(py * 16)), int(size * 8), 1., -1, cv2.LINE_AA, 4)
+        if field in FIELDS[8:]:
+            m = cv2.GaussianBlur(m, (0, 0), .9)
         on = m > .3
         near = float(np.sqrt(np.median(s[on]))) if field == "photon" else sigma
         if field in ("colour", "weave"):                     # 8 bit の端に当たらない強さまで
@@ -457,7 +493,7 @@ if __name__ == "__main__":
             stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="do", required=True)
-    q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(FIELDS)); q.add_argument("--only-clean", type=int, default=0, help="傷の無い組だけを、分野ごとにこの数（4 の倍数）")
+    q = s.add_parser("make"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default=",".join(USUAL)); q.add_argument("--only-clean", type=int, default=0, help="傷の無い組だけを、分野ごとにこの数（4 の倍数）")
     q = s.add_parser("make-normal", help="正常を何枚も撮った組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--fields", default="xray,ct,surface,cel")
     q = s.add_parser("make-solid", help="断面を重ねた立体の組"); q.add_argument("folder", type=Path); q.add_argument("--seed", type=int, default=1); q.add_argument("--only-clean", type=int, default=0)
     q = s.add_parser("run"); q.add_argument("folder", type=Path); q.add_argument("--detector", required=True); q.add_argument("-o", "--out", type=Path); q.add_argument("--fields", help="この分野だけ（コンマ区切り）")

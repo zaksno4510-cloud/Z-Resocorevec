@@ -26,6 +26,7 @@ BENT = .15               # px：これより小さい「ゆるやかなずれ」
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
 LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描き直し・縮小・圧縮で、これくらいは合わない
+SEEN = .9                # 重なりがこれより減る答えを選ぶ前に、動かさなくても一か所を除いて合うかを確かめる
 PARTS = 8                # 誤差を出す時に、絵を 8×8 の区画に分ける
 SLACK = .1               # px
 COARSE = 128             # px：いちばん小さい段
@@ -39,7 +40,7 @@ LIKE = .35               # 重ねても形の似かたがこれより低けれ�
 @dataclass
 class Laid:
     M: np.ndarray            # 調べる絵の場所 → 基準の絵の場所（2×3）
-    how: str                 # そのまま・重ねた・大きさだけ合わせた・確かめられない
+    how: str                 # そのまま・重ねた・大きさだけ合わせた・確かめられない・動かさない（位置が一つに決まらない）
     error: float             # px：四隅の、位置の誤差（1 標準偏差）
     agree: float             # -1〜1：重ねた後の、形の似かた
     bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
@@ -203,13 +204,18 @@ def _unlike(e: np.ndarray, s: float) -> float:
     return float((q / (1 + q / 9)).mean()) if len(e) else np.inf
 
 
+def _seen(p, tb, oa, ob) -> float:
+    """その位置で、二枚が重なって見える割合"""
+    return float(((cv2.warpAffine(oa, _matrix(p, tb.shape, oa.shape), tb.shape[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0.) > .99) & ob).mean())
+
+
 def _one_place(ra, tb, oa, ob, slid, full, s) -> bool:
-    """回りと大きさを足して良くなった分が、一か所（たて・よこ 3/8 の中）だけから来ているか。
+    """回りと大きさを足して良くなった分が、一か所（たて・よこ 3/8 の中）だけから来ているか。full が無ければ、slid で合わない所が一か所だけか。
 
     物が一つ太った・動いただけの時、絵全体の拡大や回りで合わせると、その物は少し合うが、ほかの物はずれる。全体が本当に回ったのなら、離れた所でも良くなる。
     ほかに手がかりの無い絵（物が一つだけ）では、見分けられないので False"""
     maps, clue = [], None
-    for p in (slid[0], full[0]):
+    for p in (slid[0], *([full[0]] if full else [])):
         M = _matrix(p, tb.shape, ra.shape)
         W = cv2.warpAffine(ra, M, tb.shape[::-1], flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
         see = (cv2.warpAffine(oa, M, tb.shape[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0.) > .99) & ob
@@ -224,7 +230,7 @@ def _one_place(ra, tb, oa, ob, slid, full, s) -> bool:
     clue = np.maximum(gx * gx + gy * gy - s * s, 0)
     sums = lambda v: cv2.filter2D(cv2.resize(np.nan_to_num(v).astype(np.float32), (PARTS, PARTS), interpolation=cv2.INTER_AREA), -1, np.ones((3, 3)), borderType=cv2.BORDER_CONSTANT)      # noqa: E731
     small = lambda v: float(cv2.resize(np.nan_to_num(v).astype(np.float32), (PARTS, PARTS), interpolation=cv2.INTER_AREA).sum())                                                   # noqa: E731
-    better = maps[0] - maps[1]
+    better = maps[0] - maps[1] if full else np.maximum(maps[0] - 3, 0)      # 一つだけの時は、はっきり合わない画素だけを数える（雑音は、どこにでも少しずつある）
     gain, best = small(better), sums(better)
     at = np.unravel_index(int(best.argmax()), best.shape)
     if small(clue) - sums(clue)[at] < .2 * small(clue):
@@ -329,6 +335,12 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
         if len(done) > free and done[free][1] is not None and (free in near or apart(done[-1][0], done[pick][0]) < 1):
             if (fine[free] - fine[pick]) * len(done[free][3]) / 16 <= 12 or _one_place(ra, tb, oa, ob, done[free], done[pick], max(sd, LEAST)):
                 pick = free
+        # 同じ形がくり返す絵・線が一方向だけの絵では、大きくずらすと、変わった所が画面の外に出て、残りがぴったり合う。
+        # 動かさなくても合わない所が一か所だけなら、動かさない。変わった所を、黙って画面の外へ追い出さないため
+        if same and _seen(done[pick][0], tb, oa, ob) < SEEN:
+            stay = _refine(ra, tb, oa, ob, still, 1, True)
+            if stay[1] is not None and _one_place(ra, tb, oa, ob, (still,), None, max(sd, FINE)):
+                return Laid(np.eye(2, 3), "動かさない", 0., stay[2])
         p, cov, agree, _ = done[pick]
     else:
         p, cov, agree, _ = done[0]
