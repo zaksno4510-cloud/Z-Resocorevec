@@ -53,7 +53,7 @@ class Laid:
     bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
     slack: np.ndarray | None = None     # 画素ごとの、ずれの直し残りとみなす上限 px（何枚かをまとめた時だけ、外から渡す）
     lean: dict | None = None            # 斜めの分を直した時の、絵の真ん中でのずれ・回り・大きさと、傾き
-    strip: bool = False                 # 帯のような絵（溶接など）で、帯にそった向きのずれは決まらないので、動かしていない
+    strip: tuple | None = None          # 帯のような絵（溶接など）の、帯の向き（右, 下）。帯にそった向きのずれは決まらないので、動かしていない
 
     @property
     def told(self) -> dict:
@@ -344,9 +344,9 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
                 q = np.radians(t)
                 tries.append(slid(np.float64([z * np.cos(q), z * np.sin(q), 0, 0])))
     across = _across(b, miss_test) if loose and same else None
-    strip = across is not None
+    strip = None if across is None else (float(across[1]), float(-across[0]))
     if strip:                                                                             # 帯：横切る向きのずれと回りだけ。幅の違いは、この後のなだらかな直しで
-        rigid, along = np.zeros((4, 2)), np.float64([across[1], -across[0]])
+        rigid, along = np.zeros((4, 2)), np.float64(strip)
         rigid[1, 0], rigid[2:, 1] = 1, across
         tries[1][:2], tries[1][2:] = still[:2], across * (across @ tries[1][2:])
         ways, free = [max((_refine(ra, tb, oa, ob, p, 25, rigid, along) for p in tries[:2]), key=lambda r: r[2])[0]], 1
@@ -510,6 +510,10 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         ok = ~(gone | miss_test)[pick].ravel()
         T, W = soft[pick].ravel()[ok].astype(np.float64), A[pick].ravel()[ok].astype(np.float64)
         gx, gy = (cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8)[pick].ravel()[ok].astype(np.float64) for o in ((1, 0), (0, 1)))
+        if laid.strip:                                                                    # 帯：そった向きの手がかりは無い。横切る向きの動きだけを見る
+            x, y = laid.strip
+            g = y * gx - x * gy
+            gx, gy = y * g, -x * g
         c = float(np.mean(T - W))
         for _ in range(3):
             e = T - W - c

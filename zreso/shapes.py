@@ -17,6 +17,7 @@ from scipy import fft, ndimage
 
 SMALL, STEP, LARGE = 2.5, 1.55, 25       # px：一番小さい大きさ、次の大きさへの倍、一番大きい物は絵の長い辺の 1/25
 ROAM = 6., 2.                            # px：「近く」の広さ ＝ 6 ＋ 2 × 大きさ（3+2s・6+1.5s・6+2.5s でも、ほぼ同じ成績）
+SPARE = .1                               # 正常の上限の、この割合までの超え方は、範囲の中とみなす。元からある強い形（骨・リブの縁）は、絵の細かさや明るさ合わせの、わずかな違いでも数 % 変わる
 EACH = .4                                # 大きさごとの物差し：正常な絵でも、1 枚にこの回数ははみ出す高さを 1 とする
 SURE, MAYBE = .5, 2.                     # 1 枚あたりの、偶然のはみ出し
 FEW = 4                                  # 正常な絵がこれより少なければ、範囲は作らない
@@ -59,9 +60,36 @@ def _rod(s, k, h, w) -> np.ndarray:
     return fft.rfft2(np.roll(big, (-r, -r), (0, 1)))
 
 
+def _nearby(shape, along=None):
+    """「近く」で一番強い値を取る関数（絵, 広さ px）→ 絵。along：帯のような物（溶接）の、帯の向き（右, 下）。帯にそった向きの場所には意味が無いので、端から端までを「近く」とみなす"""
+    if along is None:
+        return lambda q, r: cv2.dilate(q, np.ones((2 * r + 1,) * 2, np.uint8))
+    h, w = shape
+    x, y = (float(c) for c in along)
+    if abs(x) >= abs(y):                                      # 帯にそった、列の番号
+        line = np.arange(h)[:, None] - np.rint((np.arange(w) - w / 2) * y / x).astype(int)
+    else:
+        line = np.arange(w)[None] - np.rint((np.arange(h) - h / 2) * x / y).astype(int)[:, None]
+    line -= line.min()
+    order = np.argsort(line.ravel(), kind="stable")
+    first = np.searchsorted(line.ravel()[order], np.arange(line.max() + 1))
+    return lambda q, r: ndimage.maximum_filter1d(np.maximum.reduceat(q.ravel()[order], first), 2 * int(np.ceil(r / max(abs(x), abs(y)))) + 1, mode="nearest")[line]
+
+
+def _tops(each) -> tuple:
+    """正常な絵一枚ずつの、近くの最大（枚, 高さ, 幅）→ 全員の中の一番上から作る上限・自分が一番上だった時の上限（二番目から作る）・一番上は何枚目か"""
+    best, second, who = np.full(each[0].shape, -np.inf, np.float32), np.full(each[0].shape, -np.inf, np.float32), np.zeros(each[0].shape, np.int16)
+    for k, q in enumerate(each):
+        up = q > best
+        second = np.where(up, best, np.maximum(second, q))
+        best = np.where(up, q, best)
+        who[up] = k
+    return (1 + SPARE) * best, (1 + SPARE) * second, who
+
+
 def _lines(v, goods, off, noise, along) -> list:
-    """線の、正常の上限からのはみ出し（雑音の何倍か）。太さごとに（調べる絵の (2, 高さ, 幅)、正常な絵を一枚ずつ抜いた時の (枚, 2, 高さ, 幅)、一番はみ出した向きの、正常の上限 (2, 高さ, 幅)）。along：帯のような物の時、上限をさらに広く取る（右, 下）px"""
-    (h, w), n = v.shape, len(goods)
+    """線の、正常の上限からのはみ出し（雑音の何倍か）。太さごとに（調べる絵の (2, 高さ, 幅)、正常な絵を一枚ずつ抜いた時の (枚, 2, 高さ, 幅)、一番はみ出した向きの、正常の上限 (2, 高さ, 幅)）"""
+    (h, w), n, near = v.shape, len(goods), _nearby(v.shape, along)
     pad = int(np.ceil(3 * LONG * THIN[-1])) + 1
     H, W = (fft.next_fast_len(q + 2 * pad, real=True) for q in (h, w))
     spectra = [fft.rfft2(np.pad(g, ((pad, H - h - pad), (pad, W - w - pad)), mode="symmetric")) for g in (v, *goods)]
@@ -69,28 +97,22 @@ def _lines(v, goods, off, noise, along) -> list:
     for s in THIN:
         see = cv2.erode(np.uint8(~off), np.ones((2 * int(np.ceil(1.5 * s + .5 * LONG * s)) + 1,) * 2, np.uint8), borderValue=0) > 0
         roam = int(round(ROAM[0] + ROAM[1] * s))
-        reach = [2 * int(round(roam + a)) + 1 for a in along]
-        near = lambda q: ndimage.maximum_filter1d(ndimage.maximum_filter1d(q, reach[0], axis=1, mode="nearest"), reach[1], axis=0, mode="nearest")      # noqa: E731
         rods = [_rod(s, k, H, W) for k in range(WAYS)]
-        run = lambda k: np.stack([fft.irfft2(q * rods[k % WAYS], (H, W))[pad:pad + h, pad:pad + w] for q in spectra]).astype(np.float32)                 # noqa: E731
-        both = lambda R: np.stack([R[1:], -R[1:]], 1)                                                                                                     # noqa: E731
-        wide = lambda R: np.stack([[near(e) for e in q] for q in both(R)])                                                                                # noqa: E731
+        run = lambda k: [fft.irfft2(q * rods[k % WAYS], (H, W))[pad:pad + h, pad:pad + w].astype(np.float32) for q in spectra]                        # noqa: E731
+        wide = lambda R: [[near(e * sign, roam) for sign in (1, -1)] for e in R[1:]]                                                                    # noqa: E731
         mine, ours, most = np.zeros((2, h, w), np.float32), np.zeros((n, 2, h, w), np.float32), np.zeros((2, h, w), np.float32)
-        before, now = run(-1), run(0)
-        belt = [wide(before), wide(now)]
+        now = run(0)
+        belt = [wide(run(-1)), wide(now)]
         for k in range(WAYS):
             after = run(k + 1)
             belt.append(wide(after))
-            D = np.max(belt, 0)                               # 隣の向きまで見た、一枚ずつの上限（枚, 側, 高さ, 幅）
-            who = D.argmax(0)[None]
-            best = np.take_along_axis(D, who, 0)[0]
-            np.put_along_axis(D, who, -np.inf, 0)
-            second = D.max(0)
-            over = (np.stack([now[0], -now[0]]) - best) / noise
-            up = over > mine
-            mine[up], most[up] = over[up], best[up]
-            for r, e in enumerate(both(now)):
-                np.maximum(ours[r], (e - np.where(who[0] == r, second, best)) / noise, out=ours[r])
+            for side, sign in enumerate((1, -1)):
+                best, second, who = _tops([np.maximum(np.maximum(belt[0][r][side], belt[1][r][side]), belt[2][r][side]) for r in range(n)])      # 隣の向きまで見た上限
+                over = (sign * now[0] - best) / noise
+                up = over > mine[side]
+                mine[side][up], most[side][up] = over[up], best[up]
+                for r in range(n):
+                    np.maximum(ours[r, side], (sign * now[r + 1] - np.where(who == r, second, best)) / noise, out=ours[r, side])
             now = after
             belt.pop(0)
         out.append((mine * see, ours * see, most))
@@ -146,9 +168,9 @@ def _at_rate(values, rate, n) -> float:
 
 
 def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), sure: float = SURE, maybe: float = MAYBE, twin: np.ndarray | None = None, twins: np.ndarray | None = None,
-           along=(0., 0.)) -> tuple[list, dict] | None:
+           along=None) -> tuple[list, dict] | None:
     """v：調べる絵（高さ, 幅）　goods：正常な絵たち（枚, 高さ, 幅。v の場所と明るさに重ねた物）　off：比べない所。
-    along：帯のような物（溶接）で、帯にそった向きの場所に意味が無い時、線の上限を取る広さに足す分（右, 下）px。
+    along：帯のような物（溶接）の、帯の向き（右, 下）。帯にそった向きには、場所の意味が無いとみなす。
     戻り値（はみ出した所を強い順に, 使った決まり）。正常な絵が少なすぎる時は None。strength は「確か」の線の何倍か"""
     n = len(goods)
     if n < FEW:
@@ -166,7 +188,7 @@ def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), su
     rough = np.maximum(rough, max(.2 * float(np.median(rough[~off])), 1e-6 * (float(np.abs(v).max()) + 1)))
     share, out = 1 / len(kinds), []                           # 偶然の数は、見る形の種類で分け合う
     for kind in kinds:
-        rows, more = (_find_round(v, goods, off, rough, sure * share, maybe * share, twin, twins) if kind == "丸" else _find_lines(v, goods, off, rough, sure * share, maybe * share, along))
+        rows, more = (_find_round(v, goods, off, rough, sure * share, maybe * share, twin, twins, along) if kind == "丸" else _find_lines(v, goods, off, rough, sure * share, maybe * share, along))
         out += rows
         told.update(more)
     return _once(out), told
@@ -184,22 +206,17 @@ def _once(rows) -> list:
     return sorted(keep, key=lambda q: -q["strength"])
 
 
-def _find_round(v, goods, off, rough, sure, maybe, twin, twins) -> tuple[list, dict]:
+def _find_round(v, goods, off, rough, sure, maybe, twin, twins, along) -> tuple[list, dict]:
     every, mine, ours, units, n = sizes(v.shape), [], [[] for _ in goods], [], len(goods)
     for i, s in enumerate(every):
         f = max(1, int(s / 3))
         see = cv2.erode(np.uint8(~off), np.ones((2 * int(np.ceil(1.5 * s)) + 1,) * 2, np.uint8), borderValue=0) > 0
         see, noise = _small(see.astype(np.float32), f) > .99, _small(rough, f) / s
-        roam = int(round((ROAM[0] + ROAM[1] * s) / f))
-        wide = np.ones((2 * roam + 1,) * 2, np.uint8)
+        roam, most = int(round((ROAM[0] + ROAM[1] * s) / f)), _nearby(see.shape, along)
         near, w = max(8, 1.4 * s) / f, max(3., 1.4 * s)
-        G, tops = [respond(_small(g, f), s / f) for g in goods], []
-        for side in (0, 1):
-            D = np.stack([cv2.dilate(e[side], wide) for e in G])
-            best, who = D.max(0), D.argmax(0)
-            D[who, *np.indices(who.shape)] = 0
-            tops.append((best, D.max(0), who))
-        own = [[cv2.dilate(q, wide) for q in respond(_small(g, f), s / f)] for g in (twin, *twins)] if twin is not None else None
+        G = [respond(_small(g, f), s / f) for g in goods]
+        tops = [_tops([most(e[side], roam) for e in G]) for side in (0, 1)]
+        own = [[(1 + SPARE) * most(q, roam) for q in respond(_small(g, f), s / f)] for g in (twin, *twins)] if twin is not None else None
         top = lambda side, m, r: m if own is None else np.maximum(m, own[r][side])                                             # noqa: E731
         found = lambda R, tops: [np.column_stack([(p[:, :2] + .5) * f - .5, p[:, 2], np.full((len(p), 3), [i, side, w])]) for side in (0, 1)      # noqa: E731
                                  for p in [_peaks(np.where(see, (R[side] - tops[side]) / noise, 0), near)]]

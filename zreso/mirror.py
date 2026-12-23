@@ -86,7 +86,7 @@ def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> 
         if laid is None:
             odd.append(p.name)
             continue
-        times = _times(v, m, aim, off, laid)
+        times = _times(v, m, aim, off, laid, p, book)
         d, hole = AL.lay(d, gone, laid, off.shape)
         d = d.reshape(aim.shape) * times
         d[hole | off] = 0
@@ -99,11 +99,12 @@ def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> 
     book.gaps = np.float32(out)
 
 
-def _times(v, m, aim, off, laid) -> np.ndarray:
-    """色ごとの、明るさの倍（v の差を、aim の差に直す）"""
+def _times(v, m, aim, off, laid, one, goal) -> np.ndarray:
+    """色ごとの、明るさの倍（絵 one の差を、絵 goal の差に直す）"""
     A, gone = AL.lay(v, m, laid, off.shape)
-    A, see = A.reshape(aim.shape), ~(gone | off)
-    return np.float32([C._match_light(np.where(see, A[..., c], np.median(A[..., c][see])), np.where(off, 0, aim[..., c]), see)[1]["times"] for c in range(aim.shape[2])])
+    A, lost = A.reshape(aim.shape), C.blown(one, goal, laid, m, off.shape)
+    see = [q if (q := ~(gone | off | lost[..., c])).sum() >= 400 else ~(gone | off) for c in range(aim.shape[2])]
+    return np.float32([C._match_light(np.where(s, A[..., c], np.median(A[..., c][s])), np.where(off, 0, aim[..., c]), s)[1]["times"] for c, s in enumerate(see)])
 
 
 def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None = None, normals: Picture | None = None) -> dict:
@@ -124,7 +125,7 @@ def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None =
         on = N.onto(v, m, b, mb, normals, p, rules)
         if on is None:
             raise C.CompareError("正常な人たちの絵と、位置を合わせられません")
-        times = _times(v, m, b, mb, on[1])
+        times = _times(v, m, b, mb, on[1], normals, p)
         goods = np.stack([AL.lay(g, m, on[1], mb.shape)[0].reshape(b.shape) * times for g in normals.gaps])
     got = C.compare(flip(p), p, rules, leave, laid, goods)
     got["axis"] = _line(laid, h, w)

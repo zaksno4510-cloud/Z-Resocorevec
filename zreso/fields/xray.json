@@ -1,0 +1,12 @@
+{
+  "name": "xray",
+  "about": "透かして撮った絵（X 線・ガンマ線など）。溶接・鋳物・胸や手足の写真。丸い穴や塊は縁ほど薄く写るので、大きさを球とみて測る。撮るたびに変わる線の量は、合わせてから比べる",
+  "false_per_picture": 0.05,
+  "maybe_per_picture": 1.0,
+  "least": null,
+  "light": "fit",
+  "least_px": 1,
+  "turned": true,
+  "through": true,
+  "evidence": []
+}

@@ -21,6 +21,41 @@ def balls(shape, items, back=100., fine=4):
     return v
 
 
+def plate(seed, hole=None):
+    """X 線に似せた、リブのある板。まわりの空気は振り切れる。置き方と線の量が、一枚ずつ違う。hole＝(右, 下, 半径 px, 減った厚み)"""
+    r = np.random.default_rng([7, seed])
+    y, x = np.mgrid[:200, :260].astype(float)
+    dx, dy = r.normal(0, 1.5, 2)
+    x, y = x - dx, y - dy
+    inside = lambda d: 1 / (1 + np.exp(-d / 1.2))                                                                # noqa: E731
+    t = (8 + 3 * inside(8 - abs(x - 90)) + 3 * inside(8 - abs(y - 130))) * inside(105 - abs(x - 130)) * inside(80 - abs(y - 100))
+    if hole:
+        a, b, size, deep = hole
+        t = t - deep * np.sqrt(np.clip(1 - ((x - a) ** 2 + (y - b) ** 2) / size ** 2, 0, None))
+    v = 30000 * r.uniform(.85, 1.15) * np.exp(-.1 * (t - 10))
+    return np.uint16(np.clip(v + r.normal(0, 250, v.shape), 0, 65535))
+
+
+def strip(seed, crack=None):
+    """溶接に似せた、横へ続く帯。波模様の場所・縁のうねり・太さが、一本ずつ違う。crack＝(右, 下, 長さ, 向き 度, 濃さ)、太さは標準偏差 1.2 px"""
+    r = np.random.default_rng([8, seed])
+    y, x = np.mgrid[:180, :360].astype(float)
+    wave = lambda size: sum(size / k * np.sin(k * np.arange(360) / 57. + r.uniform(0, 6.3)) for k in (1, 2, 3, 5))      # noqa: E731
+    mid, half = 90 + r.normal(0, 3) + wave(1.), 36 + r.normal(0, 2) + wave(1.2)
+    u = (y - mid) / half
+    v = 1000 - 200 * np.sqrt(np.clip(1 - u * u, 0, None))
+    at = r.uniform(-10, 0)
+    while at < 380:
+        v -= r.normal(9, 3) * np.exp(-((x + 14 * u * u - at) / 4) ** 2 / 2) * np.clip(1 - u ** 4, 0, None)
+        at += r.uniform(9, 17)
+    if crack:
+        a, b, long, way, high = crack
+        c, s = np.cos(np.radians(way)), np.sin(np.radians(way))
+        t, n = (x - a) * c + (y - b) * s, -(x - a) * s + (y - b) * c
+        v += high * np.exp(-(n / 1.2) ** 2 / 2) / (1 + np.exp((abs(t) - long / 2) / .8))
+    return (v + r.normal(0, 6, v.shape)).astype(np.float32)
+
+
 def dicom(path, a, slope=1., intercept=0., spacing=None, signed=False, modality="CT", padding=None, position=None, extra=()):
     """圧縮なしの、小さい DICOM"""
     def el(g, e, kind, data):

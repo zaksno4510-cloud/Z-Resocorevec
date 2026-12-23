@@ -14,7 +14,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import align as AL, tilt as TL
-from .compare import CompareError, Rules, _for_bend, _match_light, _prepare
+from .compare import CompareError, Rules, _for_bend, _match_light, _prepare, blown
 from .read import Picture, ReadError
 
 ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
@@ -30,10 +30,13 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.
         return None
     if rules.bend:
         laid = AL.bend(v, _for_bend(v, aim, m, off, laid, one, goal, rules), m, off, laid, rules.loose)
+    m0 = m
     v, m = AL.lay(v, m, laid, aim.shape[:2])
     v = v if v.ndim == 3 else v[..., None]
-    if rules.light == "fit" and (~(m | off)).sum() >= 400:
-        v = np.dstack([_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), ~(m | off))[0] for c in range(aim.shape[2])])
+    see, lost = ~(m | off), blown(one, goal, laid, m0, aim.shape[:2])
+    if rules.light == "fit" and see.sum() >= 400:
+        v = np.dstack([_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see)[0] for c in range(aim.shape[2])])
+        v = np.where(lost & see[..., None], aim, v)           # どちらも振り切れた所は、明るさを合わせた後も、同じ「分からない」のまま
     return np.where(m[..., None], np.nan, v).astype(np.float32), laid
 
 
@@ -56,23 +59,25 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         raise CompareError("透けのある絵は、正常の台帳にまだ使えません")
     shape, notes = raw[0][0].shape, []
     aim, off = raw[0]
-    stack = []
+    stack, ends = [], [np.atleast_3d(pictures[0].ends)]
     for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
         if k:
             got = onto(v, m, aim, off, pictures[k], pictures[0], rules)
             if got is None:
                 raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
             stack.append(got[0])
+            ends.append(_ends_on(pictures[k], got[1], m, off.shape))
         else:
             stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
     stack = np.stack(stack)
     aim, spread, count, odd = _sum_up(stack)
     laids = None
     if people:
-        whole = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=pictures[0].unit)
+        whole = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=pictures[0].unit, edges=_share(ends))
         again = [onto(v, m, aim, count < max(2, len(raw) // 2), p, whole, rules) for (v, m), p in zip(raw, pictures)]
         if all(g is not None for g in again):
             stack, laids = np.stack([g[0] for g in again]), [g[1] for g in again]
+            ends = [_ends_on(p, l, m, off.shape) for p, l, (_, m) in zip(pictures, laids, raw)]
             aim, spread, count, odd = _sum_up(stack)
     off = count < max(2, len(raw) // 2)
     aim = np.where(off[..., None], 0, aim)
@@ -86,15 +91,29 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         notes.append(f"正常が {len(raw)} 枚と少ないので、場所ごとの揺れはまだ粗い")
     first = pictures[0]
     out = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=next((p.unit for p in pictures if p.unit), None), spacing=first.spacing, missing=off if off.any() else None,
-                  colours=first.colours, inverted=first.inverted, name=f"正常 {len(raw)} 枚", notes=notes)
+                  colours=first.colours, inverted=first.inverted, name=f"正常 {len(raw)} 枚", notes=notes, edges=_share(ends))
     out.spread, out.count = np.where(off[..., None], 0, spread).astype(np.float32), len(raw)
     out.goods = np.nan_to_num(stack - aim, nan=0.).astype(np.float32) * (len(raw) / (len(raw) - 1))        # 自分も真ん中に入っている分、外れは小さく出る。その分を戻す
     out.goods[:, off] = 0
     out.loose = people
-    if people:
+    if people and not (laids and laids[0].strip):             # 帯（溶接など）には、左右が無い
         from .mirror import learn                             # 左右の比較は、この台帳を使う側なので、ここで読む
         learn(out, pictures, laids)
     return out
+
+
+def _ends_on(p: Picture, laid, m, shape) -> np.ndarray:
+    """p の振り切れた所を、重ね先の場所で"""
+    e = np.atleast_3d(p.ends)
+    if not e.any():
+        return np.zeros((*shape, e.shape[2]), np.float32)
+    return np.atleast_3d(AL.lay(e.astype(np.float32), np.zeros(m.shape, bool), laid, shape)[0])
+
+
+def _share(ends) -> np.ndarray:
+    """何割の絵で振り切れているか（上の端は正、下の端は負）。一枚でも振り切れていれば、そこの平均は、本当の値より内側に寄っている"""
+    out = np.mean(np.stack(ends), 0, dtype=np.float32)
+    return out if out.shape[2] > 1 else out[..., 0]
 
 
 def _sum_up(S: np.ndarray):
@@ -130,7 +149,7 @@ def _open(z, name, most) -> np.ndarray | None:
 def save(p: Picture, path) -> None:
     (goods, most), (gaps, most_gap) = _pack(p.goods), _pack(p.gaps)
     with open(path, "wb") as f:
-        np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
+        np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, mean=p.stored, spread=p.spread, count=p.count, ends=p.ends.astype(np.float16), missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
                             spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
 
 
@@ -146,6 +165,7 @@ def load(path) -> Picture:
             p.spread, p.count = z["spread"], int(z["count"])
             p.loose = "loose" in z.files and bool(z["loose"])
             p.goods, p.gaps = _open(z, "goods", "most"), _open(z, "gaps", "most_gap")
+            p.edges = z["ends"].astype(np.float32) if "ends" in z.files else None
             return p
     except (OSError, ValueError, KeyError, EOFError) as error:
         raise ReadError(f"{path.name}：正常の台帳として読めません") from error

@@ -132,7 +132,8 @@ def _solve(model, p, data, prior, noise, turns=30):
 
 # ── まとまり ─────────────────────────────────
 
-def _oval(shape, fine=3):
+def _oval(shape, fine=3, ball=False):
+    """だ円をぼかした形。ball：透かして見た球（縁ほど薄い）"""
     h, w = shape
     yy, xx = (np.arange(n * fine) for n in (h, w))
     yy, xx = np.meshgrid((yy + .5) / fine - .5, (xx + .5) / fine - .5, indexing="ij")
@@ -146,13 +147,15 @@ def _oval(shape, fine=3):
         r = np.hypot(u, v) + 1e-9
         far = (r - 1) * r / np.hypot(u / a, v / b).clip(1e-9)                             # 縁までの距離（近似）
         m = np.clip(.5 - far * fine, 0, 1).astype(np.float32)
+        m = m * np.sqrt(np.clip(1 - r * r, 0, 1)).astype(np.float32) if ball else m
         m = cv2.GaussianBlur(m, (0, 0), max(.2, float(np.sqrt(max(s * s - 1 / 12, .04)))) * fine)       # 1/12：画素の広さの分は、縮める時に入る
         return c * cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA).astype(float) + g
     return draw
 
 
-def lump(D, m, noise: Noise, use, blur, others=None) -> dict:
-    """差 D（正の向きにそろえた物）の、まとまり m の面積。others：ほかの違いのある所（数えない）"""
+def lump(D, m, noise: Noise, use, blur, others=None, through=False) -> dict:
+    """差 D（正の向きにそろえた物）の、まとまり m の面積。others：ほかの違いのある所（数えない）。
+    through：透かして見た絵（X 線など）。丸い穴や塊は縁ほど薄く写るので、球と平らな板の両方を当てはめ、合う方で測る"""
     s, vague = blur
     away = int(np.ceil(3 * s + 3))
     box = _room(m, away, m.shape)
@@ -174,7 +177,7 @@ def lump(D, m, noise: Noise, use, blur, others=None) -> dict:
     body = near & (soft > .5 * float(np.quantile(soft[on], .8)))                         # 半分の高さで切った形。拾った範囲 on は、ぼけの裾まで入っていて広い
     deep = ndimage.distance_transform_edt(body) > 1.8 * s + .5
     total = float((d[near] - ground).sum())
-    if deep.sum() >= 9 and not mixed:
+    if deep.sum() >= 9 and not mixed and not through:
         high = (float(d[deep].mean()) - ground) / float(cv2.GaussianBlur(body.astype(float), (0, 0), s)[deep].mean())      # ぼけで薄まった分を戻す
         w = near.astype(float) - ring * near.sum() / ring.sum() - (total / high) * (deep / deep.sum() - ring / ring.sum())
         area, sd = total / high, float(np.sqrt(noise.of(w, box)[0, 0])) / high
@@ -185,8 +188,13 @@ def lump(D, m, noise: Noise, use, blur, others=None) -> dict:
         high, a0 = float(np.quantile(d[on], .9)) - ground, max(1., np.sqrt(on.sum() / np.pi))
         first = [high, xx.mean(), yy.mean(), np.log(a0), np.log(a0) - .1, .5, s, ground]
         sig = np.where(ok, noise.sigma[box], 1e6)
-        draw = _oval(d.shape)
-        p, J, e = _solve(draw, first, d, {6: (s, vague), 3: (np.log(a0), 1.5), 4: (np.log(a0), 1.5), 5: (.5, 2.)}, sig)
+        fit = lambda ball: _solve(_oval(d.shape, ball=ball), first, d, {6: (s, vague), 3: (np.log(a0), 1.5), 4: (np.log(a0), 1.5), 5: (.5, 2.)}, sig)      # noqa: E731
+        (p, J, e), other = fit(through), None
+        if through:
+            flat = fit(False)
+            alone = max(1., float(noise.link.sum()))                                        # つながった雑音の、何画素で独立な 1 個か
+            gain = (float(e @ e) - float(flat[2] @ flat[2])) / alone / max(1., float((e @ e) / max(1, (sig < 1e5).sum())))
+            (p, J, e), other = (flat, None) if gain > 9 else ((p, J, e), None if gain < -9 else flat[0])      # はっきり合う方。決められない時は球とみて、板だった時との差を誤差に足す
         n = d.size
         inv = np.linalg.pinv(J.T @ J)
         C = inv @ (noise_through(J[:n].reshape(*d.shape, -1), noise.link) + J[n:].T @ J[n:]) @ inv
@@ -194,6 +202,8 @@ def lump(D, m, noise: Noise, use, blur, others=None) -> dict:
         sd = area * float(np.sqrt(max(0., C[3, 3] + C[4, 4] + 2 * C[3, 4])))
         rest = float((e[:n] ** 2)[(sig < 1e5).ravel()].mean())
         sd *= max(1., np.sqrt(rest))
+        if other is not None:
+            sd = float(np.hypot(sd, .5 * abs(area - np.pi * np.exp(other[3] + other[4]))))
         high = float(p[0])
         if sd > CLEAR * area or p[0] <= 0:                                            # ぼけより小さい。面積と濃さは分けられず、積だけが分かる
             return {"product": [total, None], "most": round(float(np.pi * (2 * s) ** 2 if area < np.pi * (2 * s) ** 2 else area + 2 * sd), 3), "why": "ぼけと同じくらい小さいので、大きさと濃さを分けられない"}
@@ -372,7 +382,8 @@ def line(D, m, noise: Noise, use, blur) -> dict | None:
     sums = lambda tau: sum(lag((np.atleast_1d(tau) * n0[0] + q * u0[0], np.atleast_1d(tau) * n0[1] + q * u0[1])) for q in np.arange(-LAG, LAG + 1))      # noqa: E731
     cov = np.maximum(sums((t[:, None] - t[None]).ravel()).reshape(len(t), len(t)), 0) * sig * sig / mid.sum()
     cov += (MODEL * float(P[mid].mean(0).max())) ** 2 * np.exp(-(t[:, None] - t[None]) ** 2 / 2 / (.7 * s) ** 2)
-    L = np.linalg.inv(np.linalg.cholesky(cov + np.eye(len(t)) * .05 * cov[0, 0]))
+    w, U = np.linalg.eigh(cov + np.eye(len(t)) * .05 * cov[0, 0])                         # くせのある雑音では、つながりの表が、ありえない表（負の分散）になる事がある
+    L = (U / np.sqrt(np.maximum(w, .01 * w.max()))).T
     prof = P[mid].mean(0)
     def band(q):
         g = np.hypot(q[3], shake)
@@ -616,12 +627,12 @@ def _say(v, e, n=3):
 class Sizes:
     """compare の答えの一つずつに "size" を足す。B：調べる絵、R：明るさとずれを合わせた後の差（どれも 高さ×幅×色）"""
 
-    def __init__(self, first, B, R, sig, use, numbers, spacing, place_error=0.):
+    def __init__(self, first, B, R, sig, use, numbers, spacing, place_error=0., through=False):
         """first：明るさは合わせ、なだらかなずれは直していない基準。直すと、動いた物を少し追いかけてしまうので、物の動きと形はこちらで測る"""
         self.A, self.B, self.R, self.sig, self.use, self.numbers = first, B, R, sig, use, numbers
         self.px = float(np.sqrt(spacing[0] * spacing[1])) if spacing else None
         self.square = bool(spacing) and abs(spacing[0] / spacing[1] - 1) < .005             # 縦横の間隔が違う絵では、長さは向きによって変わるので、mm では面積だけを言う
-        self.place_error, self.kit = place_error, {}
+        self.place_error, self.kit, self.through = place_error, {}, through
         self.calm = use & (cv2.dilate((numbers > 0).astype(np.uint8), np.ones((9, 9), np.uint8)) == 0)
         self.able = self.calm.sum() >= 400
 
@@ -676,7 +687,7 @@ class Sizes:
         m = self.numbers == c["no"]
         blur = blurs[0 if c["kind"] == "消えた" else 1]
         r = b - a if c["kind"] == "消えた" else r
-        one = line(r, m, noise, self.use, blur) or lump(r, m, noise, self.use, blur, self.numbers > 0)
+        one = line(r, m, noise, self.use, blur) or lump(r, m, noise, self.use, blur, self.numbers > 0, self.through)
         return {k: _say(*v) if k in ("area", "diameter", "width", "length") else v for k, v in one.items() if k in ("area", "diameter", "width", "length", "width_most", "why", "most")}
 
 

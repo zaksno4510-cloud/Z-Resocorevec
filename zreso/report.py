@@ -229,6 +229,8 @@ def tell_goods(c: dict, unit: str = "") -> list:
             out.append(("正常な人の、その近くで一番強い所の", f"{s['times_people']:g} 倍"))
     if "times_goods" in c:
         out.append(("正常な絵どうしの違いの、一番大きい所の", f"{c['times_goods']:g} 倍"))
+    if "times_near" in c:
+        out.append(("良品の、その近くで一番強い形の", f"{c['times_near']:g} 倍"))
     return out
 
 
