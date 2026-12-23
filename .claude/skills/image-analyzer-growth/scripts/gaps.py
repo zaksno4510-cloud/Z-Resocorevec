@@ -262,7 +262,7 @@ def run(a):
             continue
         print(f"■ {'物どうし' if kind == 'things' else '端まで続く縁（線で指定）'}　{len(flat)} か所")
         for name, lo, hi in (("〜2 px", 0, 2), ("2〜4", 2, 4), ("4〜10", 4, 10), ("10〜", 10, 99)):
-            q = [(t[k]["gap"], g and g[k]) for _, t, g in flat for k in ("was", "now") if lo <= t[k]["gap"] < hi]
+            q = [(t[k]["gap"] * (r.get("scale", 1) if k == "was" and a.by != "pixels" else 1), g and g[k]) for r, t, g in flat for k in ("was", "now") if lo <= t[k]["gap"] < hi]       # 前の絵の間隔は、今の絵の倍率にそろえた値で答える決まり
             told = np.float64([(w[0] - v, w[1]) for v, w in q if w]).reshape(-1, 2)
             if len(told):
                 e = np.abs(told[:, 0])

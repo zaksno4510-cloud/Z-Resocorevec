@@ -492,7 +492,7 @@ def gaps_picture(got: dict, test) -> np.ndarray:
         if g["change"] and g["history"] != "同じ":
             text += f" ({g['change'][0]:+.1f})"
         _number(img, text, x + 8, y - 6, colour)
-    for k, t in enumerate(got["_"]["tops"][0] if got["_"]["named"] else []):
-        x, y = to(t["r"]["at"])
-        _number(img, f"{k + 1}", x - 6, y + 6, (30, 30, 30))
+    for name, at in got["_"]["named"]:
+        x, y = to(at)
+        _number(img, name, x - 6, y + 6, (30, 30, 30))
     return img

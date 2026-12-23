@@ -82,20 +82,20 @@ def _fit(v, use, p, q, half, sigma, blur, ground, link, still=False):
         y, x = np.mgrid[box].astype(np.float64)
         x, y = x - mid[0], y - mid[1]
         t, w = x * s[0] + y * s[1], x * n[0] + y * n[1]
-        see = use[box] & (np.abs(t) <= half) & (np.abs(w) <= wide / 2 + SIDE)
+        see = use[box] & (np.abs(t) <= half) & (np.abs(np.abs(w) - wide / 2) <= SIDE)                         # 広いすき間の真ん中は見ない（地の濃淡に引っぱられる）
         left, right = see & (w < -wide / 2 - 2), see & (w > wide / 2 + 2)
         if min(left.sum(), right.sum()) < 12:
             return None
         data, t, w = v[box][see].astype(np.float64), t[see], w[see]
         L, R = float(np.median(v[box][left])), float(np.median(v[box][right]))
-        middle = data[np.abs(w) < max(wide / 2 - 1.5 * blur[0], .6)]
+        middle = data[(np.abs(w) < max(wide / 2 - 1.5 * blur[0], .6)) & (np.abs(w) > wide / 2 - SIDE)]
         G = float(np.median(middle)) if len(middle) > 5 and wide > 3 * blur[0] else ground[0]
         tall = max(min(abs(L - G), abs(R - G)), 1e-9)
         noise = float(np.hypot(sigma, FORM * tall))
-        # 0-2 左の縁・3-5 右の縁・6-8 濃さ（左・すき間・右）・9 ぼけ・10-13 物の中のゆるい坂・14-17 縁の、円より細かい曲がり
-        start = np.float64([-wide / 2, 0, 0, wide / 2, 0, 0, L, G, R, blur[0], *[0] * 8])
+        # 0-2 左の縁・3-5 右の縁・6-8 濃さ（左・すき間・右）・9 ぼけ・10-13 物の中のゆるい坂・14-17 縁の、円より細かい曲がり・18-19 すき間の中のゆるい坂（広い時だけ）
+        start = np.float64([-wide / 2, 0, 0, wide / 2, 0, 0, L, G, R, blur[0], *[0] * 10])
         slope = tall / 25
-        prior = {2: (0., 8.), 5: (0., 8.), **{k: (0., 1.) for k in range(14, 18)}, 7: ground, 9: blur, **{k: (0., slope) for k in range(10, 14)}}
+        prior = {2: (0., 8.), 5: (0., 8.), **{k: (0., 1.) for k in range(14, 18)}, 18: (0., slope / 2 if wide > 6 else 1e-3 * slope), 19: (0., slope / 2 if wide > 6 else 1e-3 * slope), 7: ground, 9: blur, **{k: (0., slope) for k in range(10, 14)}}
 
         def model(k):
             a, b = _curves(k, t)
@@ -104,12 +104,12 @@ def _fit(v, use, p, q, half, sigma, blur, ground, link, still=False):
             ca, cb = _bends(k, t)
             a, b = a + z * z / 2 * ca, b + z * z / 2 * cb
             in_a, in_b = ndtr((a - w) / z / np.sqrt(1 + (k[1] + k[2] * t / 50) ** 2)), ndtr((w - b) / z / np.sqrt(1 + (k[4] + k[5] * t / 50) ** 2))
-            return k[7] + (k[6] - k[7] + k[10] * (w - a) + k[11] * t) * in_a + (k[8] - k[7] + k[12] * (w - b) + k[13] * t) * in_b
+            return k[7] + (k[18] * w + k[19] * t) * (1 - in_a - in_b) + (k[6] - k[7] + k[10] * (w - a) + k[11] * t) * in_a + (k[8] - k[7] + k[12] * (w - b) + k[13] * t) * in_b
         k, J, e = Z._solve(model, start, data, prior, noise)
         gap, ta, tb = _closest(k, half)
         a, b = _curves(k, ta)[0], _curves(k, tb)[1]
-        if not np.isfinite(k).all() or gap <= 0 or abs(gap - rough) > LOST or not BLUR[0] < abs(k[9]) < BLUR[1]:
-            return None                                       # 当てはめが、見ている縁から離れた
+        if not np.isfinite(k).all() or gap < .05 or abs(gap - rough) > LOST or not BLUR[0] < abs(k[9]) < BLUR[1]:
+            return None                                       # 二本の縁が交わった（触れている）・当てはめが、見ている縁から離れた
         to = lambda t_, w_: mid + t_ * s + w_ * n                                                    # noqa: E731
         p2, q2 = to(ta, a), to(tb, b)
         edge = max(abs(ta), abs(tb)) > .7 * half
@@ -278,7 +278,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
                 row["share"] = [None if g is None else [round(v / m, 4) for v in g["gap"]] for g, m in zip((was, after), (*mean, mean[-1]))]      # 二つの物の直径の平均に対する割合
                 rows.append(row)
     out["gaps"] = rows
-    out["_"] = {"tops": base["tops"], "named": not lines}
+    out["_"] = {"named": [] if lines else [(names[i], g["r"]["at"]) for i, g in enumerate(old)]}
     return out
 
 

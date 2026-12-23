@@ -62,8 +62,9 @@ def test_magnified_shot_is_not_a_change():
 
 
 def test_touching_things_have_no_gap():
-    got = G.measure(picture(pair(-6.) + OTHER))["gaps"]
-    assert all(g["was"] is None or abs(g["was"]["from"][1] - 60) > 30 or g["was"]["gap"][0] < .5 for g in got)
+    """重なった二つの間に、すき間があるとは言わない。離れた別の物との間隔は、測れる"""
+    got = [g["was"] for g in G.measure(picture(pair(-6.) + OTHER))["gaps"] if g["was"]]
+    assert got and not any(abs(g["from"][1] - 60) < 15 and abs(g["to"][1] - 60) < 15 for g in got)
 
 
 def bones(gap, seed):
@@ -96,5 +97,6 @@ def test_from_the_command(tmp_path, capsys):
     assert "広がった" in said and "mm" in said
     got = json.loads((tmp_path / "out" / "間隔の答え.json").read_text(encoding="utf-8"))
     assert got["gaps"][0]["was"]["mm"][0] == pytest.approx(.2 * got["gaps"][0]["was"]["gap"][0], abs=1e-3) and (tmp_path / "out" / "間隔の図.png").exists()
+    assert {q for g in got["gaps"] for q in g["things"]} <= {"1", "2", "3", "4"}
     assert main(["gap", a]) == 0 and "→" not in capsys.readouterr().out
     assert main(["gap", a, "--line", "1,2,3"]) == 2
