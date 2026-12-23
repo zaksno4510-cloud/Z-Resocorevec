@@ -114,7 +114,7 @@ def test_from_the_command(tmp_path, capsys):
     assert main(["past", *names, "--when", "2024-01-05", "2024-03-01", "2024-07-01", "2025-01-10", "-o", str(tmp_path / "out")]) == 1
     said = capsys.readouterr().out
     assert "3 枚目（2.png）から" in said and "371 日目" in said
-    assert {p.name for p in (tmp_path / "out").iterdir()} == {"流れの答え.json", "差の色.png", "流れの図.png", "見る画面.html"}
+    assert {p.name for p in (tmp_path / "out").iterdir()} == {"流れの答え.json", "シートの図.png", "差の色.png", "流れの図.png", "見る画面.html"}
     assert main(["past", *names, "--when", "きのう", "きょう", "あす", "あさって"]) == 2
 
 

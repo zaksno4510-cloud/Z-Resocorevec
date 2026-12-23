@@ -177,7 +177,10 @@ def test_strong_change_does_not_hide_itself():
     for value in (1200, 1300, 1400, 1500):
         v = balls((300, 360), [((150, 180), 120, 1070), ((230, 180), 20, 1720), ((120, 150), 9, value)], 24)
         got = compare(P(noisy(base, 12)), P(noisy(v, 12, 2)))
-        assert len(got["changes"]) == 1 and got["changes"][0]["strength"] > 3 * got["threshold"], value
+        hit = [c for c in got["changes"] if np.hypot(c["at"][0] - 150, c["at"][1] - 120) < 3]
+        assert len(hit) == 1 and hit[0]["strength"] > 3 * got["threshold"], value
+        # 雑音だけでも 1 枚に 0.05 回までは超える決まりなので、しきい値ぎりぎりの偶然は許す（100 枚で数えて 5 回）
+        assert all(c["strength"] < 1.1 * got["threshold"] for c in got["changes"] if c not in hit), value
 
 
 def test_weak_one_is_shown_as_maybe_and_coloured():
@@ -343,3 +346,50 @@ def test_thin_lines_are_seen_alike_at_any_angle():
             line /= np.sqrt((line ** 2).sum())
             got.append(max(float((line[40 - k.shape[0] // 2:41 + k.shape[0] // 2, 40 - k.shape[1] // 2:41 + k.shape[1] // 2] * k).sum()) for k in kernels))
         assert min(got) > .88, (long, min(got))
+
+
+def _plate(count, gain=1., gone=False, new=False, seed=0):
+    """広くのっぺりした地に、物が少しだけある二枚"""
+    y, x = np.mgrid[:300, :300].astype(float)
+    spots = [(60, 60), (240, 60), (60, 240), (240, 240)]
+    put = lambda v, p, h: v + h * np.clip(8.5 - np.hypot(x - p[0], y - p[1]), 0, 1)                              # noqa: E731
+    r = np.random.default_rng(seed)
+    noise = lambda: (lambda v: v / v.std() * 5)(cv2.GaussianBlur(r.normal(0, 1, (300, 300)), (0, 0), .7))        # noqa: E731
+    a = b = np.full((300, 300), 500.)
+    for k, h in enumerate((200, -160, 120, 90)[:count]):
+        a = put(a, spots[k], h)
+        b = b if gone and k == 0 else put(b, spots[k], h)
+    b = put(b, (150, 150), 120) if new else b
+    return Picture(np.float32(a + noise())), Picture(np.float32((b - 500) * gain + 500 + noise()))
+
+
+@pytest.mark.parametrize("count", (1, 2, 4))
+def test_few_things_on_a_wide_flat_ground(count):
+    """背景が広いと「倍 0」が勝ち、変わっていない物を全部知らせ、消えた物は飲み込んでいた"""
+    got = compare(*_plate(count))
+    assert not got["changes"] and abs(got["light"][0]["times"] - 1) < .05
+    got = compare(*_plate(count, gone=True))
+    assert len(got["changes"]) == 1 and np.hypot(*np.subtract(got["changes"][0]["at"], (60, 60))) < 2
+    got = compare(*_plate(count, new=True))
+    assert len(got["changes"]) == 1 and np.hypot(*np.subtract(got["changes"][0]["at"], (150, 150))) < 2
+
+
+def test_light_from_few_things_is_told_as_unsure():
+    got = compare(*_plate(4, .8))
+    assert not got["changes"] and abs(got["light"][0]["times"] - .8) < .04 and not any("分けられない" in n for n in got["notes"])
+    got = compare(*_plate(1, .7))                              # 照明か、その物が薄くなったのか：黙って合わせない
+    assert got["changes"] or any("分けられない" in n for n in got["notes"])
+
+
+def test_holes_are_told_and_not_called_same():
+    """値の無い所（NaN・無限大）：そこだけを外して比べ、見た割合に出す"""
+    a, b = _plate(4, new=True)
+    v = b.stored.copy()
+    v[260:, 90:210], v[5, 5] = np.nan, np.inf
+    got = compare(a, Picture(v))
+    assert [c["at"] for c in got["changes"]] == [pytest.approx([150, 150], abs=1)] and .93 < got["seen"] < .96
+    hidden = b.stored.copy()
+    hidden[130:170, 130:170] = np.nan                          # 新しい物が、欠けの中：違いとは言えないが、「全部見た」とも言わない
+    got = compare(a, Picture(hidden))
+    assert not got["changes"] and got["seen"] < .99
+    assert compare(a, Picture(np.full((300, 300), np.nan, np.float32)))["verdict"] == "比べられない"

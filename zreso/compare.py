@@ -27,6 +27,7 @@ ALIKE = 4.                              # 差の大きさがこの倍より違�
 TRACE = 3.                               # 線をたどる時、雑音の何倍までを「続いている」とみなすか
 LINES = .01                              # 傷の無い絵 1 枚あたり、偶然の線を何回まで許すか
 ENDS = 8                                 # いちばん暗い段と明るい段を、さらに分ける数
+FADE = .05                               # 倍がこれより小さい答えは採らない。前の絵の物が何も写っていない事になり、「合わせた」とは言えない
 EVEN = 1.                                # px：明るさを合わせる時の、ならし
 PLAIN = 5.                               # 雑音の何倍までを、雑音を測るのに使うか
 BINS = 24                                # 雑音を測る、明るさの段
@@ -124,8 +125,17 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
     if min(_mad(e) for e in first) <= tiny and things.sum() > 50:
         tiny = max(tiny, min(.1 * wide, 1.4826 * min(float(np.median(np.abs(e[things]))) for e in first)))
 
-    def settle(w):
+    def settle(w, fix=None):
+        """fix：倍を決めておき、足す方だけを合わせる"""
         b = None
+        if fix is not None:
+            t, P = T - fix * (R - mid), X[:, 3:]
+            for _ in range(15):
+                A = P * w[:, None]
+                q = np.linalg.solve(A.T @ P + keep[3:, 3:], A.T @ t)
+                e = t - P @ q
+                w = tukey(e, max(_mad(e), tiny))
+            return np.concatenate([[fix * wide, 0, 0], q]), w, e
         for _ in range(15):
             A = X * w[:, None]
             new = np.linalg.solve(A.T @ X + keep, A.T @ T)
@@ -135,25 +145,58 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
                 break
             b = new
         return new, w, e
-    # 消えた物・現れた物に引っぱられた所から始めると、間違った明るさのまま落ち着く。出発点を三つ試し、一番多くの画素が合う物を採る
+    # 消えた物・現れた物に引っぱられた所から始めると、間違った明るさのまま落ち着く。出発点をいくつか試し、一番多くの画素が合う物を採る
     starts = [np.ones(len(T)), *(tukey(e, max(_mad(e), tiny)) for e in first)]
+    tried = list(ways)
+    # もう一つの出発点：地（ゆるい曲がり）から飛び出た物の側だけを見て、倍を多数決（強さで重みを付けた中央値）で読む。物が少ないと、地の画素の数に負けて、本当の倍に着けない
+    def ground(v):
+        e, q = v - np.median(v), 0.
+        for _ in range(8):
+            A = X[:, 3:] * tukey(e, max(_mad(e), tiny))[:, None]
+            q = X[:, 3:] @ np.linalg.solve(A.T @ X[:, 3:] + keep[3:, 3:], A.T @ v)
+            e = v - q
+        return e
+    up, now = ground(R), ground(T)
+    stand = np.abs(up) > 6 * max(_mad(up), tiny)
+    few = False
+    if stand.sum() > 10:
+        share, heavy = now[stand] / up[stand], np.abs(up[stand])
+        order = np.argsort(share)
+        k = float(share[order][np.searchsorted(np.cumsum(heavy[order]), .5 * heavy.sum())])
+        if k > FADE:
+            e = now - k * up
+            first.append(e - np.median(e))
+            tried.append(k)
+        if stand.mean() < .05:
+            spot = np.zeros(ref.shape, bool)
+            spot.ravel()[at[stand]] = True
+            few = ndimage.label(ndimage.binary_dilation(spot, np.ones((3, 3), bool), 3))[1] < 3
+    # 倍を小さくすると、基準の雑音まで小さくなり、背景がよく合って見える。その分を割り戻して比べる。戻さないと、背景が広く物の少ない絵で、
+    # 「倍 0」が必ず勝つ：変わっていない物を全部知らせ、消えた物は「倍が 0 になった」で飲み込む
+    even = lambda a: a[2] / np.sqrt(1 + (a[0][0] / wide) ** 2 / count)                                           # noqa: E731
     ways = [settle(w) for w in starts]
-    s = max(min(_mad(e) for _, _, e in ways), tiny)
-    new, w, e = min(ways, key=lambda a: float(np.minimum((a[2] / s) ** 2, 9).sum()))
+    free = [a for a in ways if a[0][0] > FADE * wide]
+    ways = free + [settle(tukey(e, max(_mad(e), tiny)), k) for k, e in zip(tried, first) if k > FADE]
+    s = max(min(_mad(even(a)) for a in ways), tiny)
+    best = min(range(len(ways)), key=lambda n: float(np.minimum((even(ways[n]) / s) ** 2, 9).sum()))
+    new, w, e = ways[best]
     # 雑音の乗った値どうしで線を引くと、倍がいつも小さく出て、暗い所・明るい所に偽の差が残る。基準の側の雑音の分を差し引く
     e = T - X @ new
     mean = (w * R).sum() / w.sum()
     spread, noise = (w * (R - mean) ** 2).sum() / w.sum(), (w * e * e).sum() / w.sum()
     g = float(new[0]) / wide
     share = 1 - noise / (g * g + count) / max(spread, 1e-30) if g > 0 else 1.
-    if .3 < share < 1:
+    if .3 < share < 1 and best < len(free):                   # 倍を先に決めた答えは、縮んでいない
         new[:3] /= share
         Q = X[:, 3:] * w[:, None]
         new[3:] = np.linalg.solve(Q.T @ X[:, 3:] + 1e-6 * len(T) * np.eye(6), Q.T @ (T - X[:, :3] @ new[:3]))
     gain, plus = np.tensordot(new[:3], mul, 1) / wide, np.tensordot(new[3:], add, 1)
     out = (gain * (ref - mid) + plus).astype(np.float32)
     g = float(np.median(gain[see]))
-    return out, {"times": round(g, 4), "plus": round(float(np.median((out - ref)[see])), 4)}
+    told = {"times": round(g, 4), "plus": round(float(np.median((out - ref)[see])), 4)}
+    if few and abs(g - 1) > .1:                               # 物が 1〜2 個だけの時、「照明が変わった」と「その物が変わった」は、この絵だけでは分けられない
+        told["unsure"] = True
+    return out, told
 
 
 def _curve(e, v, g, floor, ends):
@@ -233,7 +276,7 @@ def _prepare(p: Picture) -> tuple[np.ndarray, np.ndarray]:
         top = p.limits[1] if p.limits else 1.
         v = np.dstack([v[..., :-1] * v[..., -1:] / top, v[..., -1]])
     v = v[..., None] if v.ndim == 2 else v
-    miss = np.isnan(v).any(-1)
+    miss = ~np.isfinite(v).all(-1)
     return v, miss
 
 
@@ -357,6 +400,8 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
             habits.append((habit, float(np.median((was / sigma)[use]))))
         R[..., c], sig[..., c], tilt[..., c] = r, sigma, k * steep if shaky is None else np.maximum(k * steep, np.maximum(shaky[..., c], 0))
     base["light"] = light if rules.light == "fit" else None
+    if any(t and t.get("unsure") for t in light):
+        base["notes"].append("明るさを合わせる手がかりの物が 1〜2 個しか無い。照明が変わったのか、その物の濃さが変わったのかは、この絵だけでは分けられない（照明が同じと分かっている時は、分野の決まりの light を keep に）")
     if habits:
         h = max((v.told for v, _ in habits), key=lambda v: v["share"])
         base["habit"] = h

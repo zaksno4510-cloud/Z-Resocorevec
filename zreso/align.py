@@ -57,13 +57,17 @@ class Laid:
                 "error_px": None if not np.isfinite(self.error) else round(float(self.error), 3), "agree": round(self.agree, 3)}
 
 
-def one_tone(v: np.ndarray, miss: np.ndarray) -> np.ndarray:
-    """位置合わせのための、1 色の絵。見えている値の幅を 0〜1 に。極端な点は切る。"""
+def one_tone(v: np.ndarray, miss: np.ndarray, like: tuple | None = None) -> np.ndarray:
+    """位置合わせのための、1 色の絵。見えている値の幅を 0〜1 に。極端な点は切る。like：(絵, 見えない所)。明るさを合わせてあるもう一枚と、同じ物差しで"""
     g = v if v.ndim == 2 else v.mean(-1)
     g = np.where(miss, np.nan, g).astype(np.float64)
     if miss.all():
         return np.zeros(g.shape, np.float32)
     lo, hi = np.nanpercentile(g, (.5, 99.5))
+    if like is not None and not like[1].all():
+        q = like[0] if like[0].ndim == 2 else like[0].mean(-1)
+        lo2, hi2 = np.percentile(q[~like[1]], (.5, 99.5))
+        lo, hi = min(lo, lo2), max(hi, hi2)
     g = np.clip((g - lo) / max(hi - lo, 1e-12), 0, 1)
     return np.where(miss, np.nanmedian(g), g).astype(np.float32)
 
@@ -417,13 +421,15 @@ def _gentle(H, r, d, stiff, knot) -> np.ndarray:
 
 
 def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, laid: Laid) -> Laid:
-    """全体を重ねた後に残る、ゆるやかなずれを足した Laid。雑音で説明できる分しか合わなければ、何も足さない。
+    """全体を重ねた後に残る、ゆるやかなずれを足した Laid。雑音で説明できる分しか合わなければ、何も足さない。明るさは、合わせてから渡す。
+
+    倍は 1 と決めておく。ここで当てはめ直すと、地が広く物の少ない絵では、雑音に引かれて回すたびに 0 へ縮み、何も無い所を何 px も曲げる。
 
     節ごとのずれ d を、(差 − 明るさの傾き・d)² ÷ 雑音² と、となりの節との差² ÷ ありそうな伸び縮み² の和が一番小さくなるように解く。
     手がかりの無い所は、まわりに引かれて なだらかにつながる。変わった所は重みを下げるので、傷には引っぱられない。"""
     if laid.how == "確かめられない":
         return laid
-    a, b = one_tone(ref, miss_ref), one_tone(test, miss_test)
+    a, b = one_tone(ref, miss_ref, (test, miss_test)), one_tone(test, miss_test, (ref, miss_ref))
     h, w = b.shape
     softs = {q: cv2.GaussianBlur(b, (0, 0), q) for q in dict.fromkeys(BLURS)}
     skip = max(1, round(max(h, w) / 600))                                               # 大きい絵は、画素をとばして解く
@@ -448,21 +454,21 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         ok = ~(gone | miss_test)[pick].ravel()
         T, W = soft[pick].ravel()[ok].astype(np.float64), A[pick].ravel()[ok].astype(np.float64)
         gx, gy = (cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8)[pick].ravel()[ok].astype(np.float64) for o in ((1, 0), (0, 1)))
-        k, c = _light(W, T, np.ones_like(T))
+        c = float(np.mean(T - W))
         for _ in range(3):
-            e = T - k * W - c
+            e = T - W - c
             mid = np.median(e)
             s = 1.4826 * np.median(np.abs(e - mid)) + 1e-6
             e = e - mid
-            wt = 1 / (1 + e * e / (9 * s * s + (3 * k) ** 2 * (gx * gx + gy * gy) * max(.1, .5 ** max(turn, 0)) ** 2)) ** 2
-            k, c = _light(W, T, wt)
-        e = T - k * W - c
+            wt = 1 / (1 + e * e / (9 * s * s + 9 * (gx * gx + gy * gy) * max(.1, .5 ** max(turn, 0)) ** 2)) ** 2
+            c = float((wt * (T - W)).sum() / (wt.sum() + 1e-12))
+        e = T - W - c
         Q = P[ok]
         wt = wt / (max(s, FINE) ** 2 * alone / min(alone, skip * skip))                                   # なました画素の雑音はつながっているので、独立な数だけ数える
         steep = cv2.GaussianBlur(sum(cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8) ** 2 for o in ((1, 0), (0, 1))), (0, 0), 2.)[pick].ravel()[ok]
-        clue = np.clip(1 - 2 * FLAT / blur ** 2 * (s / max(k, 1e-6)) ** 2 / np.maximum(steep, 1e-12), 0, 1)      # のっぺりした所の傾きは雑音が作った物。手がかりに数えない
+        clue = np.clip(1 - 2 * FLAT / blur ** 2 * s ** 2 / np.maximum(steep, 1e-12), 0, 1)      # のっぺりした所の傾きは雑音が作った物。手がかりに数えない
         wt = wt * trust[ok] * clue
-        G = [k * gx, k * gy]
+        G = [gx, gy]
         H = np.block([[(Q.T @ Q.multiply((wt * G[i] * G[j])[:, None]).tocsr()).toarray() for j in (0, 1)] for i in (0, 1)])
         r = np.concatenate([Q.T @ (wt * g * e) for g in G])
         step = _gentle(H, r, d, stiff, knot)
@@ -482,19 +488,20 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         A, gone = lay(a, miss_ref, how, (h, w))
         ok = ~(gone | miss_test)[pick].ravel()
         T, W = soft[pick].ravel()[ok], cv2.GaussianBlur(A, (0, 0), 1.)[pick].ravel()[ok]
-        k, c = _light(W, T, np.ones_like(T))
+        e = T - W
         for _ in range(3):
-            e = T - k * W - c
-            s = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-6
-            k, c = _light(W, T, 1 / (1 + (e - np.median(e)) ** 2 / (9 * s * s)) ** 2)
-        return T - k * W - c, s
+            e = e - np.median(e)
+            s = 1.4826 * np.median(np.abs(e)) + 1e-6
+            u = 1 / (1 + e * e / (9 * s * s)) ** 2
+            e = e - (u * e).sum() / u.sum()
+        return e, s
     (first, s0), (after, _) = left(laid), left(now)
     better = (_unlike(first, s0) - _unlike(after, s0)) * len(after) * min(16, skip * skip) / 16
     K = 1 / (STRETCH * knot) ** 2 * (stiff.T @ stiff).toarray()
     K = np.block([[K, np.zeros((n, n))], [np.zeros((n, n)), K]])
     free = float(np.trace(np.linalg.solve(H + K + 1e-3 * np.eye(2 * n), H)))              # 手がかりが実際に決めた節の数。雑音に合わせただけでも、合い方はこの数くらい良くなる
     most = np.hypot(*d.T).max()
-    if most < BENT or better < 2 * n * .5 + 12 and not (better > free + np.sqrt(2 * free) and most > PLAIN):
+    if most < BENT or better < 2 * n * .5 + 12 and not (free > 1 and better > free + np.sqrt(2 * free) and most > PLAIN):
         return laid
     now.how = "重ねた"
     return now

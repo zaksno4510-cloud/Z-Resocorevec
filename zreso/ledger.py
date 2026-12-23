@@ -30,7 +30,7 @@ def _grey(p):
     if p.colours == "色と透け":
         raise LedgerError(f"{p.name}：透けのある絵の番号付けは、まだできません")
     v = p.values
-    miss = np.isnan(v) if v.ndim == 2 else np.isnan(v).any(-1)
+    miss = ~np.isfinite(v) if v.ndim == 2 else ~np.isfinite(v).all(-1)
     v = v if v.ndim == 2 else v.mean(-1)
     return np.where(miss, 0, v).astype(np.float32), miss
 
