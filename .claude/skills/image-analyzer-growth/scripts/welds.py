@@ -152,7 +152,7 @@ def flaw(rng, kind, info, base):
         P = P[(P[:, 0] > 5) & (P[:, 0] < WIDE - 6)]
         t = np.linspace(0, 1, len(P))
         _stroke(L, P, wide, np.clip(4 * np.minimum(t, 1 - t) + .35, 0, 1) * (1 + .15 * _smooth(rng, len(P), 5, 1.)))
-        told.update(length=float(np.hypot(*np.diff(P, axis=0).T).sum() + wide), width=float(wide))
+        told.update(length=float((1 - 2 * .0375) * np.hypot(*np.diff(P, axis=0).T).sum() + wide), width=float(wide))      # 端は薄い。濃さが半分になる所から所まで
     elif kind == "溶け込み不足":
         long, wide = rng.uniform(80, 260), rng.uniform(2., 6.)
         x = np.arange(max(8, cx - long / 2), min(WIDE - 9, cx + long / 2))
@@ -165,7 +165,7 @@ def flaw(rng, kind, info, base):
         P = np.stack([x, np.interp(x, np.arange(WIDE), info["mid"] + (-1, 1)[side] * (info["half"][side] + wide * .3))], 1)
         t = np.linspace(0, 1, len(P))
         _stroke(L, P, wide, np.clip(5 * np.minimum(t, 1 - t) + .4, 0, 1))
-        told.update(length=float(np.hypot(*np.diff(P, axis=0).T).sum() + wide), width=float(wide))
+        told.update(length=float((1 - 2 * .02) * np.hypot(*np.diff(P, axis=0).T).sum() + wide), width=float(wide))
     elif kind == "スラグ":
         P = _path(rng, cx, cy, rng.normal(0, .3), rng.uniform(14, 55), .3)
         w = rng.uniform(3., 7.)
@@ -250,12 +250,13 @@ def _one(job):
     folder, zreso, r = job
     sys.path.insert(0, zreso)
     cv2.setNumThreads(1)
-    from zreso import normal
+    from zreso import cli, normal
     from zreso.compare import compare
     from zreso.read import read
     folder, t = Path(folder), time.perf_counter()
+    rules = cli.rules("xray") if (cli.FIELDS / "xray.json").exists() else None      # 透かして見た絵の決まり。前の版には無い
     try:
-        got = compare(normal.load(folder / f"goods_{r['what']}_{Path(zreso).name}.npz"), read(folder / r["test"], spacing=PX))
+        got = compare(normal.load(folder / f"goods_{r['what']}_{Path(zreso).name}.npz"), read(folder / r["test"], spacing=PX), rules)
     except Exception as e:
         got = {"verdict": "比べられない", "why": f"落ちた {type(e).__name__}: {e}", "changes": [], "maybe": []}
     hits, extra = [None] * len(r["truth"]), []

@@ -167,8 +167,7 @@ def _at_rate(values, rate, n) -> float:
     return float(v[max(i - 1, 0)] * (1 - (k - i)) + v[i] * (k - i)) if i else float(v[0] * (1 + .5 * (1 - k)))
 
 
-def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), sure: float = SURE, maybe: float = MAYBE, twin: np.ndarray | None = None, twins: np.ndarray | None = None,
-           along=None) -> tuple[list, dict] | None:
+def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), sure: float = SURE, maybe: float = MAYBE, along=None) -> tuple[list, dict] | None:
     """v：調べる絵（高さ, 幅）　goods：正常な絵たち（枚, 高さ, 幅。v の場所と明るさに重ねた物）　off：比べない所。
     along：帯のような物（溶接）の、帯の向き（右, 下）。帯にそった向きには、場所の意味が無いとみなす。
     戻り値（はみ出した所を強い順に, 使った決まり）。正常な絵が少なすぎる時は None。strength は「確か」の線の何倍か"""
@@ -182,13 +181,12 @@ def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), su
     if off.any():                                             # 見えない所は、一番近い見える所の値で埋める。段のままだと、その縁が形に見える
         near = tuple(ndimage.distance_transform_edt(off, return_distances=False, return_indices=True))
         v, goods = v[near], goods[(slice(None), *near)]
-        twin, twins = None if twin is None else twin[near], None if twins is None else twins[(slice(None), *near)]
     fine = v - cv2.GaussianBlur(v, (0, 0), 1.)
     rough = np.sqrt(cv2.GaussianBlur(fine * fine, (0, 0), 12.))
     rough = np.maximum(rough, max(.2 * float(np.median(rough[~off])), 1e-6 * (float(np.abs(v).max()) + 1)))
     share, out = 1 / len(kinds), []                           # 偶然の数は、見る形の種類で分け合う
     for kind in kinds:
-        rows, more = (_find_round(v, goods, off, rough, sure * share, maybe * share, twin, twins, along) if kind == "丸" else _find_lines(v, goods, off, rough, sure * share, maybe * share, along))
+        rows, more = (_find_round if kind == "丸" else _find_lines)(v, goods, off, rough, sure * share, maybe * share, along)
         out += rows
         told.update(more)
     return _once(out), told
@@ -206,7 +204,7 @@ def _once(rows) -> list:
     return sorted(keep, key=lambda q: -q["strength"])
 
 
-def _find_round(v, goods, off, rough, sure, maybe, twin, twins, along) -> tuple[list, dict]:
+def _find_round(v, goods, off, rough, sure, maybe, along) -> tuple[list, dict]:
     every, mine, ours, units, n = sizes(v.shape), [], [[] for _ in goods], [], len(goods)
     for i, s in enumerate(every):
         f = max(1, int(s / 3))
@@ -216,14 +214,12 @@ def _find_round(v, goods, off, rough, sure, maybe, twin, twins, along) -> tuple[
         near, w = max(8, 1.4 * s) / f, max(3., 1.4 * s)
         G = [respond(_small(g, f), s / f) for g in goods]
         tops = [_tops([most(e[side], roam) for e in G]) for side in (0, 1)]
-        own = [[(1 + SPARE) * most(q, roam) for q in respond(_small(g, f), s / f)] for g in (twin, *twins)] if twin is not None else None
-        top = lambda side, m, r: m if own is None else np.maximum(m, own[r][side])                                             # noqa: E731
         found = lambda R, tops: [np.column_stack([(p[:, :2] + .5) * f - .5, p[:, 2], np.full((len(p), 3), [i, side, w])]) for side in (0, 1)      # noqa: E731
                                  for p in [_peaks(np.where(see, (R[side] - tops[side]) / noise, 0), near)]]
-        loose = [found(e, [top(side, np.where(who == r, second, best), r + 1) for side, (best, second, who) in enumerate(tops)]) for r, e in enumerate(G)]
+        loose = [found(e, [np.where(who == r, second, best) for best, second, who in tops]) for r, e in enumerate(G)]
         unit = max(_at_rate(np.concatenate([p[:, 2] for q in loose for p in q]), EACH, n), 1.)
         units.append(unit)
-        for q, into in ((found(respond(_small(v, f), s / f), [top(side, t[0], 0) for side, t in enumerate(tops)]), mine), *zip(loose, ours)):
+        for q, into in ((found(respond(_small(v, f), s / f), [t[0] for t in tops]), mine), *zip(loose, ours)):
             for p in q:
                 p[:, 2] /= unit
                 into.append(p)

@@ -14,7 +14,7 @@ import numpy as np
 from .report import EASED, MARK, USUAL, look, tell_cells, tell_goods, tell_volume, tell_when
 from .size import tell
 
-GROUP = {"増えた": "new", "消えた": "gone", "動いた（元の所）": "shape", "動いた（来た所）": "shape", "形が変わった": "shape", "変わった": "tone", "左右で違う": "side", "丸い影": "round"}
+GROUP = {"増えた": "new", "消えた": "gone", "動いた（元の所）": "shape", "動いた（来た所）": "shape", "形が変わった": "shape", "変わった": "tone", "左右で違う": "side", "丸い影": "round", "範囲の外": "round"}
 
 
 def _png(a) -> str:

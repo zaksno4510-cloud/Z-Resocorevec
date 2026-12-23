@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import struct
 
+import cv2
 import numpy as np
 
 
@@ -22,16 +23,16 @@ def balls(shape, items, back=100., fine=4):
 
 
 def plate(seed, hole=None):
-    """X 線に似せた、リブのある板。まわりの空気は振り切れる。置き方と線の量が、一枚ずつ違う。hole＝(右, 下, 半径 px, 減った厚み)"""
+    """X 線に似せた、リブのある板。ぼけは 1 px。まわりの空気は振り切れる。置き方と線の量が、一枚ずつ違う。hole＝(右, 下, 半径 px, 減った厚み)"""
     r = np.random.default_rng([7, seed])
     y, x = np.mgrid[:200, :260].astype(float)
     dx, dy = r.normal(0, 1.5, 2)
     x, y = x - dx, y - dy
-    inside = lambda d: 1 / (1 + np.exp(-d / 1.2))                                                                # noqa: E731
+    inside = lambda d: 1 / (1 + np.exp(-d / .55))                                                                # noqa: E731
     t = (8 + 3 * inside(8 - abs(x - 90)) + 3 * inside(8 - abs(y - 130))) * inside(105 - abs(x - 130)) * inside(80 - abs(y - 100))
     if hole:
         a, b, size, deep = hole
-        t = t - deep * np.sqrt(np.clip(1 - ((x - a) ** 2 + (y - b) ** 2) / size ** 2, 0, None))
+        t = t - deep * cv2.GaussianBlur(np.sqrt(np.clip(1 - ((x - a) ** 2 + (y - b) ** 2) / size ** 2, 0, None)), (0, 0), 1.)
     v = 30000 * r.uniform(.85, 1.15) * np.exp(-.1 * (t - 10))
     return np.uint16(np.clip(v + r.normal(0, 250, v.shape), 0, 65535))
 

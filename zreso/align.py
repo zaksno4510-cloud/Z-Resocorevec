@@ -496,10 +496,11 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     n = nx * ny
     line = lambda k: sparse.diags([-1., 1.], [0, 1], shape=(k - 1, k))                    # noqa: E731
     stiff = sparse.vstack([sparse.kron(sparse.eye(ny), line(nx)), sparse.kron(line(ny), sparse.eye(nx))])
-    d = np.zeros((n, 2))
+    d, kept = np.zeros((n, 2)), []
+    grid = np.meshgrid(np.arange(w, dtype=np.float32) / knot, np.arange(h, dtype=np.float32) / knot)
+    spread = lambda d: np.dstack([cv2.remap(np.float32(q.reshape(ny, nx)), *grid, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) for q in d.T])      # noqa: E731    節のずれ → 画素ごとのずれ
     now = replace(laid, bend=np.zeros((h, w, 2), np.float32))
     pick = np.ix_(ys.astype(int), xs.astype(int))
-    
     trust, looked = np.ones(P.shape[0]), 0
     for turn in range(-len(steps) + 1, 12):                                              # 初めの何回かは、ぼかした絵で大まかに（細い字や線は、ずれが太さを超えると、合わせ所を見失う）
         blur = steps[min(turn + len(steps) - 1, len(steps) - 1)]
@@ -533,9 +534,9 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         r = np.concatenate([Q.T @ (wt * g * e) for g in G])
         step = _gentle(H, r, d, stiff, knot, free)
         d = d + step
-        # 全体のずれを直した絵の座標で解いているので、画素のずれも調べる絵の座標のまま
-        for i in (0, 1):
-            now.bend[..., i] = cv2.remap(np.float32(d[:, i].reshape(ny, nx)), *np.meshgrid(np.arange(w, dtype=np.float32) / knot, np.arange(h, dtype=np.float32) / knot), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        now.bend = spread(d)                                                              # 全体のずれを直した絵の座標で解いているので、画素のずれも調べる絵の座標のまま
+        if loose and (turn in (0, 4) or turn < 0 and steps[turn + len(steps)] != blur):
+            kept.append(d)
         if np.abs(step).max() < .02 or turn in (4, 8):
             # 伸び縮みが上限に当たった所は、なだらかなずれではない。そこの手がかりは使わず、まわりのずれからつなぐ（本物の変化を、途中まで直して崩さない）
             tight = np.hypot(*(stiff @ d).T) / knot > LIMIT * free
@@ -555,8 +556,11 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
             u = 1 / (1 + e * e / (9 * s * s)) ** 2
             e = e - (u * e).sum() / u.sum()
         return e, s
-    (first, s0), (after, _) = left(laid), left(now)
-    better = (_unlike(first, s0) - _unlike(after, s0)) * len(after) * min(16, skip * skip) / 16
+    first, s0 = left(laid)
+    tried = [(_unlike(left(replace(laid, bend=spread(q)))[0], s0), k, q) for k, q in enumerate((d, *kept))]
+    after, _, d = min(tried)                                                              # 別の物どうしでは、細かい段で行き過ぎる事がある（溶接の半分ほど）。いちばん良く合った段を採る
+    now.bend = spread(d)
+    better = (_unlike(first, s0) - after) * len(first) * min(16, skip * skip) / 16
     K = 1 / (STRETCH * free * knot) ** 2 * (stiff.T @ stiff).toarray()
     K = np.block([[K, np.zeros((n, n))], [np.zeros((n, n)), K]])
     free = float(np.trace(np.linalg.solve(H + K + 1e-3 * np.eye(2 * n), H)))              # 手がかりが実際に決めた節の数。雑音に合わせただけでも、合い方はこの数くらい良くなる

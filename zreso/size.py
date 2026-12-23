@@ -203,10 +203,10 @@ def lump(D, m, noise: Noise, use, blur, others=None, through=False) -> dict:
         rest = float((e[:n] ** 2)[(sig < 1e5).ravel()].mean())
         sd *= max(1., np.sqrt(rest))
         if other is not None:
-            sd = float(np.hypot(sd, .5 * abs(area - np.pi * np.exp(other[3] + other[4]))))
+            sd = float(np.hypot(sd, .6 * abs(area - np.pi * np.exp(other[3] + other[4]))))
         high = float(p[0])
         if sd > CLEAR * area or p[0] <= 0:                                            # ぼけより小さい。面積と濃さは分けられず、積だけが分かる
-            return {"product": [total, None], "most": round(float(np.pi * (2 * s) ** 2 if area < np.pi * (2 * s) ** 2 else area + 2 * sd), 3), "why": "ぼけと同じくらい小さいので、大きさと濃さを分けられない"}
+            return {"product": [total, None], "most": round(max(float(np.pi * (2 * s) ** 2), min(area + 2 * sd, float(near.sum()))), 3), "why": "ぼけと同じくらい小さいので、大きさと濃さを分けられない"}
     if area <= 0:
         return {"why": "差が弱い"}
     return {"area": [area, sd], "diameter": [2 * np.sqrt(area / np.pi), sd / np.sqrt(np.pi * area)], "high": high}
@@ -441,7 +441,14 @@ def line(D, m, noise: Noise, use, blur) -> dict | None:
     if marks[1] - marks[0] < 2 * s:
         out["why"] = "端が見えない"
         return out
-    out["length"] = [marks[1] - marks[0], float(np.sqrt(wide + (.004 * (marks[1] - marks[0])) ** 2))]
+    far, sd = marks[1] - marks[0], float(np.sqrt(wide + (.004 * (marks[1] - marks[0])) ** 2))
+    y, x = (np.clip(np.rint(p[:, k]).astype(int), 0, on.shape[k] - 1) for k in (0, 1))
+    on_way = np.nonzero(cv2.dilate(on.astype(np.uint8), np.ones((3, 3), np.uint8))[y, x])[0]
+    rim = cv2.convexHull(np.stack(np.nonzero(on), 1).astype(np.int32))[:, 0].astype(float)
+    shown = max(float(l[on_way[-1]] - l[on_way[0]]) if len(on_way) else 0., float(np.sqrt(((rim[:, None] - rim[None]) ** 2).sum(-1).max())))
+    if shown > far + 2 * sd + 4 * s:                                                   # 濃さにむらがあり、濃い一部だけに当てはまっている。見えている端から端までを言い、誤差を広く取る
+        far, sd = shown, float(np.hypot(sd, min((shown - far) / 2, .15 * shown)))
+    out["length"] = [far, sd]
     return out
 
 
@@ -627,12 +634,12 @@ def _say(v, e, n=3):
 class Sizes:
     """compare の答えの一つずつに "size" を足す。B：調べる絵、R：明るさとずれを合わせた後の差（どれも 高さ×幅×色）"""
 
-    def __init__(self, first, B, R, sig, use, numbers, spacing, place_error=0., through=False):
-        """first：明るさは合わせ、なだらかなずれは直していない基準。直すと、動いた物を少し追いかけてしまうので、物の動きと形はこちらで測る"""
+    def __init__(self, first, B, R, sig, use, numbers, spacing, place_error=0., through=False, loose=False):
+        """first：明るさは合わせ、なだらかなずれは直していない基準。直すと、動いた物を少し追いかけてしまうので、物の動きと形はこちらで測る。loose：基準が別の物どうしの平均で、同じ物の前の姿ではない"""
         self.A, self.B, self.R, self.sig, self.use, self.numbers = first, B, R, sig, use, numbers
         self.px = float(np.sqrt(spacing[0] * spacing[1])) if spacing else None
         self.square = bool(spacing) and abs(spacing[0] / spacing[1] - 1) < .005             # 縦横の間隔が違う絵では、長さは向きによって変わるので、mm では面積だけを言う
-        self.place_error, self.kit, self.through = place_error, {}, through
+        self.place_error, self.kit, self.through, self.loose = place_error, {}, through, loose
         self.calm = use & (cv2.dilate((numbers > 0).astype(np.uint8), np.ones((9, 9), np.uint8)) == 0)
         self.able = self.calm.sum() >= 400
 
@@ -680,7 +687,7 @@ class Sizes:
         mates = [q for q in (c["no"], c.get("to"), c.get("came_from")) if q]
         pair = (c["no"], c["to"]) if "to" in c else (c["came_from"], c["no"]) if "came_from" in c else None
         got = apart(a, r, *(self.numbers == k for k in pair), noise, self.use, blurs[1]) if pair else None
-        got = got or whole(a, b, np.isin(self.numbers, mates), noise, self.use, blurs[1])
+        got = got or ({} if self.loose else whole(a, b, np.isin(self.numbers, mates), noise, self.use, blurs[1]))
         if "move" in got:
             out = {"move": [[round(v, 3) for v in got["move"]], round(float(np.hypot(np.hypot(*got["move_error"]) / np.sqrt(2), self.place_error)), 3)]}
             return {**out, **{k: _say(*got[k]) for k in ("area_change", "area_before") if k in got}}

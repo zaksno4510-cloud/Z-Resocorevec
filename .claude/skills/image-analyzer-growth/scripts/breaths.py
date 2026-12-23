@@ -188,6 +188,12 @@ def _one(job):
 def run(folder: Path, zreso: Path, out, jobs: int) -> None:
     with ProcessPoolExecutor(jobs) as ex:
         rows = list(ex.map(_one, [(str(folder), str(zreso.resolve()), r) for r in json.loads((folder / "truth.json").read_text(encoding="utf-8"))["rows"]]))
+    tell(rows)
+    if out:
+        out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def tell(rows) -> None:
     for name, ok in [(f"呼吸 {d:g} mm", lambda r, d=d: r["deep"] == d) for d in DEEP] + [(f, lambda r, f=f: r["field"] == f) for f in KINDS] + [("全部", lambda r: True)]:
         g = [r for r in rows if ok(r)]
         p = [(q, h) for r in g for q, h in zip(r["truth"], r["hits"])]
@@ -200,8 +206,6 @@ def run(folder: Path, zreso: Path, out, jobs: int) -> None:
         e = np.float64([(v["change"][0] - t) / max(t, 1) for t, _, v in vol])
         inside = np.mean([abs(v["change"][0] - t) <= 2 * v["change"][1] for t, _, v in vol])
         print(f"増えた体積 {len(vol)} 個：間違い 中央 {np.median(np.abs(e)):.1%}・90% {np.quantile(np.abs(e), .9):.1%}　かたより {np.median(e):+.1%}　±2倍に入る {inside:.0%}")
-    if out:
-        out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

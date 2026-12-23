@@ -47,6 +47,7 @@ GOODS = (2, 3, 4, 5, 6, 8, 12, 16), (3.16, 2.13, 1.73, 1.54, 1.4, 1.25, 1.08, 1.
 WANDER, FAR = 2, 8       # px：良品どうしで、部品の置き場所が動く分と、別の物どうし（人と人）で動く分
 APART = 4.               # px：別の物どうし（人と人・右と左）で、なだらかなずれを直した後にも残る、縁の場所の違い
 ROUND_ONE = "丸い影"      # 正常な人たちの範囲から外れた、丸い影（差ではなく、形の強さで見つけた物）の名前
+OUTSIDE = "範囲の外"      # 別の物どうし（別の人たち・一本ずつ違う溶接）の台帳と比べた時の名前。前の絵ではないので、「増えた」「消えた」とは言えない
 
 
 class CompareError(ValueError):
@@ -320,17 +321,25 @@ def _ends(ref: Picture, test: Picture, laid, ma, shape) -> tuple[np.ndarray, np.
     return np.atleast_3d(AL.lay(a.astype(np.float32), np.zeros(ma.shape, bool), laid, shape)[0]), b
 
 
+def _solid(m) -> np.ndarray:
+    """まとまって振り切れた所（まわり 7 × 7 px の 7 割より多くが振り切れた所と、その縁）。値が端に近い所で、雑音がたまたま端に付いただけの画素は、数えない"""
+    core = cv2.blur(m.astype(np.float32), (7, 7)) > .7
+    return m & (cv2.dilate(core.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0).reshape(m.shape)
+
+
 def blown(ref: Picture, test: Picture, laid, ma, shape) -> np.ndarray:
-    """二枚とも同じ端に振り切れていて、本当の値がどちらも分からない所（高さ, 幅, 色）。明るさ合わせに入れると、倍が何割も狂う（振り切れた空気は、線の量が変わっても同じ値のまま）"""
+    """二枚とも同じ端に、まとまって振り切れていて、本当の値がどちらも分からない所（高さ, 幅, 色）。明るさ合わせに入れると、倍が何割も狂う（振り切れた空気は、線の量が変わっても同じ値のまま）"""
     a, b = _ends(ref, test, laid, ma, shape)
-    return ((a > .5) & (b > 0)) | ((a < -.5) & (b < 0))
+    return _solid(((a > .5) & (b > 0)) | ((a < -.5) & (b < 0)))
 
 
 def _bounded(r, a, b) -> np.ndarray:
     """差 r のうち、振り切れだけで説明できる分を 0 に。振り切れた値は「それ以上」「それ以下」としか分からない：
-    基準が上に振り切れていれば、今の方が明るいのは当たり前。暗い時だけが違い。今が上に振り切れていれば、明るい時だけが違い"""
-    r = np.where((a > .02) | (b < 0), np.minimum(r, 0), r)
-    return np.where((a < -.02) | (b > 0), np.maximum(r, 0), r)
+    基準が上に振り切れていれば、今の方が明るいのは当たり前。暗い時だけが違い。今が上に振り切れていれば、明るい時だけが違い。
+    まとまって振り切れた所と、その縁だけ。雑音がところどころ端に付いただけの所で片方の向きを消すと、残った向きへ平均がかたより、違いに見える"""
+    near = cv2.dilate(_solid((np.abs(a) > .5) | (b != 0)).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    r = np.where(near & ((a > .02) | (b < 0)), np.minimum(r, 0), r)
+    return np.where(near & ((a < -.02) | (b > 0)), np.maximum(r, 0), r)
 
 
 def _for_bend(a, b, ma, mb, laid, ref, test, rules):
@@ -396,6 +405,7 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     see = ~(gone | mb | leave)
     if rules.focus and see.sum() >= 400 and (laid.M.shape != (2, 3) or laid.bend is not None or not np.array_equal(laid.M, np.eye(2, 3))):
         s0, s1 = FO.differ(A, b, see)
+        s1 = 0. if rules.loose and ref.count > 1 else s1      # 別の物どうしの平均は、形の違いの分だけ必ずぼやける。今の絵が細かいのは、撮り方の違いではない
         if max(s0, s1) > 0:
             A, b = (FO.soften(A, gone, s0) if s0 else A), (FO.soften(b, mb, s1) if s1 else b)
             base["focus"] = {"was_px": round(s0, 2), "now_px": round(s1, 2)}
@@ -434,21 +444,22 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         A0 = np.where(gone, np.median(A[..., c][see]), A[..., c])
         fit, told = _match_light(A0, b0[..., c], use, ref.count, max(_least(ref, test, A0), coarse)) if rules.light == "fit" else (A0, None)
         light.append(told)
-        r = np.where(use, b0[..., c] - fit, 0)
+        r = raw = np.where(use, b0[..., c] - fit, 0)
         firm = use
-        if ends is not None:
-            r = _bounded(r, *(e[..., c] for e in ends)).astype(np.float32)
-            q = use & (np.abs(ends[0][..., c]) < .02) & (ends[1][..., c] == 0)            # 振り切れた所の差は 0 が並ぶ。雑音を測るのに使わない
+        if ends is not None:                                  # 雑音は、振り切れの分を 0 に直す前の差で測る。まとまって振り切れた所には、ゆれが写らないので使わない
+            lift, now = (e[..., c] for e in ends)
+            r = _bounded(raw, lift, now).astype(np.float32)
+            q = use & ~_solid((np.abs(lift) > .5) | (now != 0))
             firm = q if q.sum() >= 400 else use
         level, steep = cv2.GaussianBlur((fit + np.where(use, b0[..., c], fit)) / 2, (0, 0), 1.), _steep(fit)      # 明るさは二枚の平均で。片方だけで見ると、その絵の雑音に引かれる
         floor = max(_least(ref, test, fit), coarse)
-        sigma, k = _noise(r, level, steep, firm, floor)
+        sigma, k = _noise(raw, level, steep, firm, floor)
         # 別の物どうし（人と人・右と左）では、形の違いそのものが、くり返しやむらに見える。引くと、本当の違いまで減る
         habit = None if rules.loose else HB.find(r / sigma, use, _threshold(rules.false_per_picture, int(use.sum()), C))
         if habit:                                             # くせを引き、残りの雑音で物差しを作り直す
             lines[..., c] = np.where(use, habit.lines * sigma, 0)
-            r, was = np.where(use, r - lines[..., c], 0), sigma
-            sigma, k = _noise(r, level, steep, firm, floor)
+            r, raw, was = np.where(use, r - lines[..., c], 0), np.where(use, raw - lines[..., c], 0), sigma
+            sigma, k = _noise(raw, level, steep, firm, floor)
             habits.append((habit, float(np.median((was / sigma)[use]))))
         R[..., c], sig[..., c], tilt[..., c] = r, sigma, k * steep if shaky is None else np.maximum(k * steep, np.maximum(shaky[..., c], 0))
     base["light"] = light if rules.light == "fit" else None
@@ -649,13 +660,14 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     if not ref.loose or laid.strip:                           # 同じ設計の物・帯：平均の良品との差で、形も大きさも測れる。差で見つけた物と、同じ列に並べる
         rows, maybe, shapes = *_mix(rows, maybe, shapes, R, K, bool(laid.strip)), []
     base["limit"] = _limits(sig, use, unit, K, test, [v for v, _ in habits])
-    out = _places(rows, A, first, b0, R, sig, see, test, numbers)
-    sizes = Z0.Sizes(first - lines, b0 - lines, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0., rules.through)
+    out = _places(rows, A, first, b0, R, sig, see, test, numbers, ref.loose)
+    sizes = Z0.Sizes(first - lines, b0 - lines, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0., rules.through, ref.loose)
     sizes.put(out)
     for r in out:                                             # 前にも今にも同じ所に物があるなら、新しい物・消えた物ではなく、形が変わった
         if r["kind"] in ("増えた", "消えた") and "move" in r.get("size", {}):
             r["kind"] = "形が変わった"
-    _moved(out, A, b0, numbers)
+    if not ref.loose:
+        _moved(out, A, b0, numbers)
     sizes.put([r for r in out if "move" in r])
     for r in out:
         if "to" in r or "came_from" in r:
@@ -678,8 +690,8 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         no = len(out) + len(guess) + 1
         marks[r["where"] & (marks == 0)] = no
         ys, xs = np.nonzero(r["where"])
-        guess.append({"no": no, "kind": _kind(r["where"], first, b0, see, busy), "at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": _box(r["where"]), "px": len(ys),
-                      "strength": r["strength"], **({"times_goods": round(r["beyond"], 1)} if "beyond" in r else {}), **({"times_near": round(r["near"], 1)} if r.get("near") else {}), "difference": round(float(r["diff"][0]), 4) if C == 1 else [round(float(v), 4) for v in r["diff"]],
+        guess.append({"no": no, "kind": OUTSIDE if ref.loose else _kind(r["where"], first, b0, see, busy), "at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": _box(r["where"]), "px": len(ys),
+                      "strength": r["strength"], **({"times_goods": round(r["beyond"], 1)} if "beyond" in r else {}), **({"times_near": round(r["near"], 1)} if r.get("near") else {}), **({"form": r["form"]} if "form" in r else {}), "difference": round(float(r["diff"][0]), 4) if C == 1 else [round(float(v), 4) for v in r["diff"]],
                       **_levels(r["where"], A, b0), **({"mm2": round(len(ys) * test.spacing[0] * test.spacing[1], 4)} if test.spacing else {})})
     for s in faint:
         guess.append(_shape_row(s, len(out) + len(guess) + 1, K, test.spacing))
@@ -709,15 +721,18 @@ def _mix(rows, maybe, shapes, R, K, strip) -> tuple[list, list]:
         backed = np.any([grow(s) for s in shapes if s["strength"] >= 1], 0) if any(s["strength"] >= 1 for s in shapes) else np.zeros(R.shape[:2], bool)
         rows, maybe = [r for r in rows if (backed & r["where"]).any()], maybe + [r for r in rows if not (backed & r["where"]).any()]
     for s in shapes:
-        near = grow(s)
-        if any((near & r["where"]).any() for r in rows):
+        near, form = grow(s), {"kind": s["shape"], "side": s["side"]}
+        same = [r for r in rows if (near & r["where"]).any()]
+        for r in same:                                        # 差でも形でも見つかった：形の名前（一番強い物）だけを足す
+            r.setdefault("form", form)
+        if same:
             continue
         same = [r for r in maybe if (near & r["where"]).any()]
         if s["strength"] < 1 and same:
             continue
         where = _tight(s, R[..., 0])
         x, y = (int(round(v)) for v in s["at"])
-        row = {"where": where, "strength": round(s["strength"] * K, 2), "rank": s["strength"], "diff": np.median(R[where], 0) if where.sum() > 4 else R[where].mean(0), "at": (y, x), "near": s["times_people"]}
+        row = {"where": where, "strength": round(s["strength"] * K, 2), "rank": s["strength"], "diff": np.median(R[where], 0) if where.sum() > 4 else R[where].mean(0), "at": (y, x), "near": s["times_people"], "form": form}
         if s["strength"] >= 1:
             maybe = [r for r in maybe if not any(r is q for q in same)]
             rows = rows + [row]
@@ -997,8 +1012,8 @@ def _eased(mask, bend) -> list:
     return out
 
 
-def _places(rows, A, first, B, R, sig, see, test, numbers) -> list:
-    """取り出した所を、くっついた物どうしまとめ、種類と大きさを付ける。"""
+def _places(rows, A, first, B, R, sig, see, test, numbers, loose=False) -> list:
+    """取り出した所を、くっついた物どうしまとめ、種類と大きさを付ける。loose：別の物どうしの台帳と比べた時"""
     h, w = see.shape
     lay = np.zeros((h, w), np.uint8)
     for r in rows:
@@ -1015,7 +1030,7 @@ def _places(rows, A, first, B, R, sig, see, test, numbers) -> list:
         numbers[m] = no
         lead = max(g, key=lambda r: r.get("rank", r["strength"]))
         d = lead["diff"]
-        kind = _kind(m, first, B, see, lay)
+        kind = OUTSIDE if loose else _kind(m, first, B, see, lay)
         cy, cx = float(ys.mean()), float(xs.mean())
         row = {"no": no, "kind": kind, "at": [round(cx, 1), round(cy, 1)], "box": [x0, y0, x1 - x0, y1 - y0], "px": int(m.sum()), "strength": lead["strength"],
                "difference": round(float(d[0]), 4) if len(d) == 1 else [round(float(v), 4) for v in d]}
@@ -1023,6 +1038,8 @@ def _places(rows, A, first, B, R, sig, see, test, numbers) -> list:
             row["times_goods"] = round(max(r["beyond"] for r in g if "beyond" in r), 1)
         if any(r.get("near") for r in g):
             row["times_near"] = round(max(r.get("near") or 0 for r in g), 1)
+        if any("form" in r for r in g):
+            row["form"] = max((r for r in g if "form" in r), key=lambda r: r.get("rank", r["strength"]))["form"]
         row.update(_levels(m, A, B))
         if test.spacing:
             row["mm2"] = round(int(m.sum()) * test.spacing[0] * test.spacing[1], 4)

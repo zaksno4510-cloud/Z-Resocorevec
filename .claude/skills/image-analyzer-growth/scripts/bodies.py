@@ -157,27 +157,32 @@ def _one(job):
     except Exception as e:
         got = {"verdict": "比べられない", "why": f"落ちた {type(e).__name__}: {e}", "changes": []}
     hits, extra = [None] * len(r["truth"]), []
-    for c in got["changes"]:
-        on = {k for x, y, w, h in [c["box"], *([c["mirror"]["box"]] if "mirror" in c else [])] for k, t0 in enumerate(r["truth"])
-              if x - NEAR <= t0["at"][0] <= x + w + NEAR and y - NEAR <= t0["at"][1] <= y + h + NEAR and w * h <= 25 * t0["size"] ** 2}          # 左右の比べは、組のどちらかに入っていれば当たり
-        for k in on:
-            hits[k] = max(hits[k] or [0, 0], [c["strength"], c.get("times_goods") or 0])
-        if not on:
-            extra.append([*c["box"], c["strength"], c.get("times_goods")])
+    for sure, many in ((1, got["changes"]), (0, got.get("maybe", []))):
+        for c in many:
+            on = {k for x, y, w, h in [c["box"], *([c["mirror"]["box"]] if "mirror" in c else [])] for k, t0 in enumerate(r["truth"])
+                  if x - NEAR <= t0["at"][0] <= x + w + NEAR and y - NEAR <= t0["at"][1] <= y + h + NEAR and w * h <= 25 * t0["size"] ** 2}          # 左右の比べは、組のどちらかに入っていれば当たり
+            for k in on:
+                hits[k] = max(hits[k] or [0, 0, 0], [sure, c["strength"], c.get("times_goods") or 0])
+            if not on:
+                extra.append([sure, *c["box"], c["strength"], c.get("times_goods"), c["kind"]])
     return {"no": r["no"], "truth": r["truth"], "hits": hits, "extra": extra, "error": got.get("why") if got["verdict"] == "比べられない" else None, "place": got.get("place"), "axis": got.get("axis"), "seconds": round(time.perf_counter() - t, 1)}
+
+
+def tell(how, rows):
+    """確か（候補も入れて）/ 影の数"""
+    flaws, text = [(t, h) for r in rows for t, h in zip(r["truth"], r["hits"])], []
+    for name, ok in (("しこり 弱い（〜8）", lambda t: t["kind"] == "しこり" and t["peak"] < 8), ("しこり 強い（8〜）", lambda t: t["kind"] == "しこり" and t["peak"] >= 8), ("もや", lambda t: t["kind"] == "もや")):
+        g = [h for t, h in flaws if ok(t)]
+        text.append(f"{name} {sum(bool(h and h[0]) for h in g)}({sum(h is not None for h in g)})/{len(g)}")
+    extra = lambda q: f"{np.mean([sum(e[0] for e in r['extra']) for r in q]):.2f}({np.mean([len(r['extra']) for r in q]):.2f})" if q else "―"                        # noqa: E731
+    print(f"{how}：{'　'.join(text)}　余計/枚 影あり {extra([r for r in rows if r['truth']])}・影なし {extra([r for r in rows if not r['truth']])}　"
+          f"比べられない {sum(bool(r['error']) for r in rows)}　{np.median([r['seconds'] for r in rows]):.0f} 秒/枚", {r["error"] for r in rows if r["error"]} or "")
 
 
 def run(folder, zreso, how, out, jobs):
     with ProcessPoolExecutor(jobs) as ex:
         rows = list(ex.map(_one, [(str(folder), str(zreso.resolve()), r, how) for r in json.loads((folder / "truth.json").read_text(encoding="utf-8"))["rows"]]))
-    flaws = [(t, h) for r in rows for t, h in zip(r["truth"], r["hits"])]
-    clean = [r for r in rows if not r["truth"]]
-    text = []
-    for name, ok in (("しこり 弱い（〜8）", lambda t: t["kind"] == "しこり" and t["peak"] < 8), ("しこり 強い（8〜）", lambda t: t["kind"] == "しこり" and t["peak"] >= 8), ("もや", lambda t: t["kind"] == "もや")):
-        g = [h for t, h in flaws if ok(t)]
-        text.append(f"{name} {sum(h is not None for h in g)}/{len(g)}")
-    print(f"{how}：{'　'.join(text)}　余計/枚 影あり {np.mean([len(r['extra']) for r in rows if r['truth']]):.2f}・影なし {np.mean([len(r['extra']) for r in clean]):.2f}　"
-          f"比べられない {sum(bool(r['error']) for r in rows)}　{np.median([r['seconds'] for r in rows]):.0f} 秒/枚", {r["error"] for r in rows if r["error"]} or "")
+    tell(how, rows)
     if out:
         out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
 

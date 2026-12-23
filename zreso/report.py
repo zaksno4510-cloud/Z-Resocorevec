@@ -9,7 +9,7 @@ import numpy as np
 from .size import tell
 
 RED, BLUE, YELLOW, PURPLE, GREEN, ORANGE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (90, 170, 40), (20, 125, 250), (150, 140, 110), (120, 190, 205)          # 青緑赤
-MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE, "左右で違う": GREEN, "丸い影": ORANGE}
+MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE, "左右で違う": GREEN, "丸い影": ORANGE, "範囲の外": ORANGE}
 
 
 def save(path, picture) -> None:
@@ -216,6 +216,9 @@ def _round(v, e, sign="") -> str:
     return f"{sign if v > 0 else ''}{v:.{n}f}" + (f" ± {e:.{n}f}" if e else "")
 
 
+FORM = {"線": "、細長い所", "丸": "、丸い所", "かたまり": "所"}
+
+
 def tell_goods(c: dict, unit: str = "") -> list:
     """正常な絵の範囲・左右の組・丸い影の、(見出し, 文) の並び"""
     out = []
@@ -227,6 +230,8 @@ def tell_goods(c: dict, unit: str = "") -> list:
         out.append(("まわりより", f"値が{s['side']}{s['kind']}い影。直径のめやす {s['diameter_px']:g} px" + (f"（{s['diameter_mm']:g} mm）" if "diameter_mm" in s else "")))
         if s.get("times_people"):
             out.append(("正常な人の、その近くで一番強い所の", f"{s['times_people']:g} 倍"))
+    if "form" in c:
+        out.append(("まわりより", f"値が{c['form']['side']}{FORM[c['form']['kind']]}"))
     if "times_goods" in c:
         out.append(("正常な絵どうしの違いの、一番大きい所の", f"{c['times_goods']:g} 倍"))
     if "times_near" in c:

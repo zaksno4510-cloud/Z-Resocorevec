@@ -50,7 +50,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}dt{color:va
 </aside>
 <script>
 const D=/*DATA*/null;
-const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),[W,H]=D.size,N=D.slices.length,cache={},NAMES={new:'新しく出た・増えた',gone:'消えた・減った',shape:'場所や形が変わった',tone:'濃さや色が変わった',side:'左右で違う',round:'正常の範囲に無い丸い影',eased:'ずれを直したら合った所',usual:'ふだんの揺れの範囲',blind:'比べていない所'};
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),[W,H]=D.size,N=D.slices.length,cache={},NAMES={new:'新しく出た・増えた',gone:'消えた・減った',shape:'場所や形が変わった',tone:'濃さや色が変わった',side:'左右で違う',round:'正常（良品）の範囲の外',eased:'ずれを直したら合った所',usual:'ふだんの揺れの範囲',blind:'比べていない所'};
 let pic={},sl=0,lk=0,thick=178,show='now',pick=null,on={new:1,gone:1,shape:1,tone:1,side:1,round:1,eased:1,usual:0,blind:1},view=null,ids=null,over=document.createElement('canvas');over.width=W;over.height=H;
 const css=k=>k==='blind'?'repeating-linear-gradient(45deg,#969696 0 2px,transparent 2px 5px)':`rgb(${D.colours[k]})`;
 const weakest=Math.min(1,...D.rows.map(r=>r.ratio)),sense=$('sense');
