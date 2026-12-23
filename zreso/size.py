@@ -22,6 +22,7 @@ BENDS = .03                              # 線の曲がり方の普通の大き�
 TURN = 1.                                # 道を 7.5 度曲げる時の減点
 VAGUE = .08                              # ぼけの強さのあいまいさ（割合）
 MANY = 60                                # 一つに 0.1〜0.4 秒かかるので、測るのはここまで
+CLEAR = .3               # 横切り 1 本の合計の雑音が、線の濃さのこの割合より小さければ「はっきりした線」
 CLEAR_LINE = .2                          # 線の幅は、これより粗い答えなら言わない（弱い線は、たどった道のぶれで太く見えやすい）
 CLEAR = .4                               # 誤差が答えのこの割合を超えたら、幅は「これ以下」とだけ言う
 
@@ -339,7 +340,8 @@ def line(D, m, noise: Noise, use, blur) -> dict | None:
     full = float(np.median((cross(p, 3)[2] * window).sum(1)))
     if full <= 0:
         return None
-    p = _road(np.where(ok, d, 0), on, p, window, t, full, max(rough_run / full, .15))
+    if rough_run > CLEAR * full:                                                        # はっきりした線は、背骨がもう道の上にある。全体から選び直すのは、弱い線だけ
+        p = _road(np.where(ok, d, 0), on, p, window, t, full, max(rough_run / full, .15))
     shake = 0.
     for _ in range(6):                                                                 # 横切りの重心と「線は急に曲がらない」を両方満たす道へ、寄せる
         n, _, P = cross(p, 3)

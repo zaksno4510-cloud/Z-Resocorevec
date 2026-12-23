@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL
+from . import align as AL, tilt as TL
 from .compare import CompareError, Rules, _for_bend, _match_light, _prepare
 from .read import Picture, ReadError
 
@@ -24,6 +24,8 @@ FEW = 5                      # これより少ないと、場所ごとの揺れ�
 def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.ndarray, AL.Laid] | None:
     """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方)。見えない所は NaN。位置を合わせられなければ None"""
     laid = AL.align(v, aim, m, off)
+    if rules.tilt:
+        laid = TL.tilt(v, aim, m, off, laid)
     if laid.how == "確かめられない":
         return None
     if rules.bend:
@@ -35,7 +37,7 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.
     return np.where(m[..., None], np.nan, v).astype(np.float32), laid
 
 
-def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Picture:
+def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True) -> Picture:
     """戻り値は、compare の基準にそのまま渡せる絵。spread に揺れ、count に枚数が入る。"""
     if len(pictures) < 2:
         raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
@@ -51,13 +53,14 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Pic
     stack = []
     for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
         if k:
-            got = onto(v, m, aim, off, pictures[k], pictures[0], Rules(light=light, bend=bend))
+            got = onto(v, m, aim, off, pictures[k], pictures[0], Rules(light=light, bend=bend, tilt=tilt))
             if got is None:
                 raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
             stack.append(got[0])
         else:
             stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
-    aim, spread, count, odd = _sum_up(np.stack(stack))
+    stack = np.stack(stack)
+    aim, spread, count, odd = _sum_up(stack)
     off = count < max(2, len(raw) // 2)
     aim = np.where(off[..., None], 0, aim)
     for k, o in enumerate(odd):
@@ -72,6 +75,8 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True) -> Pic
     out = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=next((p.unit for p in pictures if p.unit), None), spacing=first.spacing, missing=off if off.any() else None,
                   colours=first.colours, inverted=first.inverted, name=f"正常 {len(raw)} 枚", notes=notes)
     out.spread, out.count = np.where(off[..., None], 0, spread).astype(np.float32), len(raw)
+    out.goods = np.nan_to_num(stack - aim, nan=0.).astype(np.float32) * (len(raw) / (len(raw) - 1))        # 自分も真ん中に入っている分、外れは小さく出る。その分を戻す
+    out.goods[:, off] = 0
     return out
 
 
@@ -95,7 +100,8 @@ def _sum_up(S: np.ndarray):
 
 def save(p: Picture, path) -> None:
     with open(path, "wb") as f:
-        np.savez_compressed(f, kind="zreso-normal-1", mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
+        most = 0. if p.goods is None else float(np.abs(p.goods).max())
+        np.savez_compressed(f, kind="zreso-normal-1", goods=np.zeros(0, np.int16) if p.goods is None else np.int16(np.rint(p.goods * (32000 / (most + 1e-30)))), most=most, mean=p.stored, spread=p.spread, count=p.count, missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
                             spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
 
 
@@ -109,6 +115,8 @@ def load(path) -> Picture:
             p = Picture(z["mean"], unit=str(z["unit"]) or None, spacing=tuple(z["spacing"].tolist()) or None, missing=miss if miss.any() else None, colours=str(z["colours"]),
                         inverted=bool(z["inverted"]), name=path.name, notes=[str(n) for n in z["notes"]])
             p.spread, p.count = z["spread"], int(z["count"])
+            if "goods" in z.files and z["goods"].size:       # 前の版で作った台帳には無い
+                p.goods = z["goods"].astype(np.float32) * (float(z["most"]) / 32000)
             return p
     except (OSError, ValueError, KeyError, EOFError) as error:
         raise ReadError(f"{path.name}：正常の台帳として読めません") from error

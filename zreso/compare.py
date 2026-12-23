@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from . import align as AL, habit as HB, size as Z0, tilt as TL, waver as WV
+from . import align as AL, focus as FO, habit as HB, size as Z0, tilt as TL, waver as WV
 from .read import Picture
 
 ROUND = (.7, 1.4, 2.8, 5.6, 11.2)        # px：丸い窓の広さ（標準偏差）
@@ -41,6 +41,8 @@ SLIP = .76                               # 縁の違いの、これだけ以上�
 LITTLE = .7                              # 重なりがこれより少ない時も
 WIDE = .35                               # 見える所のこれだけ以上が違えば、同じ物の前後とは言わない
 TELL = (3., 8., 20.)                     # px：見つけられる弱さを言う、丸い傷の直径
+GOODS = 2.               # 良品どうしの違いの、いちばん大きい物のこの倍までは、良品の範囲
+WANDER = 2               # px：良品どうしで、部品の置き場所が動く分
 
 
 class CompareError(ValueError):
@@ -58,6 +60,7 @@ class Rules:
     least_px: int = 1                    # これより小さい所は数えない
     bend: bool = True                    # 呼吸や置き方による、広い範囲のなだらかなずれを直す（直した量は答えに書く）
     tilt: bool = True                    # 斜めから撮った分（パース）を直す。平らな面の絵で効く（何度傾いていたかは答えに書く）
+    focus: bool = True                   # 二枚の細かさ（ぼけ方）が違う時、細かい方を粗い方にそろえる
     waver: bool = True                   # 縁が絵の全体で 1〜2 px ゆれている時、その範囲の動きを、違いでなく「ふだんの揺れ」（灰）とみなす
     clip: bool = True                    # いちばん上・下の値は「振り切れて分からない」とみなす。塗った色そのものの絵では False
     turned: bool = True                  # そのままで比べられない時は、大きく回した位置も試す
@@ -356,6 +359,11 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
     A, gone = AL.lay(a, ma, laid, mb.shape)
     A = A if A.ndim == 3 else A[..., None]
     see = ~(gone | mb | leave)
+    if rules.focus and see.sum() >= 400 and (laid.M.shape != (2, 3) or laid.bend is not None or not np.array_equal(laid.M, np.eye(2, 3))):
+        s0, s1 = FO.differ(A, b, see)
+        if max(s0, s1) > 0:
+            A, b = (FO.soften(A, gone, s0) if s0 else A), (FO.soften(b, mb, s1) if s1 else b)
+            base["focus"] = {"was_px": round(s0, 2), "now_px": round(s1, 2)}
     base["place"], base["seen"] = laid.told, round(float(see.mean()), 4)
     if see.sum() < 400:
         return cannot("重なる所が、ほとんどありません", place_matters=True)
@@ -580,6 +588,18 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
         rows, maybe = ([r for r in q if not any(r is s for s in left)] for q in (rows, maybe))
         if left:
             base["slips"] = len(left)
+    if ref.goods is not None:                                 # 良品どうしでも、これくらいは違う、という範囲の中なら、違いと数えず灰色で見せる
+        lay = lambda g: np.dstack([_change(v, light[c]) for c, v in enumerate(np.moveaxis(AL.lay(g, ma, laid, mb.shape)[0].reshape(h, w, C), -1, 0))])          # noqa: E731
+        goods = np.stack([lay(g) for g in ref.goods])
+        for r in rows + maybe:
+            r["beyond"] = _beyond(r["where"], R, goods)
+        left = [r for r in rows + maybe if r["beyond"] < GOODS]
+        for r in left:
+            usual |= r["where"]
+        rows, maybe = ([r for r in q if not any(r is s for s in left)] for q in (rows, maybe))
+        base["within_goods"] = len(left)
+        if left:
+            base["notes"].append(f"良品 {len(goods)} 枚の中でも、同じ所が同じくらい違う {len(left)} か所は、違いと数えず灰色で見せた")
     base["limit"] = _limits(sig, use, unit, K, test, [v for v, _ in habits])
     out = _places(rows, A, first, b0, R, sig, see, test, numbers)
     sizes = Z0.Sizes(first - lines, b0 - lines, R, sig, use, numbers, test.spacing, laid.error if laid and np.isfinite(laid.error) else 0.)
@@ -652,6 +672,23 @@ def _slip(m, Z, slope, slack, worn, use) -> bool:
         if now > (1 - SLIP) * was:
             return False
     return True
+
+
+def _beyond(m, R, goods) -> float:
+    """違う所 m の差が、良品どうしの違いの範囲から、どれだけ外れているか。1 なら、いちばん大きく外れた良品と同じ。良品の部品の置き場所も少しずれるので、まわり WANDER px の中で見る"""
+    ys, xs = np.nonzero(m)
+    d = np.median(R[ys, xs], 0) if len(ys) > 4 else R[ys, xs].mean(0)
+    way = np.float32(d / (np.linalg.norm(d) + 1e-30))
+    if len(ys) > 2000:
+        ys, xs = (v[:: len(ys) // 2000 + 1] for v in (ys, xs))
+    here = float((R[ys, xs] @ way).mean())
+    y0, y1, x0, x1 = max(0, ys.min() - WANDER), ys.max() + WANDER + 1, max(0, xs.min() - WANDER), xs.max() + WANDER + 1
+    part = goods[:, y0:y1, x0:x1] @ way
+    ys, xs, tall, wide = ys - y0, xs - x0, part.shape[1] - 1, part.shape[2] - 1
+    at = lambda dy, dx: part[:, np.clip(ys + dy, 0, tall), np.clip(xs + dx, 0, wide)].mean(1)                              # noqa: E731
+    mid = float(at(0, 0).mean())                              # 良品でも、いつも同じだけ違う所（正常な左右の差など）は、その分を引いて見る
+    most = max(float(np.abs(at(dy, dx) - mid).max()) for dy in range(-WANDER, WANDER + 1) for dx in range(-WANDER, WANDER + 1))
+    return abs(here - mid) / (most + 1e-30)
 
 
 def _box(m) -> list:
@@ -849,6 +886,8 @@ def _places(rows, A, first, B, R, sig, see, test, numbers) -> list:
         cy, cx = float(ys.mean()), float(xs.mean())
         row = {"no": no, "kind": kind, "at": [round(cx, 1), round(cy, 1)], "box": [x0, y0, x1 - x0, y1 - y0], "px": int(m.sum()), "strength": lead["strength"],
                "difference": round(float(d[0]), 4) if len(d) == 1 else [round(float(v), 4) for v in d]}
+        if "beyond" in lead:
+            row["times_goods"] = round(max(r["beyond"] for r in g), 1)
         row.update(_levels(m, A, B))
         if test.spacing:
             row["mm2"] = round(int(m.sum()) * test.spacing[0] * test.spacing[1], 4)

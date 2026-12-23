@@ -62,3 +62,28 @@ def test_from_the_command(tmp_path, capsys):
     assert main(["compare", str(tmp_path / "正常.npz"), str(tmp_path / "今.tif"), "-o", str(tmp_path / "答え")]) == 1
     page = (tmp_path / "答え/見る画面.html").read_text(encoding="utf-8")
     assert "/*DATA*/null" not in page and "正常 5 枚を覚えました" in capsys.readouterr().out
+
+
+def test_what_good_ones_also_do_is_not_told():
+    """良品どうしでも毎回違う所（光り方）は、良品の範囲。そこより大きい違いと、毎回同じ所の違いは、言う"""
+    r = np.random.default_rng(5)
+    base = np.full((260, 260), 100., np.float32)
+    for x, y, w, h in ((20, 20, 60, 40), (120, 30, 80, 30), (40, 150, 50, 70), (150, 140, 70, 60)):
+        cv2.rectangle(base, (x, y), (x + w, y + h), 150., -1)
+    base = cv2.GaussianBlur(base, (0, 0), 1.)
+
+    def lit(seed, glint, flaw=0.):
+        q = np.random.default_rng(seed)
+        v = base + q.normal(0, 2, base.shape)
+        v += glint * np.exp(-((np.indices(base.shape) - np.reshape((180, 185), (2, 1, 1))) ** 2).sum(0) / 40)
+        v[70:78, 60:90] += flaw
+        return Picture(np.uint8(np.clip(v, 0, 255)), limits=(0, 255))
+    good = build([lit(k, g) for k, g in enumerate((-22, 14, 25, -9, 20, -25, 3, 17))])
+    assert good.goods.shape == (8, 260, 260, 1)
+    here = lambda got, x, y: [c for c in got["changes"] if abs(c["at"][0] - x) < 12 and abs(c["at"][1] - y) < 12]              # noqa: E731
+    same = compare(good, lit(20, 28.))
+    assert not here(same, 185, 180)
+    more = compare(good, lit(21, 95.))
+    assert here(more, 185, 180) and here(more, 185, 180)[0]["times_goods"] > 2
+    flaw = compare(good, lit(22, 20., 15.))
+    assert here(flaw, 75, 74) and not here(flaw, 185, 180)

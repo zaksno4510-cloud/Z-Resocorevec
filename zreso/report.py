@@ -146,9 +146,14 @@ def say_changes(got: dict) -> str:
         out.append(f"位置：{p['how']}" + (f"（ずれ {', '.join(f'{v:g}' for v in p['shift_mm'])} mm・傾き {p['turn']:g} 度・誤差 {p['error_px']} px）" if p["how"] == "重ねた" else ""))
     elif p:
         out.append(f"位置：{p['how']}" + (f"（ずれ {p['shift'][0]:g}, {p['shift'][1]:g} px・回り {p['turn']:g} 度・大きさ {p['size']:g} 倍・誤差 {p['error_px']} px）" if p["how"] == "重ねた" else ""))
+        if "tilt_deg" in p:
+            out.append(f"撮った向き：前の絵と {p['tilt_deg']:g} 度違う（端で {p['tilt_px']:g} px 動く）。前の絵を、今の絵の向きに直してから比べた。平らな面では合うが、高さのある物の側面は、違いに見える事がある")
     if p and p.get("bend_px"):
         far = [e for e in got.get("eased", []) if e["px"] >= 30]
         out.append(f"なだらかなずれ（呼吸・置き方など）：最大 {p['bend_px']:g} px を直して比べた" + (f"。直したら合った所 {len(far)} か所は「ずれを直したら合った所」（薄い黄）として残してある" if far else ""))
+    if got.get("focus"):
+        f = got["focus"]
+        out.append(f"細かさ：{'前' if f['was_px'] else '今'}の絵の方が細かいので、{max(f.values()):g} px ぼかして、そろえてから比べた。粗い方に写っていない細かい違いは、分からない")
     if got.get("light"):
         out.append("明るさ：基準を " + "、".join(f"{t['times']:g} 倍・真ん中で {t['plus']:+g}{unit}" for t in got["light"]) + " に直して比べた")
     for c in got["changes"]:
