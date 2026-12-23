@@ -51,6 +51,13 @@ python scripts/bench.py motion 素材_動き --detector scripts/engine.py:motion
 
 `series` は、比べる相手の `series_first`（最初と今の二枚だけ）・`series_mean`（過去の平均と今）と並べて読む。相手に勝っていなければ、何枚も使う意味が無い。`motion` は誤差の小ささだけでなく、「動いていないのに」（動いたと言った割合）と「±2倍に入る」を見る。
 
+物が動く・太る・回るのと同時に、その上の所も変わる組（`tree`）。比べる相手の `compare` と並べて読む：
+
+```bash
+python scripts/nest.py make 素材_階層 --seed 1
+python scripts/nest.py run 素材_階層 <zreso のあるフォルダ> tree
+```
+
 揺れや位置のずれを直す変更では、余計が減った事だけで喜ばない。**一つの物だけが動いた・太った組でも必ず測る**。ずれの直しは、本物の変化も一緒に消しうる（実際に一度、4 px 動いた物を黙って消した）。
 
 大きさ・幅・長さ・動きの測り方を変えた時は、別の台で測る（1 回 90 秒ほど）：

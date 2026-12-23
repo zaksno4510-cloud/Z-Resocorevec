@@ -150,6 +150,8 @@ def main(argv=None) -> int:
     def load(path):
         if a.what == "compare" and str(path).lower().endswith(".npz"):
             return N.load(path)
+        if a.what in ("past", "motion", "tree") and Path(path).is_dir():
+            raise ReadError(f"{a.what} は平面の絵だけです。断面のフォルダどうしは compare で比べてください")
         if getattr(a, "solid", False) or Path(path).is_dir():
             v = read_volume(path, a.spacing)
             v.unit = a.unit or v.unit
@@ -207,7 +209,7 @@ def main(argv=None) -> int:
             got = E.tree(load(a.ref), test, rules(a.field), [load(p) for p in a.normal] if a.normal else None)
             print(R.say_tree(got))
             _out(a, "階層の答え", got, [("階層の図.png", R.tree_picture(got, test))])
-            return int(any(n["history"][0] not in ("同じ", E.NOT_LAID, E.UNCLEAR, E.LOST) for n in got["nodes"][1:]))
+            return int(any(n["history"][0] not in ("同じ", E.NOT_LAID, E.UNCLEAR) for n in got["nodes"][1:]))
         if a.what == "normal":
             got = N.build([load(p) for p in a.pictures])
             N.save(got, a.out)

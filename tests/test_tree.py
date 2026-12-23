@@ -109,3 +109,5 @@ def test_from_the_command(tmp_path, capsys):
     keys = {"id", "level", "parent", "was", "now", "share", "own", "usual", "history", "sure", "children"}
     assert all(keys <= set(n) for n in got["nodes"]) and (tmp_path / "out" / "階層の図.png").exists()      # どの階も同じ形
     assert main(["tree", str(tmp_path / "a.png"), str(tmp_path / "a.png")]) == 0
+    (tmp_path / "cut").mkdir()
+    assert main(["tree", str(tmp_path / "cut"), str(tmp_path / "cut")]) == 2 and "平面の絵だけ" in capsys.readouterr().err
