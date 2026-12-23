@@ -29,6 +29,8 @@ LINES = .01                              # 傷の無い絵 1 枚あたり、偶�
 ENDS = 8                                 # いちばん暗い段と明るい段を、さらに分ける数
 FADE = .05                               # 倍がこれより小さい答えは採らない。前の絵の物が何も写っていない事になり、「合わせた」とは言えない
 EVEN = 1.                                # px：明るさを合わせる時の、ならし
+TILES = 12                               # 明るさを合わせる時、見える所の一辺を、いくつの升目に分けて見るか
+NARROW = .15                             # 見える所のこれだけの広さだけが支える「照明の傾き」は、照明でなく、そこの物が変わったとみなす
 PLAIN = 5.                               # 雑音の何倍までを、雑音を測るのに使うか
 BINS = 24                                # 雑音を測る、明るさの段
 ENOUGH = 60000                           # 画素：ばらつきを測るのに使う数
@@ -189,18 +191,55 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
     free = [a for a in ways if a[0][0] > FADE * wide]
     ways = free + [settle(tukey(e, max(_mad(e), tiny)), k) for k, e in zip(tried, first) if k > FADE]
     s = max(min(_mad(even(a)) for a in ways), tiny)
-    best = min(range(len(ways)), key=lambda n: float(np.minimum((even(ways[n]) / s) ** 2, 9).sum()))
-    new, w, e = ways[best]
+    cost = lambda a: np.minimum((even(a) / s) ** 2, 9)                                                            # noqa: E731
+    best = min(range(len(ways)), key=lambda n: float(cost(ways[n]).sum()))
+    (new, w, e), shrunk = ways[best], best < len(free)        # shrunk：倍も一緒に合わせた答え。雑音の分だけ、倍が縮んでいる
+    # 場所で変わる明るさは、広い範囲が支える時だけ使う。大きな部品が一つ無くなると、そこだけに合う「照明の傾き」を作って、違いを消してしまう
+    side = max(8, int(np.sqrt(see.sum()) / TILES))
+    tile = np.unique(at // ref.shape[1] // side * ref.shape[1] + at % ref.shape[1] // side, return_inverse=True)[1]
+    px, every = np.bincount(tile), np.arange(9)
+
+    def broad(a, b):
+        """a が b より良くなった所のうち、いちばん良くなった NARROW の広さを除いても、まだ a の方が良いか"""
+        more = np.bincount(tile, cost(b) - cost(a))
+        order = np.argsort(-more / px)
+        return more[order][np.cumsum(px[order]) > NARROW * len(at)].sum() > 0
+
+    def refit(w, use, tiles):
+        """倍・足し・場所の傾きのうち、use の分だけを合わせる。tiles：升目の真ん中の値が大きく外れた所は、升目ごと外す（広く一様に変わった所は、画素で見ると裾に紛れる）"""
+        P, b = X[:, use], None
+        for _ in range(30):
+            A = P * w[:, None]
+            q = np.linalg.solve(A.T @ P + keep[:len(use), :len(use)], A.T @ T)
+            e = T - P @ q
+            w = tukey(e, max(_mad(e), tiny))
+            if tiles:
+                m = ndimage.median(e, tile, np.arange(len(px)))
+                w = w * tukey(m, max(_mad(m), tiny))[tile]
+            if b is not None and np.abs(q - b).max() < 1e-4 * (np.abs(q).max() + 1e-12):
+                break
+            b = q
+        return np.bincount(use, q, 9), w, e
+    q = T - new[0] * X[:, 0]                                  # 倍はそのままで、場所の傾きだけを消した答え
+    level = float(np.median(q[w > 0])) if (w > 0).any() else float(np.median(q))
+    same = np.array([new[0], 0, 0, level, 0, 0, 0, 0, 0]), tukey(q - level, max(_mad(q - level), tiny)), q - level
+    lead = min((a for a in (same, refit(w, every[[0, 3]], False)) if a[0][0] > FADE * wide), key=lambda a: float(cost(a).sum()))
+    slant = refit(lead[1], every, True)
+    if slant[0][0] > FADE * wide and broad(slant, lead):
+        lead = slant
+    if not broad(ways[best], lead):
+        (new, w, e), shrunk = lead, lead is not same or shrunk
     # 雑音の乗った値どうしで線を引くと、倍がいつも小さく出て、暗い所・明るい所に偽の差が残る。基準の側の雑音の分を差し引く
     e = T - X @ new
     mean = (w * R).sum() / w.sum()
     spread, noise = (w * (R - mean) ** 2).sum() / w.sum(), (w * e * e).sum() / w.sum()
     g = float(new[0]) / wide
     share = 1 - noise / (g * g + count) / max(spread, 1e-30) if g > 0 else 1.
-    if .3 < share < 1 and best < len(free):                   # 倍を先に決めた答えは、縮んでいない
+    if .3 < share < 1 and shrunk:                             # 倍を先に決めた答えは、縮んでいない
         new[:3] /= share
-        Q = X[:, 3:] * w[:, None]
-        new[3:] = np.linalg.solve(Q.T @ X[:, 3:] + 1e-6 * len(T) * np.eye(6), Q.T @ (T - X[:, :3] @ new[:3]))
+        k = np.flatnonzero(new[3:]) + 3
+        Q = X[:, k] * w[:, None]
+        new[k] = np.linalg.solve(Q.T @ X[:, k] + 1e-6 * len(T) * np.eye(len(k)), Q.T @ (T - X[:, :3] @ new[:3]))
     gain, plus = np.tensordot(new[:3], mul, 1) / wide, np.tensordot(new[3:], add, 1)
     out = (gain * (ref - mid) + plus).astype(np.float32)
     g = float(np.median(gain[see]))
@@ -657,7 +696,7 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         base["within_goods"] = len(left)
         if left:
             base["notes"].append(f"良品 {len(goods)} 枚の中でも、同じ所が同じくらい違う {len(left)} か所は、違いと数えず灰色で見せた")
-    shapes = _shapes(ref, goods, b0 - R, b0, use, laid, base) if ref.goods is not None and C == 1 else []
+    shapes = _shapes(ref, goods, b0 - R, b0, use, laid, rules, base) if ref.goods is not None and C == 1 else []
     if not ref.loose or laid.strip:                           # 同じ設計の物・帯：平均の良品との差で、形も大きさも測れる。差で見つけた物と、同じ列に並べる
         rows, maybe, shapes = *_mix(rows, maybe, shapes, R, K, bool(laid.strip)), []
     base["limit"] = _limits(sig, use, unit, K, test, [v for v, _ in habits])
@@ -702,11 +741,12 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
             "_": {"ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased & (marks == 0), "bend": laid.bend, "diff": R, "laid": laid, "base": ma.shape}}
 
 
-def _shapes(ref, goods, fit, now, use, laid, base) -> list:
+def _shapes(ref, goods, fit, now, use, laid, rules, base) -> list:
     """正常（良品）の範囲から外れた形。人と人では丸い影だけ、同じ設計の物と帯では線も"""
     n = len(goods)
     people = ref.loose and not laid.strip
-    got = SH.beyond(now[..., 0], fit[..., 0] + goods[..., 0] * ((n - 1) / n), ~use, ("丸",) if people else ("丸", "線"), along=laid.strip)      # goods は、平均に自分が入っている分だけ大きくしてある。元の濃さに戻す
+    rate = {} if ref.loose or laid.strip else {"sure": rules.false_per_picture, "maybe": rules.maybe_per_picture}          # 一つずつ違う物では、偶然の数をここまで減らすと何も見えない。shapes の決まりのまま
+    got = SH.beyond(now[..., 0], fit[..., 0] + goods[..., 0] * ((n - 1) / n), ~use, ("丸",) if people else ("丸", "線"), along=laid.strip, **rate)      # goods は、平均に自分が入っている分だけ大きくしてある。元の濃さに戻す
     if got is None:
         base["notes"].append(f"{'正常な人' if people else '良品'}の絵が {n} 枚しか無いので、丸い影{'' if people else 'や細い線'}が、正常の範囲から外れているかは見ていない（{SH.FEW} 枚から。8 枚以上がおすすめ）")
         return []

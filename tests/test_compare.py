@@ -4,7 +4,7 @@ import pytest
 
 from make import balls
 from zreso.cli import rules
-from zreso.compare import Rules, compare
+from zreso.compare import Rules, _match_light, compare
 from zreso.read import Picture
 
 RNG = np.random.default_rng
@@ -393,3 +393,25 @@ def test_holes_are_told_and_not_called_same():
     got = compare(a, Picture(hidden))
     assert not got["changes"] and got["seen"] < .99
     assert compare(a, Picture(np.full((300, 300), np.nan, np.float32)))["verdict"] == "比べられない"
+
+
+@pytest.mark.parametrize("slant, most", ((0., 5.), (.12, 18.)))
+def test_big_part_gone_at_the_end_is_not_taken_for_light(slant, most):
+    """端にある大きな部品が無くなると、そこだけに合う「照明の傾き」を作って、違いを消していた。本物の照明の傾きは、そのまま合わせる"""
+    r, h, w = np.random.default_rng(8), 170, 420
+    was = np.full((h, w), 90., np.float32)
+    now = was.copy()
+    for _ in range(110):                                      # 部品：同じ設計でも、一つずつ濃さが少し違う
+        x, y, a, b, t = r.integers(0, w - 40), r.integers(0, h - 20), r.integers(6, 50), r.integers(6, 30), r.uniform(40, 220)
+        was[y:y + b, x:x + a], now[y:y + b, x:x + a] = t, t + 9 * r.standard_t(3)
+    was, now = (cv2.GaussianBlur(v, (0, 0), .9) for v in (was, now))
+    now += cv2.GaussianBlur(np.float32(r.normal(0, 1, (h, w))), (0, 0), 3) * 54
+    part = np.zeros((h, w), np.float32)
+    part[60:125, 330:416] = 1
+    far = np.maximum(part, cv2.GaussianBlur(part, (0, 0), 9))
+    was, now = was * (1 - far) + 30 * far, now * (1 - far) + 100 * far            # 黒い部品が無くなり、下の地が見えた
+    y, x = np.mgrid[-1:1:h * 1j, -1:1:w * 1j]
+    lit = lambda v: v * (1 + slant * (.6 * x + .8 * y)) + slant * 80 * (.8 * x - .6 * y) + 3                   # noqa: E731
+    fit, _ = _match_light(np.float32(was + r.normal(0, .8, was.shape)), np.float32(lit(now) + r.normal(0, 2.5, now.shape)), np.ones((h, w), bool), 12, 1.)
+    wrong = np.abs(fit - lit(was))
+    assert np.median(wrong[part > 0]) < most and np.percentile(wrong[part == 0], 95) < 10

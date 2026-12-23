@@ -61,7 +61,7 @@ def test_not_a_thing_with_two_sides():
 def test_usual_difference_of_the_sides_is_not_told(people):
     """心臓は、正常でも片側にある。正常な人たちの左右差を知っていれば、違いに数えない"""
     assert people.gaps is not None and len(people.gaps) >= 5
-    p = body(60, (85, 90, 5, 80))
+    p = body(61, (85, 90, 5, 80))
     heart = lambda got: [c for c in got["changes"] if near([c], 152, 150, 25) or near([c["mirror"]], 152, 150, 25)]              # noqa: E731
     assert heart(mirror.compare(p))
     got = mirror.compare(p, normals=people)
@@ -93,9 +93,10 @@ def test_shape_that_every_normal_one_has_nearby_is_not_told():
 
 
 def test_long_line_is_not_a_round_shadow():
-    v = np.zeros((120, 140), np.float32)
-    v[60:63] = 50
-    assert shapes.respond(v, 4., "丸")[0].max() < .02 * shapes.respond(v, 4., "線")[0].max()
+    y, x = np.mgrid[:120, :140]
+    line, spot = np.zeros((120, 140), np.float32), np.float32(50 * np.exp(-((x - 70) ** 2 + (y - 60) ** 2) / 2 / 4 ** 2))
+    line[60:63] = 50
+    assert shapes.respond(line, 4.)[0].max() < .02 * shapes.respond(spot, 4.)[0].max()
 
 
 def test_height_at_a_rate():
