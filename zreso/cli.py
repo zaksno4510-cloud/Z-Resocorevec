@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, compare as C, ledger as L, motion as M, normal as N, past as P, report as R, sheet as H, solid as S, view as V
+from . import __version__, compare as C, ledger as L, motion as M, normal as N, past as P, report as R, sheet as H, solid as S, tree as E, view as V
 from .read import ReadError, read
 from .volume import Volume, read as read_volume
 
@@ -126,13 +126,18 @@ def main(argv=None) -> int:
     m.add_argument("test", help="今の絵")
     m.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
     m.add_argument("--still", help="動かない所（基準点）の枠 x,y,幅,高さ（今の絵の画素）")
+    e = sub.add_parser("tree", help="階層の番号：物の動き・太り・回りを差し引いて、その物の上の変化を見る")
+    e.add_argument("ref", help="前の絵")
+    e.add_argument("test", help="今の絵")
+    e.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
+    e.add_argument("--normal", nargs="+", help="変わっていないと分かっている絵（3 枚以上）。物ごとの、いつもの範囲を作る")
     t = sub.add_parser("things", help="一枚（一つの立体）の中の物に番号を付けて測る")
     t.add_argument("ref")
     f = sub.add_parser("follow", help="古い順に並べて、同じ物を追う（変化の台帳）")
     f.add_argument("pictures", nargs="+")
-    for q in (c, u, m, t, f):
+    for q in (c, u, m, e, t, f):
         q.add_argument("-o", "--out", type=Path, help="答え（JSON）と図を入れるフォルダ")
-    for q in (c, u, m, t, f, n):
+    for q in (c, u, m, e, t, f, n):
         q.add_argument("--spacing", type=float, help="画素の間隔 mm（ファイルに無い時）")
         q.add_argument("--unit", help="値の単位（ファイルに無い時）")
         q.add_argument("--page", type=int, help="何枚も入ったファイルの、何枚目か（0 から）")
@@ -197,6 +202,12 @@ def main(argv=None) -> int:
                               "stretch": None if not np.isfinite(got["stretch"][i, j]) else [round(float(got["stretch"][i, j]), 4), round(float(got["stretch_error"][i, j]), 4)]} for i, j in np.argwhere(got["known"])]
             _out(a, "動きの答え", keep, [("動きの地図.png", R.motion_picture(got, test))])
             return 1 if got["parts"] else 0
+        if a.what == "tree":
+            test = load(a.test)
+            got = E.tree(load(a.ref), test, rules(a.field), [load(p) for p in a.normal] if a.normal else None)
+            print(R.say_tree(got))
+            _out(a, "階層の答え", got, [("階層の図.png", R.tree_picture(got, test))])
+            return int(any(n["history"][0] not in ("同じ", E.NOT_LAID, E.UNCLEAR, E.LOST) for n in got["nodes"][1:]))
         if a.what == "normal":
             got = N.build([load(p) for p in a.pictures])
             N.save(got, a.out)

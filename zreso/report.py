@@ -370,3 +370,77 @@ def say_ledger(book: dict) -> str:
                     line += "　／最初からは " + "・".join(x["say_from_first"])
             out.append(line)
     return "\n".join(out + [f"注意：{n}" for n in book["notes"]])
+
+
+TREE = {"新しい": RED, "新しい所": RED, "濃くなった": RED, "広がった": RED, "消えた": BLUE, "薄くなった": BLUE, "縮んだ": BLUE, "分かれた": YELLOW, "くっついた": YELLOW}
+
+
+def say_tree(got: dict) -> str:
+    """階層を、上から順に文で。所の番地は、物の真ん中からの向き（右が 0 度、下が 90 度）と、縁までの何割か"""
+    nodes = {n["id"]: n for n in got["nodes"]}
+    top = nodes["台紙"]
+    out = [f"台紙：位置は{top['own']['how']}。物 {len(top['children'])} 個"]
+    pm = lambda v, u="": f"{v[0]:+g} ± {v[1]:g}{u}"                                                      # noqa: E731
+
+    def tell(n, deep):
+        pad = "  " * deep
+        at = n["now"]["at"] if n["now"] else n.get("mapped") or n["was"]["at"]
+        line = f"{pad}{n['level']} {n['id']}　({at[0]:g}, {at[1]:g})　{'・'.join(n['history'])}"
+        if "from" in n:
+            line += f"（元は 物 {n['from']}）"
+        if "into" in n:
+            line += f"（物 {n['into']} へ）"
+        if n["share"]:
+            line += f"　番地：{n['share']['way']:g} 度・縁まで {10 * n['share']['out']:.1f} 割"
+        if n.get("change") and n["history"] != ["同じ"]:
+            line += f"　濃さの差 {pm(n['change'])}"
+        if n.get("grown") and any(q in n["history"][0] for q in ("広がった", "縮んだ")):
+            line += f"　広さ {pm(n['grown'], ' %')}"
+        out.append(line)
+        o = n["own"]
+        if o:
+            turn = pm(o["turn"], " 度") if o["turn"][0] is not None else "分からない"
+            out.append(f"{pad}  動き 右へ {pm(o['move'][0])}・下へ {pm(o['move'][1])} px　大きさ {pm(o['scale'], ' %')}　回り {turn}　濃さ {pm(o['tone'])}")
+        if n.get("within"):
+            out.append(f"{pad}  いつもの範囲の中：{'・'.join(n['within'])}")
+        same = 0
+        for k in n["children"]:
+            if nodes[k]["history"] == ["同じ"]:
+                same += 1
+            else:
+                tell(nodes[k], deep + 1)
+        if same:
+            out.append(f"{pad}  ほかに、変わっていない所 {same} か所")
+    for k in top["children"]:
+        tell(nodes[k], 0)
+    skipped = sum(n["level"] == "物" and not n["own"] for n in got["nodes"])
+    out.append(f"物の外と、上を見ていない物（{skipped} 個）の変化は、compare で見る。何の変化かは、人が決める")
+    return "\n".join(out)
+
+
+def tree_picture(got: dict, test) -> np.ndarray:
+    """左：今の絵に、物の形と番号。右：物ごとに動き・大きさ・回りを差し引いて残った違い（赤：増えた　青：減った）"""
+    v = np.nan_to_num(test.values, nan=0.)
+    big = max(1, round(900 / max(v.shape[:2])))
+    grow = lambda q: np.repeat(np.repeat(q, big, 0), big, 1)                                           # noqa: E731
+    left = grow(look(v, inverted=test.inverted))
+    right = (.5 * left + 110).astype(np.uint8)
+    s = got.get("noise") or 1.
+    for q in got["_"]["sheets"]:
+        z = grow(np.clip(q["D"] / (6 * s), -1, 1))[..., None]
+        m = grow(q["m"])
+        right[m] = np.where(z > 0, 255 - z * (255 - np.float32(RED)), 255 + z * (255 - np.float32(BLUE)))[m].astype(np.uint8)
+        for img in (left, right):
+            cv2.drawContours(img, cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], -1, (170, 150, 60), 1, cv2.LINE_AA)
+    for n in got["nodes"][1:]:
+        at = [int(c * big) for c in (n["now"] or {"at": n.get("mapped") or n["was"]["at"]})["at"]]
+        if n["level"] == "物":
+            for img in (left, right):
+                _number(img, n["id"], at[0] - 6, at[1] + 6, (30, 30, 30))
+        elif n["history"] not in (["同じ"], ["中が変わった"]):
+            r = int(big * (np.sqrt((n["now"] or n["was"])["size"][0] / np.pi) + 4))
+            colour = TREE.get(n["history"][0].split("・")[0], PURPLE)
+            for img in (left, right):
+                cv2.circle(img, at, r, colour, 2, cv2.LINE_AA)
+                _number(img, n["id"], at[0] + r + 2, at[1] + 5, colour)
+    return np.hstack([left, np.full((left.shape[0], 6, 3), 255, np.uint8), right])
