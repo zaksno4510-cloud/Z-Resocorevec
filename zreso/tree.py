@@ -256,7 +256,8 @@ def _usual(got, calm) -> None:
         n["within"] = [q for q in said if q != "同じ" and q not in out]            # 変わったが、いつもの範囲の中。消さずに書く
 
 
-def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
+def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
+    """下ごしらえ：二枚の位置と明るさをそろえ、物を切り出し、番号の順に並べ、前と今で対応させる"""
     rules = rules or C.Rules()
     (a, ma), (b, mb) = C._prepare(ref), C._prepare(test)
     a, b = a.mean(-1), b.mean(-1)
@@ -279,9 +280,15 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
             g["r"] = _measure(v, g, s, test.spacing)
             g["r"]["edge"] |= bool((g["m"] & rim).any())
         _nest(found)
-    nodes = [{"id": "台紙", "level": "台紙", "parent": None, "was": None, "now": None, "share": None, "own": laid.told, "usual": None, "sure": None, "light": light, "history": ["重ねた" if laid.how == "重ねた" else laid.how], "children": []}]
     tops = [[g for g in found if g["parent"] is None or g["px"] >= SHEET and found[g["parent"]]["parent"] is None and found[g["parent"]]["px"] > .1 * use.sum()] for found in (old, now)]
     pairs = _pair(*tops)
+    return {"A": A, "B": B, "use": use, "laid": laid, "light": light, "noise": noise, "found": (old, now), "tops": tops, "pairs": pairs}
+
+
+def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
+    q = stage(ref, test, rules)
+    A, B, use, laid, light, noise, (old, now), tops, pairs = (q[k] for k in ("A", "B", "use", "laid", "light", "noise", "found", "tops", "pairs"))
+    nodes = [{"id": "台紙", "level": "台紙", "parent": None, "was": None, "now": None, "share": None, "own": laid.told, "usual": None, "sure": None, "light": light, "history": ["重ねた" if laid.how == "重ねた" else laid.how], "children": []}]
     back = {i: j for j, i in pairs.items()}
     left, sheets = [], []
     steep = np.hypot(cv2.Sobel(A, cv2.CV_32F, 1, 0, scale=1 / 8), cv2.Sobel(A, cv2.CV_32F, 0, 1, scale=1 / 8))
