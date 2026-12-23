@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from . import align as AL, habit as HB, size as Z0, waver as WV
+from . import align as AL, habit as HB, size as Z0, tilt as TL, waver as WV
 from .read import Picture
 
 ROUND = (.7, 1.4, 2.8, 5.6, 11.2)        # px：丸い窓の広さ（標準偏差）
@@ -57,6 +57,7 @@ class Rules:
     light: str = "fit"                   # fit：全体の明るさの違いを合わせる　keep：合わせない（値そのものに意味がある時）
     least_px: int = 1                    # これより小さい所は数えない
     bend: bool = True                    # 呼吸や置き方による、広い範囲のなだらかなずれを直す（直した量は答えに書く）
+    tilt: bool = True                    # 斜めから撮った分（パース）を直す。平らな面の絵で効く（何度傾いていたかは答えに書く）
     waver: bool = True                   # 縁が絵の全体で 1〜2 px ゆれている時、その範囲の動きを、違いでなく「ふだんの揺れ」（灰）とみなす
     clip: bool = True                    # いちばん上・下の値は「振り切れて分からない」とみなす。塗った色そのものの絵では False
     turned: bool = True                  # そのままで比べられない時は、大きく回した位置も試す
@@ -344,9 +345,12 @@ def _compare(ref, test, rules, leave, far, laid=None) -> dict:
     if leave.shape != mb.shape:
         raise CompareError("比べない範囲の大きさが、調べる絵と違います")
 
+    given = laid is not None
     laid = laid or AL.align(a, b, ma, mb | leave, far)
     if laid.how == "動かさない":
         base["notes"].append("同じ形がくり返す絵で、位置が一つに決まらない。動かさなくても一か所を除いて合うので、動かさずに比べた")
+    if rules.tilt and not given and laid.how != "動かさない":
+        laid = TL.tilt(a, b, ma, mb | leave, laid)
     if rules.bend:
         stiff, laid = laid, AL.bend(a, _for_bend(a, b, ma, mb | leave, laid, ref, test, rules), ma, mb | leave, laid)
     A, gone = AL.lay(a, ma, laid, mb.shape)

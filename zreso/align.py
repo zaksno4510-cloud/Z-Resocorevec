@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -42,17 +42,20 @@ LIKE = .35               # 重ねても形の似かたがこれより低けれ�
 
 @dataclass
 class Laid:
-    M: np.ndarray            # 調べる絵の場所 → 基準の絵の場所（2×3）
+    M: np.ndarray            # 調べる絵の場所 → 基準の絵の場所（2×3。斜めの分を直した時は 3×3）
     how: str                 # そのまま・重ねた・大きさだけ合わせた・確かめられない・動かさない（位置が一つに決まらない）
     error: float             # px：四隅の、位置の誤差（1 標準偏差）
     agree: float             # -1〜1：重ねた後の、形の似かた
     bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
     slack: np.ndarray | None = None     # 画素ごとの、ずれの直し残りとみなす上限 px（何枚かをまとめた時だけ、外から渡す）
+    lean: dict | None = None            # 斜めの分を直した時の、絵の真ん中でのずれ・回り・大きさと、傾き
 
     @property
     def told(self) -> dict:
         a, b = self.M[0, 0], self.M[1, 0]
         far = {} if self.bend is None else {"bend_px": round(float(np.hypot(self.bend[..., 0], self.bend[..., 1]).max()), 2)}
+        if self.lean is not None:
+            return {**far, "how": self.how, **self.lean, "error_px": round(float(self.error), 3), "agree": round(self.agree, 3)}
         return {**far, "how": self.how, "shift": [round(float(v), 3) for v in self.M[:, 2]], "size": round(float(np.hypot(a, b)), 5), "turn": round(float(np.degrees(np.arctan2(b, a))), 4),
                 "error_px": None if not np.isfinite(self.error) else round(float(self.error), 3), "agree": round(self.agree, 3)}
 
@@ -371,12 +374,12 @@ def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.nd
     h, w = size
     if laid.bend is None and laid.M.shape == (2, 3) and np.array_equal(laid.M, np.eye(2, 3)) and v.shape[:2] == (h, w):
         return v, miss
-    k = float(np.hypot(laid.M[0, 0], laid.M[1, 0]))
+    k = float(np.hypot(laid.M[0, 0], laid.M[1, 0])) if laid.lean is None else laid.lean["size"]
     hole = miss.astype(np.float32)
     fill = np.where(miss[..., None] if v.ndim == 3 else miss, np.nanmedian(v) if not miss.all() else 0, v)
     if k > 1.3:                                              # 小さくなる時は、飛ばす画素が無いように先になます
         fill = cv2.GaussianBlur(fill, (0, 0), .5 * np.sqrt(k * k - 1))
-    if laid.bend is not None:
+    if laid.bend is not None or laid.lean is not None:
         u, v2 = where(laid, h, w)
         return (cv2.remap(fill, u, v2, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE),
                 cv2.remap(cv2.dilate(hole, np.ones((3, 3), np.uint8)), u, v2, cv2.INTER_LINEAR, borderValue=1.) > .01)
@@ -392,6 +395,9 @@ def where(laid: Laid, h: int, w: int):
     if laid.bend is not None:
         x, y = x + laid.bend[..., 0], y + laid.bend[..., 1]
     M = laid.M.astype(np.float32)
+    if laid.lean is not None:
+        k = M[2, 0] * x + M[2, 1] * y + M[2, 2]
+        return (M[0, 0] * x + M[0, 1] * y + M[0, 2]) / k, (M[1, 0] * x + M[1, 1] * y + M[1, 2]) / k
     return M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
 
 
@@ -442,7 +448,7 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     line = lambda k: sparse.diags([-1., 1.], [0, 1], shape=(k - 1, k))                    # noqa: E731
     stiff = sparse.vstack([sparse.kron(sparse.eye(ny), line(nx)), sparse.kron(line(ny), sparse.eye(nx))])
     d = np.zeros((n, 2))
-    now = Laid(laid.M, laid.how, laid.error, laid.agree, np.zeros((h, w, 2), np.float32))
+    now = replace(laid, bend=np.zeros((h, w, 2), np.float32))
     pick = np.ix_(ys.astype(int), xs.astype(int))
     
     trust, looked = np.ones(P.shape[0]), 0
