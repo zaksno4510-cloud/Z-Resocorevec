@@ -53,13 +53,13 @@ def _peaks(m, near) -> np.ndarray:
 
 
 def _merge(lists) -> np.ndarray:
-    """大きさの違う山（右, 下, 高さ, 大きさの番号, 向き, 種類, 半径）のうち、同じ物を指す物は、一番高い一つだけ残す"""
+    """大きさの違う山（右, 下, 高さ, 大きさの番号, 向き, 種類, 半径）のうち、同じ物を指す物は、一番高い一つだけ残す。はっきりした物のすぐまわりにできる、弱い裾も落とす"""
     if not lists:
         return np.zeros((0, 7))
     p = np.concatenate(lists)
     p, keep = p[np.argsort(-p[:, 2])], []
     for q in p:
-        if all((q[0] - k[0]) ** 2 + (q[1] - k[1]) ** 2 > max(8., q[6], k[6]) ** 2 for k in keep):
+        if all((q[0] - k[0]) ** 2 + (q[1] - k[1]) ** 2 > max(8., q[6], k[6] if q[2] > .5 * k[2] else 2.2 * k[6]) ** 2 for k in keep):
             keep.append(q)
     return np.array(keep) if keep else np.zeros((0, 7))
 
@@ -119,41 +119,45 @@ def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), su
     for x, y, high, i, side, t, _ in _merge(mine):
         if high < min(low, line):
             break
-        out.append(_describe(v, goods, off, x, y, high / line, every, int(side), kinds[int(t)], every[int(i)]))
+        out.append(_describe(v, goods, off, x, y, high / line, int(side), kinds[int(t)], every[int(i)]))
     told = {"people": n, "per_picture": sure, "maybe_per_picture": maybe, "sizes_px": [round(s, 1) for s in every], "_line": line, "_units": units}
     return out, told
 
 
-def _describe(v, goods, off, x, y, strength, every, side, kind, s) -> dict:
+def _describe(v, goods, off, x, y, strength, side, kind, s) -> dict:
     """その場所の、形の大きさ・広さ・まわりとの差・正常な絵の上限との比"""
     h, w = v.shape
-    r = int(np.ceil(5 * max(every[-1] if s > every[-1] / 1.5 else 1.6 * s, s))) + 4
-    cx, cy = int(round(x)), int(round(y))
-    y0, y1, x0, x1 = max(0, cy - r), min(h, cy + r + 1), max(0, cx - r), min(w, cx + r + 1)
-    a, here = v[y0:y1, x0:x1], (min(cy, h - 1) - y0, min(cx, w - 1) - x0)
-    around = [q for q in every if s / 1.7 < q < 1.7 * s] or [s]
-    maps = [respond(a, q, kind)[side] for q in around]
-    tall = [float(m[max(0, here[0] - 2):here[0] + 3, max(0, here[1] - 2):here[1] + 3].max()) for m in maps]
-    k = int(np.argmax(tall))
+    r = int(np.ceil(9 * s)) + 4
+    cx, cy = min(int(round(x)), w - 1), min(int(round(y)), h - 1)
+    part = np.s_[max(0, cy - r):cy + r + 1, max(0, cx - r):cx + r + 1]
+    a, here = v[part], (cy - part[0].start, cx - part[1].start)
+    mid = np.s_[max(0, here[0] - 2):here[0] + 3, max(0, here[1] - 2):here[1] + 3]
+    steps = np.arange(-3, 4) / 2                              # 大きさを細かく変えて、反応が一番強い所を、放物線で出す
+    maps = [respond(a, s * STEP ** q, kind)[side] for q in steps]
+    tall = np.float64([m[mid].max() for m in maps])
+    k = int(tall.argmax())
+    bend = tall[k - 1] + tall[k + 1] - 2 * tall[k] if 0 < k < len(tall) - 1 else 0.
+    best = s * STEP ** (steps[k] + (.25 * (tall[k - 1] - tall[k + 1]) / bend if bend < 0 else 0.))
     m = maps[k]
-    lab, _ = ndimage.label(m > .5 * m[here]) if m[here] > 0 else (np.zeros(m.shape, int), 0)
-    on = lab == lab[here] if lab[here] else np.zeros(m.shape, bool)
-    on[here] = True
+    spot = np.unravel_index(int(m[mid].argmax()), m[mid].shape)
+    spot = spot[0] + mid[0].start, spot[1] + mid[1].start
+    lab, _ = ndimage.label(m > .5 * m[spot])
+    on = lab == lab[spot]
     far = ndimage.distance_transform_edt(~on)
-    grown = far <= .55 * around[k]                                                         # 反応の山の半分は、丸い影そのものより少し狭い
-    ring = (far > 1.6 * around[k] + 1) & (far <= 2.8 * around[k] + 3) & ~off[y0:y1, x0:x1]
+    grown = far <= .55 * best                                                              # 反応の山の半分は、丸い影そのものより少し狭い
+    ring = (far > 1.6 * best + 1) & (far <= 2.8 * best + 3) & ~off[part]
     now = float(np.median(a[on]))
     was = float(np.median(a[ring])) if ring.any() else now
-    roam = int(round(ROAM[0] + ROAM[1] * around[k]))
-    pad = roam + int(4 * around[k])
-    gy, gx = slice(max(0, cy - pad), cy + pad + 1), slice(max(0, cx - pad), cx + pad + 1)
-    near = (slice(max(0, cy - roam) - gy.start, cy + roam + 1 - gy.start), slice(max(0, cx - roam) - gx.start, cx + roam + 1 - gx.start))
-    most = max(float(respond(g[gy, gx], around[k], kind)[side][near].max()) for g in goods)
+    roam = int(round(ROAM[0] + ROAM[1] * s))
+    pad = roam + int(4 * s)
+    wide = np.s_[max(0, cy - pad):cy + pad + 1, max(0, cx - pad):cx + pad + 1]
+    near = tuple(slice(max(0, c - roam) - q.start, c + roam + 1 - q.start) for c, q in zip((cy, cx), wide))
+    most = max(float(respond(g[wide], s, kind)[side][near].max()) for g in goods)
     where = np.zeros(v.shape, bool)
-    where[y0:y1, x0:x1] = grown
+    where[part] = grown
     where &= ~off
-    where[min(cy, h - 1), min(cx, w - 1)] = True
+    where[cy, cx] = True
     ys, xs = np.nonzero(where)
     return {"shape": kind, "side": "高い" if side == 0 else "低い", "at": [round(float(x), 1), round(float(y), 1)], "box": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1], "px": int(where.sum()),
-            "strength": round(float(strength), 2), "difference": round(now - was, 4), "was": round(was, 4), "now": round(now, 4), "diameter_px": round(ROUND * around[k], 1),
-            "times_people": round(tall[k] / most, 2) if most > 0 else None, "where": where}
+            "strength": round(float(strength), 2), "difference": round(now - was, 4), "was": round(was, 4), "now": round(now, 4), "diameter_px": round(ROUND * float(best), 1),
+            "times_people": round(float(tall[3]) / most, 2) if most > 0 else None, "where": where}

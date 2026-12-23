@@ -44,7 +44,7 @@ TELL = (3., 8., 20.)                     # px：見つけられる弱さを言�
 # 良品どうしの違いの、いちばん大きい物の何倍までを「良品の範囲」、何倍からを「確か」と言うか（その間は候補）。良品が少ないほど、いちばん大きい物も小さく出るので、倍を上げる。
 # 8 枚での 1.25 と 2 は、本物の基板写真（VisA、調整用の 32 枚）で決めた。ほかの枚数は、ふつうの散らばりなら同じ割合で偶然に越える倍（16 枚から先は、本物のすその重さを見て下げない）
 GOODS = (2, 3, 4, 5, 6, 8, 12, 16), (3.16, 2.13, 1.73, 1.54, 1.4, 1.25, 1.08, 1.), (8.55, 4.37, 3.22, 2.65, 2.33, 2., 1.66, 1.5)
-WANDER = 2               # px：良品どうしで、部品の置き場所が動く分
+WANDER, FAR = 2, 8       # px：良品どうしで、部品の置き場所が動く分と、別の物どうし（人と人）で動く分
 APART = 4.               # px：別の物どうし（人と人・右と左）で、なだらかなずれを直した後にも残る、縁の場所の違い
 ROUND_ONE = "丸い影"      # 正常な人たちの範囲から外れた、丸い影（差ではなく、形の強さで見つけた物）の名前
 
@@ -412,7 +412,8 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         level, steep = cv2.GaussianBlur((fit + np.where(use, b0[..., c], fit)) / 2, (0, 0), 1.), _steep(fit)      # 明るさは二枚の平均で。片方だけで見ると、その絵の雑音に引かれる
         floor = max(_least(ref, test, fit), coarse)
         sigma, k = _noise(r, level, steep, use, floor)
-        habit = HB.find(r / sigma, use, _threshold(rules.false_per_picture, int(use.sum()), C))
+        # 別の物どうし（人と人・右と左）では、形の違いそのものが、くり返しやむらに見える。引くと、本当の違いまで減る
+        habit = None if rules.loose else HB.find(r / sigma, use, _threshold(rules.false_per_picture, int(use.sum()), C))
         if habit:                                             # くせを引き、残りの雑音で物差しを作り直す
             lines[..., c] = np.where(use, habit.lines * sigma, 0)
             r, was = np.where(use, r - lines[..., c], 0), sigma
@@ -604,7 +605,7 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     if goods is not None:
         inside, sure = (float(np.interp(len(goods), GOODS[0], v)) for v in GOODS[1:])
         for r in rows + maybe:
-            r["beyond"] = _beyond(r["where"], R, goods)
+            r["beyond"] = _beyond(r["where"], R, goods, FAR if rules.loose else WANDER)
             r["rank"] = min(r["strength"] / K, r["beyond"] / sure)                       # 雑音に対しても、良品の違いに対しても、はっきりしている順
         left = [r for r in rows + maybe if r["beyond"] < inside]
         for r in left:
@@ -720,20 +721,21 @@ def _slip(m, Z, slope, slack, worn, use) -> bool:
     return True
 
 
-def _beyond(m, R, goods) -> float:
-    """違う所 m の差が、良品どうしの違いの範囲から、どれだけ外れているか。1 なら、いちばん大きく外れた良品と同じ。良品の部品の置き場所も少しずれるので、まわり WANDER px の中で見る"""
+def _beyond(m, R, goods, roam=WANDER) -> float:
+    """違う所 m の差が、良品どうしの違いの範囲から、どれだけ外れているか。1 なら、いちばん大きく外れた良品と同じ。良品の部品の置き場所も少しずれるので、まわり roam px の中で見る"""
     ys, xs = np.nonzero(m)
     d = np.median(R[ys, xs], 0) if len(ys) > 4 else R[ys, xs].mean(0)
     way = np.float32(d / (np.linalg.norm(d) + 1e-30))
     if len(ys) > 2000:
         ys, xs = (v[:: len(ys) // 2000 + 1] for v in (ys, xs))
     here = float((R[ys, xs] @ way).mean())
-    y0, y1, x0, x1 = max(0, ys.min() - WANDER), ys.max() + WANDER + 1, max(0, xs.min() - WANDER), xs.max() + WANDER + 1
+    y0, y1, x0, x1 = max(0, ys.min() - roam), ys.max() + roam + 1, max(0, xs.min() - roam), xs.max() + roam + 1
     part = goods[:, y0:y1, x0:x1] @ way
     ys, xs, tall, wide = ys - y0, xs - x0, part.shape[1] - 1, part.shape[2] - 1
     at = lambda dy, dx: part[:, np.clip(ys + dy, 0, tall), np.clip(xs + dx, 0, wide)].mean(1)                              # noqa: E731
     mid = float(at(0, 0).mean())                              # 良品でも、いつも同じだけ違う所（正常な左右の差など）は、その分を引いて見る
-    most = max(float(np.abs(at(dy, dx) - mid).max()) for dy in range(-WANDER, WANDER + 1) for dx in range(-WANDER, WANDER + 1))
+    steps = np.linspace(-roam, roam, min(2 * roam, 8) + 1).astype(int)
+    most = max(float(np.abs(at(dy, dx) - mid).max()) for dy in steps for dx in steps)
     return abs(here - mid) / (most + 1e-30)
 
 

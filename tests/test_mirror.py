@@ -86,7 +86,7 @@ def test_shape_that_every_normal_one_has_nearby_is_not_told():
     assert told["people"] == 8 and [c for c in got if c["strength"] >= 1][0]["at"] == pytest.approx([150, 120], abs=2)
     assert not [c for c in got if c["strength"] >= 1 and np.hypot(c["at"][0] - 60, c["at"][1] - 70) < 15]       # どの正常な絵にも、その近くにある
     c = got[0]
-    assert c["side"] == "高い" and c["times_people"] > 2 and abs(c["diameter_px"] / (2.83 * 5) - 1) < .35
+    assert c["side"] == "高い" and c["times_people"] > 2 and abs(c["diameter_px"] / (2.83 * 5) - 1) < .12
     assert shapes.beyond(goods[0], goods[1:4], off) is None                                 # 3 枚では、範囲を作らない
 
 
