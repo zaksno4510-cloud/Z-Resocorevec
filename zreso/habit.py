@@ -71,16 +71,17 @@ def _gain(P, keep):
 def _name(P, usual) -> str:
     more = np.maximum(P - usual, 0) * (P > FAR * usual)
     y, x = np.meshgrid(*(np.fft.fftfreq(TILE),) * 2, indexing="ij")
-    f = np.hypot(y, x)
-    all_ = more.sum()
-    thin = 1.6 / TILE
-    if more[np.abs(x) < thin].sum() > .7 * all_:
-        return "横しま"
-    if more[np.abs(y) < thin].sum() > .7 * all_:
-        return "たてしま"
+    f, thin = np.hypot(y, x), 1.6 / TILE
+    low = (np.abs(x) < thin) & (np.abs(y) < thin)                                         # 真ん中（どの向きにもゆるい分）は、しまの証拠にならない
+    for along, name in ((x, "横しま"), (y, "たてしま")):
+        share = more[(np.abs(along) < thin) & ~low].sum()
+        if share > .7 * more[~low].sum() and share > .1 * more.sum():
+            return name
     k = np.unravel_index(int(np.argmax(more)), more.shape)
     if f[k] < 3.1 / TILE:
         return "ゆるいむら"
+    if np.median(more[np.abs(f - f[k]) < 1 / TILE]) > .2 * more[k]:                       # くり返しなら、強さは周波数の点に集まる。輪に沿って広がっていれば、そろわない粒
+        return "ざらつき（粒のそろわない模様）"
     return f"約 {1 / f[k]:.1f} px ごとのくり返し"
 
 

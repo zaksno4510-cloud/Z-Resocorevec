@@ -25,7 +25,7 @@ FEW = 3                  # 正常な人の左右差は、これだけの人数�
 
 def flip(p: Picture) -> Picture:
     turn = lambda v: None if v is None else v[:, ::-1].copy()                              # noqa: E731
-    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, loose=False, count=1, name=f"{p.name}（左右を返した絵）", notes=[])
+    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, uneven=None, loose=False, count=1, name=f"{p.name}（左右を返した絵）", notes=[])
 
 
 def _axis(p: Picture, leave=None) -> AL.Laid:

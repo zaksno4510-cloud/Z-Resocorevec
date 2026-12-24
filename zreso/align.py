@@ -28,6 +28,7 @@ LOOSE = (16.,) * 4 + (8.,) * 4 + (4.,) * 4 + (2., 2., 1.)            # 別の物
 FREE = 2.5               # その時の、ありそうな伸び縮みと上限を、何倍まで許すか
 PLAIN = .5               # px：手がかりの少ない絵では、ずれがこれより大きい時だけ信じる
 FLAT = .33               # 1 px ならした雑音が作る傾きの 2 乗の、雑音の 2 乗に対する割合（二枚の差の雑音で数えて、二つの向きの合計）
+HALF, TOP = .5, 25.        # ずれを直して、そこの違いがこの割合まで減らなければ、ずれでなく変化。TOP：一つの画素を、雑音の 2 乗の何倍まで重く見るか
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
 LOST_LOOSE = 5.          # px：別の物どうしの時の、その上限。形が同じでない分だけ誤差は大きく出るが、この後で、なだらかに直す
@@ -36,6 +37,8 @@ LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描�
 SEEN = .9                # 重なりがこれより減る答えを選ぶ前に、動かさなくても一か所を除いて合うかを確かめる
 PARTS = 8                # 誤差を出す時に、絵を 8×8 の区画に分ける
 SLACK = .1               # px
+LIVELY = 10.             # W の変化（2 乗）が、雑音（2 乗）のこの倍より小さい所では、場所ごとの倍を信じない
+SHADE = 16               # 絵の長い辺のこの分の 1 より広い濃淡の違いは、照明のむらかもしれないので、ずれの手がかりにしない
 COARSE = 128             # px：いちばん小さい段
 PEAKS = 4                # 回りと大きさの候補の数
 NEAR = 20.               # 度：ふつうに探す回りの幅
@@ -53,6 +56,7 @@ class Laid:
     bend: np.ndarray | None = None      # ゆるやかなずれ：調べる絵の画素ごとの (右へ, 下へ) px。無ければ None
     slack: np.ndarray | None = None     # 画素ごとの、ずれの直し残りとみなす上限 px（何枚かをまとめた時だけ、外から渡す）
     lean: dict | None = None            # 斜めの分を直した時の、絵の真ん中でのずれ・回り・大きさと、傾き
+    vague: tuple | None = None          # (基準, 調べる絵) の、振り切れた所とその縁。露出で動いて見えるので、位置の手がかりにしなかった所。除くと手がかりが足りない絵では None
     strip: tuple | None = None          # 帯のような絵（溶接など）の、帯の向き（右, 下）。帯にそった向きのずれは決まらないので、動かしていない
 
     @property
@@ -65,8 +69,9 @@ class Laid:
                 "error_px": None if not np.isfinite(self.error) else round(float(self.error), 3), "agree": round(self.agree, 3)}
 
 
-def one_tone(v: np.ndarray, miss: np.ndarray, like: tuple | None = None) -> np.ndarray:
-    """位置合わせのための、1 色の絵。見えている値の幅を 0〜1 に。極端な点は切る。like：(絵, 見えない所)。明るさを合わせてあるもう一枚と、同じ物差しで"""
+def one_tone(v: np.ndarray, miss: np.ndarray, like: tuple | None = None, cut: bool = True) -> np.ndarray:
+    """位置合わせのための、1 色の絵。見えている値の幅を 0〜1 に。cut：極端な点は切る（大まかに探す時だけ。最後の詰めで切ると、深いくぼみや傷
+    という一番の手がかりを捨て、切り口の高さの違いが、縁のずれに化ける）。like：(絵, 見えない所)。明るさを合わせてあるもう一枚と、同じ物差しで"""
     g = v if v.ndim == 2 else v.mean(-1)
     g = np.where(miss, np.nan, g).astype(np.float64)
     if miss.all():
@@ -76,7 +81,8 @@ def one_tone(v: np.ndarray, miss: np.ndarray, like: tuple | None = None) -> np.n
         q = like[0] if like[0].ndim == 2 else like[0].mean(-1)
         lo2, hi2 = np.percentile(q[~like[1]], (.5, 99.5))
         lo, hi = min(lo, lo2), max(hi, hi2)
-    g = np.clip((g - lo) / max(hi - lo, 1e-12), 0, 1)
+    g = (g - lo) / max(hi - lo, 1e-12)
+    g = np.clip(g, 0, 1) if cut else g
     return np.where(miss, np.nanmedian(g), g).astype(np.float32)
 
 
@@ -176,7 +182,44 @@ def _across(g: np.ndarray, miss: np.ndarray) -> np.ndarray | None:
     return U[:, 1] if w[0] < STRIP * w[1] else None
 
 
+class _Even:
+    """照明のゆるいむら：絵の長い辺の 1/SHADE より広い所で見た、倍と足しの違い。近くの画素（重みつき）で q ≒ 倍 × W ＋ 足し を当てはめて引く。
+
+    二枚の照明のむらが違うと、縁の所の差が「ずれ」に化ける（むら 4 % で .1〜.5 px）。二枚を別々になますのではなく、差（と、差への効き方）から
+    引くので、変わった所（重みがほぼ 0）のまわりには、何も起きない。W の変化が雑音ほどしか無い所では、倍は動かさない"""
+
+    def __init__(self, see, W):
+        self.see, self.W, far = see, W, max(see.shape) / SHADE
+        self.cell = max(1., far / 4)
+        self.size = tuple(max(2, int(round(n / self.cell))) for n in see.shape[::-1])
+        self.soft = far / self.cell
+
+    def weigh(self, wt, s):
+        """wt：信じる重み　s：雑音"""
+        self.wt, W = wt, self.W
+        self.n = self._wide(wt) + 1e-6
+        self.mid = self._wide(wt * W) / self.n
+        self.much = np.maximum(self._wide(wt * W * W) / self.n - self.mid ** 2, 0) + LIVELY * s * s
+
+    def _wide(self, q):
+        full = np.zeros(self.see.shape, np.float32)
+        full[self.see] = q
+        return cv2.GaussianBlur(cv2.resize(full, self.size, interpolation=cv2.INTER_AREA), (0, 0), self.soft, borderType=cv2.BORDER_CONSTANT)
+
+    def __call__(self, q):
+        """q（見えている所の値）のうち、まわりの倍と足しで言える分"""
+        mean = self._wide(q * self.wt) / self.n
+        times = (self._wide(q * self.wt * self.W) / self.n - mean * self.mid) / self.much
+        full = lambda v: cv2.resize(v, self.see.shape[::-1], interpolation=cv2.INTER_LINEAR)[self.see]                       # noqa: E731
+        return full(mean - times * self.mid) + full(times) * self.W
+
+
 SHIFT = np.eye(4)[:, 2:]      # ずれだけを動かす
+
+
+def _duller(g):
+    """少しぼかした時の、値の動き（ぼかす量 1 px² あたり）。二枚の細かさが違うと、曲がった縁や、両側の色の違う線は、ずれて見える。"""
+    return 2 * (cv2.GaussianBlur(g, (0, 0), .5 ** .5) - g)
 
 
 def _light_along(W, T, w, t) -> tuple[np.ndarray, np.ndarray]:
@@ -186,14 +229,15 @@ def _light_along(W, T, w, t) -> tuple[np.ndarray, np.ndarray]:
     return q[0] + q[1] * t + q[2] * t * t, q[3] + q[4] * t + q[5] * t * t
 
 
-def _refine(ref, test, ok_ref, ok_test, p, turns=30, only=None, along=None):
-    """p = (a, b, tx, ty)：真ん中を原点に、x' = a x − b y + tx、y' = b x + a y + ty。only（4, 数）：動かしてよい向き。along（右, 下）：この向きに、明るさのむらがあってよい。
+def _refine(ref, test, ok_ref, ok_test, p, turns=30, only=None, along=None, fair=False):
+    """p = (a, b, tx, ty)：真ん中を原点に、x' = a x − b y + tx、y' = b x + a y + ty。only（4, 数）：動かしてよい向き。along（右, 下）：この向きに、明るさのむらがあってよい。fair：照明のゆるいむらを引いて詰める（最後の詰めだけ。始めから引くと、大きく外れた所から着けなくなる）。
     戻り値 (p, 共分散, 似かた, 残りを測る関数)"""
     h, w = test.shape
     c, d = np.float64([(w - 1) / 2, (h - 1) / 2]), np.float64([(ref.shape[1] - 1) / 2, (ref.shape[0] - 1) / 2])
     y, x = (v.astype(np.float32) for v in np.mgrid[:h, :w])
     x, y = x - np.float32(c[0]), y - np.float32(c[1])
     gx, gy = cv2.Sobel(ref, cv2.CV_32F, 1, 0, scale=1 / 8), cv2.Sobel(ref, cv2.CV_32F, 0, 1, scale=1 / 8)
+    dull = [_duller(g) for g in (ref, test)] if fair else None
     if along is not None:
         t = x * along[0] + y * along[1]
         t = t / np.abs(t).max()
@@ -218,11 +262,26 @@ def _refine(ref, test, ok_ref, ok_test, p, turns=30, only=None, along=None):
         wt = 1 / (1 + e * e / (9 * s * s + (3 * slack * k) ** 2 * (X * X + Y * Y))) ** 2       # 変わった所には、引っぱられない
         k, b = light(wt)
         e = T - k * W - b
-        J = np.stack([k * (X * xs + Y * ys), k * (-X * ys + Y * xs), k * X, k * Y, *((W, np.ones_like(W)) if along is None else (W, W * ts, W * ts * ts, np.ones_like(W), ts, ts * ts))], 1)
+        W0 = W
+        if fair and along is None:
+            even = _Even(see, W)
+            for _ in range(2):
+                even.weigh(wt, s)
+                e = e - even(e)
+                few = e[::max(1, len(e) // 20000)]
+                s = max(1.4826 * np.median(np.abs(few - np.median(few))), LEAST)
+                wt = 1 / (1 + e * e / (9 * s * s + (3 * slack * k) ** 2 * (X * X + Y * Y))) ** 2
+            even.weigh(wt, s)
+            X, Y, W = X - even(X), Y - even(Y), W - even(W)
+            e = e - even(e)
+        J = [k * (X * xs + Y * ys), k * (-X * ys + Y * xs), k * X, k * Y, *((W, np.ones_like(W)) if along is None else (W, W * ts, W * ts * ts, np.ones_like(W), ts, ts * ts))]
+        if fair:                                                                        # 細かさの違いも、いっしょに解く（ぼけの分を、ずれと読まない）
+            J.append(k * cv2.remap(dull[0], u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[see].astype(np.float64) + dull[1][see])      # 二枚の平均で。片方だけだと、その絵の雑音の分だけ、かたよる
+        J = np.stack(J, 1)
         A = (J * wt[:, None]).T @ J
         try:
             if only is None:
-                inv = np.linalg.inv(A + 1e-9 * np.trace(A) / 6 * np.eye(6) * np.float64([1, 1, 1, 1, 0, 0]))
+                inv = np.linalg.inv(A + 1e-9 * np.trace(A) / 6 * np.diag(np.float64([1, 1, 1, 1, 0, 0, 1][:len(A)])))
             else:
                 n, m = only.shape[1], len(A) - 4
                 free = np.zeros((4 + m, n + m))
@@ -240,7 +299,7 @@ def _refine(ref, test, ok_ref, ok_test, p, turns=30, only=None, along=None):
             cov = cov, (inv @ (pull.T @ pull) @ inv)[:4, :4]
         else:
             cov = cov, 0 * cov
-        like = W if along is None else k * W + b
+        like = W0 if along is None else k * W + b
         cw, ct = like - like.mean(), T - T.mean()
         agree = float((cw * ct).sum() / (np.sqrt((cw ** 2).sum() * (ct ** 2).sum()) + 1e-12))
         if slack == SLACK and np.abs(step[:2]).max() * far < .002 and np.abs(step[2:4]).max() < .002:
@@ -288,14 +347,25 @@ def _one_place(ra, tb, oa, ob, slid, full, s) -> bool:
     return gain - best[at] < .2 * gain
 
 
+def _corner(h, w) -> np.ndarray:
+    """四つの数 → 四隅の動き"""
+    return np.float64([[x, -y, 1, 0] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)] + [[y, x, 0, 1] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)])
+
+
+def _worst(cov, h, w) -> float:
+    """四隅の誤差（px）"""
+    c = _corner(h, w)
+    return max(float(np.sqrt(np.einsum("ij,jk,ik->i", c, q, c).max())) for q in cov)
+
+
 def _matrix(p, test_shape, ref_shape):
     A = np.float64([[p[0], -p[1]], [p[1], p[0]]])
     c, d = (np.float64([(s[1] - 1) / 2, (s[0] - 1) / 2]) for s in (test_shape, ref_shape))
     return np.column_stack([A, d + p[2:4] - A @ c])
 
 
-def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, far: bool = False, loose: bool = False) -> Laid:
-    """loose は、別の物どうし（人と人・右と左）の時。ふつうは、20 度・2 割の違いまでを探す。丸い物ばかりの絵は逆さでも似てしまうので、大きく回すのは far=True の時だけ。"""
+def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, far: bool = False, loose: bool = False, vague: tuple | None = None) -> Laid:
+    """vague は、二枚それぞれの、振り切れた所とその縁。最後の詰めでは、そこを見ない（露出が違うと、縁が動いて見える）。loose は、別の物どうし（人と人・右と左）の時。ふつうは、20 度・2 割の違いまでを探す。丸い物ばかりの絵は逆さでも似てしまうので、大きく回すのは far=True の時だけ。"""
     a, b = one_tone(ref, miss_ref), one_tone(test, miss_test)
     k = min(a.shape[1] / b.shape[1], a.shape[0] / b.shape[0])
     same = a.shape == b.shape
@@ -399,24 +469,36 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
             if stay[1] is not None and _one_place(ra, tb, oa, ob, (still,), None, max(sd, FINE)):
                 return Laid(np.eye(2, 3), "動かさない", 0., stay[2])
         p, cov, agree, _ = done[pick]
+        if not loose:                                                                     # ここからは、極端な点も切らずに見る（切り口が、縁のずれに化ける）。変わった点には、重みで引っぱられない
+            ra, tb = (cv2.GaussianBlur(_shrink(q, g.shape[::-1]) if g.shape != q.shape else q, (0, 0), 1.) for g, q in ((ra, one_tone(ref, miss_ref, cut=False)), (tb, one_tone(test, miss_test, cut=False))))
+        if not strip:                                                                     # 最後の詰め：照明のむらを引き、振り切れた所とその縁を見ない
+            only = SHIFT if pick == free < len(ways) else None
+        for blind in ([vague] if vague is not None else []) + ([] if strip else [None]):
+            clear = [_shrink((~m).astype(np.float32), g.shape[::-1]) if m.shape != g.shape else (~m).astype(np.float32) for m, g in zip(blind, (ra, tb))] if blind is not None else (oa, ob * 1.)
+            again = _refine(ra, tb, np.minimum(oa, clear[0]), ob & (clear[1] > .99), p, 15, rigid if strip else only, along if strip else None, not strip)
+            vague = blind
+            if again[1] is not None and _worst(again[1], *b.shape) < _worst(cov, *b.shape) + SLACK / 2:
+                p, cov, agree, _ = again
+                break
+        else:
+            vague = None
     else:
         p, cov, agree, _ = done[0]
     if cov is None:
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", np.inf, agree)
-    h, w = b.shape
-    corner = np.float64([[x, -y, 1, 0] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)] + [[y, x, 0, 1] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)])
-    error = max(float(np.sqrt(np.einsum("ij,jk,ik->i", corner, q, corner).max())) for q in cov)
-    moved = float(np.abs(corner @ (p - still)).max())
+    error = _worst(cov, *b.shape)
+    moved = float(np.abs(_corner(*b.shape) @ (p - still)).max())
     far_turn = abs(np.degrees(np.arctan2(p[1], p[0]))) > NEAR
     if error > (LOST_LOOSE if loose else LOST) or agree < (2 * LIKE if far_turn else LIKE):
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", error, agree)
     if same and moved < max(SURE * error, .03):
-        return Laid(np.eye(2, 3), "そのまま", error, agree, strip=strip)
-    return Laid(_matrix(p, b.shape, a.shape), "重ねた", error, agree, strip=strip)
+        return Laid(np.eye(2, 3), "そのまま", error, agree, vague=vague, strip=strip)
+    return Laid(_matrix(p, b.shape, a.shape), "重ねた", error, agree, vague=vague, strip=strip)
 
 
-def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.ndarray, np.ndarray]:
-    """(調べる絵の場所に置いた基準の値, 見えない所)。「そのまま」なら 1 画素も変えない。"""
+def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple, how: int = cv2.INTER_LANCZOS4) -> tuple[np.ndarray, np.ndarray]:
+    """(調べる絵の場所に置いた基準の値, 見えない所)。「そのまま」なら 1 画素も変えない。
+    how：画素の間の値の作り方。8 画素から作ると、4 画素（3 次）の半分以下の誤差で済み、置き直すだけで絵がくっきりする事も無い。はい・いいえの地図には、さざ波の出ない 3 次を使う"""
     h, w = size
     if laid.bend is None and laid.M.shape == (2, 3) and np.array_equal(laid.M, np.eye(2, 3)) and v.shape[:2] == (h, w):
         return v, miss
@@ -427,10 +509,9 @@ def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple) -> tuple[np.nd
         fill = cv2.GaussianBlur(fill, (0, 0), .5 * np.sqrt(k * k - 1))
     if laid.bend is not None or laid.lean is not None:
         u, v2 = where(laid, h, w)
-        return (cv2.remap(fill, u, v2, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE),
+        return (cv2.remap(fill, u, v2, how, borderMode=cv2.BORDER_REPLICATE),
                 cv2.remap(cv2.dilate(hole, np.ones((3, 3), np.uint8)), u, v2, cv2.INTER_LINEAR, borderValue=1.) > .01)
-    flags = cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP
-    out = cv2.warpAffine(fill, laid.M, (w, h), flags=flags, borderMode=cv2.BORDER_REPLICATE)
+    out = cv2.warpAffine(fill, laid.M, (w, h), flags=how | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
     gone = cv2.warpAffine(cv2.dilate(hole, np.ones((3, 3), np.uint8)), laid.M, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=1.) > .01
     return out, gone
 
@@ -484,9 +565,10 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     steps, free = (LOOSE, FREE) if loose else (BLURS, 1.)
     if laid.how == "確かめられない":
         return laid
-    a, b = one_tone(ref, miss_ref, (test, miss_test)), one_tone(test, miss_test, (ref, miss_ref))
+    a, b = one_tone(ref, miss_ref, (test, miss_test), loose), one_tone(test, miss_test, (ref, miss_ref), loose)
     h, w = b.shape
     softs = {q: cv2.GaussianBlur(b, (0, 0), q) for q in dict.fromkeys(steps)}
+    dull = {q: _duller(v) for q, v in softs.items()}
     skip = max(1, round(max(h, w) / 600))                                               # 大きい絵は、画素をとばして解く
     xs, ys = (np.arange(skip // 2, n, skip, dtype=np.float32) for n in (w, h))
     knot = KNOT * skip
@@ -497,18 +579,39 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     line = lambda k: sparse.diags([-1., 1.], [0, 1], shape=(k - 1, k))                    # noqa: E731
     stiff = sparse.vstack([sparse.kron(sparse.eye(ny), line(nx)), sparse.kron(line(ny), sparse.eye(nx))])
     d, kept = np.zeros((n, 2)), []
+    def blind(how, blur):
+        """手がかりにしない所：振り切れた所とその縁（ぼかすと、その分だけ外へにじむ）"""
+        if laid.vague is None:
+            return miss_test
+        grow = np.ones((2 * int(round(2 * blur)) + 1,) * 2, np.uint8)
+        was, new = (cv2.dilate(np.uint8(m), grow) for m in laid.vague)
+        return miss_test | (new > 0) | (cv2.remap(was, *where(how, h, w), cv2.INTER_NEAREST, borderValue=0) > 0)
     grid = np.meshgrid(np.arange(w, dtype=np.float32) / knot, np.arange(h, dtype=np.float32) / knot)
     spread = lambda d: np.dstack([cv2.remap(np.float32(q.reshape(ny, nx)), *grid, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) for q in d.T])      # noqa: E731    節のずれ → 画素ごとのずれ
     now = replace(laid, bend=np.zeros((h, w, 2), np.float32))
     pick = np.ix_(ys.astype(int), xs.astype(int))
     trust, looked = np.ones(P.shape[0]), 0
+
+    def changed(now, d) -> np.ndarray:
+        """ずれを直しても、そこの違いの半分も減らない節。ずれたのでなく、そこの物が変わった（強い傷の縁の片側だけを、ずれで説明してしまう事がある）"""
+        far, on, s = [], np.zeros(P.shape[0], bool), None
+        for how in (laid, now):
+            A, gone = lay(a, miss_ref, how, (h, w))
+            e = (softs[1.] - cv2.GaussianBlur(A, (0, 0), 1.))[pick].ravel()
+            ok = ~(gone | blind(how, 1.))[pick].ravel()
+            e = e - np.median(e[ok])
+            s = s or 1.4826 * np.median(np.abs(e[ok])) + 1e-6                             # 雑音の物差しは、同じ物を使う
+            far.append(np.maximum(np.minimum((e / max(s, FINE)) ** 2, TOP) - 1, 0) * ok)
+            on = on | ~ok
+        was, still = (P.T @ (q * ~on) for q in far)
+        return (np.hypot(*d.T) > BENT / 2) & (was > 0) & (still > HALF * was)
     for turn in range(-len(steps) + 1, 12):                                              # 初めの何回かは、ぼかした絵で大まかに（細い字や線は、ずれが太さを超えると、合わせ所を見失う）
         blur = steps[min(turn + len(steps) - 1, len(steps) - 1)]
         near = max(1., blur / 2) if loose else 1.                                         # px：まだこれくらいずれている、と見ておく
         soft, alone = softs[blur], 4 * np.pi * (blur ** 2 + .27)                          # alone：つながった雑音の、何画素で独立な 1 個か
         A, gone = lay(a, miss_ref, now, (h, w))
         A = cv2.GaussianBlur(A, (0, 0), blur)
-        ok = ~(gone | miss_test)[pick].ravel()
+        ok = ~(gone | blind(now, blur))[pick].ravel()
         T, W = soft[pick].ravel()[ok].astype(np.float64), A[pick].ravel()[ok].astype(np.float64)
         gx, gy = (cv2.Sobel(A, cv2.CV_32F, *o, scale=1 / 8)[pick].ravel()[ok].astype(np.float64) for o in ((1, 0), (0, 1)))
         if laid.strip:                                                                    # 帯：そった向きの手がかりは無い。横切る向きの動きだけを見る
@@ -532,6 +635,11 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         G = [gx, gy]
         H = np.block([[(Q.T @ Q.multiply((wt * G[i] * G[j])[:, None]).tocsr()).toarray() for j in (0, 1)] for i in (0, 1)])
         r = np.concatenate([Q.T @ (wt * g * e) for g in G])
+        if not loose:                                                                     # 細かさの違い（全体で一つ）で言える分は、ずれの手がかりに数えない
+            q = (_duller(A) + dull[blur])[pick].ravel()[ok].astype(np.float64)
+            f = np.concatenate([Q.T @ (wt * g * q) for g in G])
+            much = float((wt * q * q).sum()) + 1e-12
+            H, r = H - np.outer(f, f) / much, r - f * float((wt * q * e).sum()) / much
         step = _gentle(H, r, d, stiff, knot, free)
         d = d + step
         now.bend = spread(d)                                                              # 全体のずれを直した絵の座標で解いているので、画素のずれも調べる絵の座標のまま
@@ -540,14 +648,17 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
         if np.abs(step).max() < .02 or turn in (4, 8):
             # 伸び縮みが上限に当たった所は、なだらかなずれではない。そこの手がかりは使わず、まわりのずれからつなぐ（本物の変化を、途中まで直して崩さない）
             tight = np.hypot(*(stiff @ d).T) / knot > LIMIT * free
-            if looked < 2 and tight.any():
+            wrong = abs(stiff).T @ tight.astype(float) > 0
+            if not loose:
+                wrong |= changed(now, d)
+            if looked < 2 and (trust[(P @ wrong.astype(float)) > 0] > 0).any():
                 looked += 1
-                trust[(P @ (abs(stiff).T @ tight.astype(float))) > 0] = 0
+                trust[(P @ wrong.astype(float)) > 0] = 0
             elif np.abs(step).max() < .02 and turn >= 0:
                 break
     def left(how):
         A, gone = lay(a, miss_ref, how, (h, w))
-        ok = ~(gone | miss_test)[pick].ravel()
+        ok = ~(gone | blind(how, 1.))[pick].ravel()
         T, W = soft[pick].ravel()[ok], cv2.GaussianBlur(A, (0, 0), 1.)[pick].ravel()[ok]
         e = T - W
         for _ in range(3):

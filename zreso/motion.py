@@ -15,7 +15,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import align as AL
-from .compare import CompareError, Rules, _least, _mad, _match_light, _noise, _prepare, _steep
+from .compare import CompareError, Rules, _least, _mad, _match_light, _noise, _prepare, vague, _steep
 from .read import Picture
 
 GRID = 16                    # px：升目の間
@@ -40,7 +40,7 @@ def measure(ref: Picture, test: Picture, rules: Rules | None = None, still: np.n
     h, w = mb.shape
     if min(h, w) < 4 * GRID:
         raise CompareError("絵が小さ過ぎて、動きの地図を作れません")
-    laid = AL.align(a, b, ma, mb)
+    laid = AL.align(a, b, ma, mb, vague=vague(ref, test, rules))
     if laid.how == "確かめられない":
         raise CompareError("同じ形が見つからず、位置を合わせられません")
     a, b = (np.where(m, np.nanmedian(v), v.mean(-1)).astype(np.float32) for v, m in ((a, ma), (b, mb)))

@@ -261,7 +261,7 @@ def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     rules = rules or C.Rules()
     (a, ma), (b, mb) = C._prepare(ref), C._prepare(test)
     a, b = a.mean(-1), b.mean(-1)
-    laid = AL.align(a, b, ma, mb)
+    laid = AL.align(a, b, ma, mb, vague=C.vague(ref, test, rules))
     if laid.how == "確かめられない" and a.shape != b.shape:
         raise C.CompareError("大きさの違う絵で、位置が合わせられません")
     A, gone = AL.lay(a, ma, laid, mb.shape)

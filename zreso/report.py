@@ -6,9 +6,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import cause as CA
 from .size import tell
 
-RED, BLUE, YELLOW, PURPLE, GREEN, ORANGE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (90, 170, 40), (20, 125, 250), (150, 140, 110), (120, 190, 205)          # 青緑赤
+RED, BLUE, YELLOW, PURPLE, GREEN, ORANGE, USUAL, EASED = (50, 50, 230), (235, 120, 30), (20, 200, 240), (200, 60, 170), (90, 170, 40), (20, 125, 250), (150, 140, 125), (200, 185, 150)          # 青緑赤
+SAY = {"red": "［赤］", "purple": "［紫］", "yellow": "［黄］"}
+TRUST, DULL = {"red": (45, 45, 235), "purple": (205, 60, 175), "yellow": (20, 205, 250)}, (215, 125, 45)
+SHADE = (140, 175, 185)
 MARK = {"増えた": RED, "消えた": BLUE, "動いた（元の所）": YELLOW, "動いた（来た所）": YELLOW, "形が変わった": YELLOW, "変わった": PURPLE, "左右で違う": GREEN, "丸い影": ORANGE, "範囲の外": ORANGE}
 
 
@@ -62,18 +66,19 @@ def changes_picture(got: dict, test) -> np.ndarray:
     return cv2.copyMakeBorder(pics[0], 0, 0, 0, 0, cv2.BORDER_CONSTANT) if len(pics) == 1 else np.hstack([pics[0], np.full((v.shape[0], 8, 3), 255, np.uint8), pics[1]])
 
 
-def colour_picture(got: dict, test) -> np.ndarray:
-    """調べる絵を灰にして、違う所に色を付ける。赤：増えた　青：消えた　黄：場所や形が変わった　紫：濃さや色が変わった　水色がかった灰：ふだんの揺れの範囲　薄い黄：なだらかなずれを直したら合った所。
-    濃い色と番号は「確か」、薄い色と丸は「候補」（人が見て決める所）。斜線は、比べていない所。"""
+def colour_picture(got: dict, test, by: str = "trust") -> np.ndarray:
+    """調べる絵を灰にして、違う所に色を付ける。赤：測れた見方が全部、違うと言った　紫：見方で答えが違う　黄：弱い候補　灰：ふだんのばらつきの範囲と、なだらかなずれを直したら合った所　斜線：比べていない所。
+    by="group" なら、変わり方の色（赤：増えた　青：消えた　黄：場所や形が変わった　紫：濃さや色が変わった）"""
+    colour = lambda c: TRUST[c["trust"]] if by == "trust" and "trust" in c else MARK[c["kind"]]                          # noqa: E731
     grey = look(np.nan_to_num(test.values, nan=0.), inverted=test.inverted)
     img = cv2.cvtColor(cv2.cvtColor(grey, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32)
     marks, see = got["_"].get("marks"), got["_"].get("see")
     if marks is not None:
         img[got["_"]["usual"]] = .65 * img[got["_"]["usual"]] + .35 * np.float32(USUAL)
         img[got["_"]["eased"]] = .6 * img[got["_"]["eased"]] + .4 * np.float32(EASED)
-        for c, a in [(c, .75) for c in got["changes"]] + [(c, .4) for c in got["maybe"]]:
+        for c, a in [(c, .75) for c in got["changes"]] + [(c, .45) for c in got["maybe"]]:
             at = marks == c["no"]
-            img[at] = (1 - a) * img[at] + a * np.float32(MARK[c["kind"]])
+            img[at] = (1 - a) * img[at] + a * np.float32(colour(c))
     img = img.astype(np.uint8)
     if see is not None:
         y, x = np.indices(see.shape)
@@ -83,7 +88,7 @@ def colour_picture(got: dict, test) -> np.ndarray:
         _number(img, c["no"], x + w + 3, y + h // 2 + 4, (30, 30, 30))
     for c in got.get("maybe", []):
         x, y, w, h = c["box"]
-        cv2.circle(img, (x + w // 2, y + h // 2), max(w, h) // 2 + 7, MARK[c["kind"]], 1, cv2.LINE_AA)
+        cv2.circle(img, (x + w // 2, y + h // 2), max(w, h) // 2 + 7, colour(c), 1, cv2.LINE_AA)
     return img
 
 
@@ -150,7 +155,7 @@ def say_changes(got: dict) -> str:
             out.append(f"撮った向き：前の絵と {p['tilt_deg']:g} 度違う（端で {p['tilt_px']:g} px 動く）。前の絵を、今の絵の向きに直してから比べた。平らな面では合うが、高さのある物の側面は、違いに見える事がある")
     if p and p.get("bend_px"):
         far = [e for e in got.get("eased", []) if e["px"] >= 30]
-        out.append(f"なだらかなずれ（呼吸・置き方など）：最大 {p['bend_px']:g} px を直して比べた" + (f"。直したら合った所 {len(far)} か所は「ずれを直したら合った所」（薄い黄）として残してある" if far else ""))
+        out.append(f"なだらかなずれ（呼吸・置き方など）：最大 {p['bend_px']:g} px を直して比べた" + (f"。直したら合った所 {len(far)} か所は「ずれを直したら合った所」（薄い灰）として残してある" if far else ""))
     if p and p.get("flex_mm"):
         out.append(f"なだらかなずれ（呼吸・姿勢など）：最大 {p['flex_mm']:g} mm・真ん中 {p['flex_middle_mm']:g} mm を直して比べた")
     if got.get("axis"):
@@ -160,19 +165,24 @@ def say_changes(got: dict) -> str:
         f = got["focus"]
         out.append(f"細かさ：{'前' if f['was_px'] else '今'}の絵の方が細かいので、{max(f.values()):g} px ぼかして、そろえてから比べた。粗い方に写っていない細かい違いは、分からない")
     if got.get("light"):
-        out.append("明るさ：基準を " + "、".join(f"{t['times']:g} 倍・真ん中で {t['plus']:+g}{unit}" for t in got["light"]) + " に直して比べた")
+        out.append("明るさ：基準を " + "、".join(f"{t['times']:g} 倍・真ん中で {t['plus']:+g}{unit}" + (f"・場所によるむら {t['uneven']:g} % まで" if t.get("uneven", 0) >= 1 else "") for t in got["light"]) + " に直して比べた")
+    if any("trust" in c for c in got["changes"]):
+        many = lambda k: sum(c.get("trust") == k for c in got["changes"])                    # noqa: E731
+        out.append(f"色：赤 {many('red')} か所（測れた見方が全部、違うと言った）・紫 {many('purple')} か所（見方で答えが違う）・黄 {len(got.get('maybe', []))} か所（弱い候補）")
     for c in got["changes"]:
         d = c["difference"]
         d = f"{d:+g}{unit}" if not isinstance(d, list) else "色ごとに " + "・".join(f"{q:+g}" for q in d)
         size = f"{c['px']} px" + (f"（{c['mm2']:g} mm²）" if "mm2" in c else f"（{c['mm3']:g} mm³" + (f"、直径 {c['diameter_mm']:g} mm の球に相当" if "diameter_mm" in c else "") + "）" if "mm3" in c else "")
         deep = f"、断面 {c['box'][2] + 1}〜{c['box'][2] + c['box'][5]}" if len(c["box"]) == 6 else ""
         more = f"、{c['to']} 番へ {np.hypot(*c['move']):.1f} px" if "to" in c else ""
-        out.append(f"  {c['no']}. {c['kind']}{more}　場所 {c.get('side', '')}({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
+        out.append(f"  {c['no']}. {SAY.get(c.get('trust'), '')}{c['kind']}{more}　場所 {c.get('side', '')}({c['at'][0]:g}, {c['at'][1]:g}{deep})　{size}　差 {d}　確かさ しきい値の {c['strength'] / got['threshold']:.1f} 倍")
         if c.get("cells"):
             out.append("     " + tell_cells(c))
         for fine in (tell(c.get("size")), tell_volume(c.get("volume")), tell_goods(c, unit)):
             if fine:
                 out.append("     " + "　".join(f"{k} {v}" for k, v in fine))
+        if c.get("views"):
+            out.append("     見方　" + "　".join(f"{m}{name}" + (f"（{why}）" if m == "×" else "") for m, name, why in tell_views(c, got["threshold"]) if m != "－"))
     if got.get("maybe"):
         out.append(f"候補（弱くて言い切れない。人が見て決める所）：{len(got['maybe'])} か所　" + "　".join(f"({m['at'][0]:g}, {m['at'][1]:g})" for m in got["maybe"][:12]) + ("　…" if len(got["maybe"]) > 12 else ""))
     if got.get("small"):
@@ -237,6 +247,20 @@ def tell_goods(c: dict, unit: str = "") -> list:
     if "times_near" in c:
         out.append(("良品の、その近くで一番強い形の", f"{c['times_near']:g} 倍"))
     return out
+
+
+def tell_views(c: dict, line: float) -> list:
+    """見方ごとの答え：（○ 違うと言った・× 言えない・－ 測れない, 見方, その理由）"""
+    v, why = c.get("views"), c.get("cause") or {}
+    if not v:
+        return []
+    mark = {True: "○", False: "×", None: "－"}
+    said = lambda key, yes, no, none: (mark[v[key]], CA.NAMES[key], {True: yes, False: no, None: none}[v[key]])           # noqa: E731
+    rare = "良品 1 枚に 1 回より多く出る" if "rarity" not in c else "良品 1 枚に 0.001 回より少ない" if c["rarity"] < .001 else f"良品 1 枚に {c['rarity']:.2g} 回"      # それより下は、少ない良品からの見こみ。細かい数を言わない
+    goods = f"良品どうしの違いの、一番大きい所の {c['times_goods']:g} 倍" if "times_goods" in c else ""
+    told = "・".join(f"{name} {why[k]:.0%}" for k, name in (("light", "明るさ"), ("move", "ずれ"), ("blur", "ぼけ"), ("all", "合わせて")) if k in why) + " まで説明できる"
+    return [said("noise", f"見つけた線の {c['strength'] / line:.1f} 倍" if c["strength"] >= line else "", "雑音だけでも、たまに出る強さ", ""), said("goods", goods, goods, "正常（良品）の台帳が無い" if "form" not in c and "shape" not in c else "形で見つけた所"),
+            said("rarity", rare, rare, "同じ設計の良品の台帳が無いか、見えない所のすぐそば"), *([said("form", "細長い・丸い・かたまりの形が、良品より強い", "", "")] if v["form"] else []), said("taking", told, told, "測れない")]
 
 
 def tell_cells(c: dict) -> str:

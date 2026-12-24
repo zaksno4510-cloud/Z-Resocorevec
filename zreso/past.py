@@ -96,7 +96,7 @@ def _stack(series, t, rules):
             notes.append(f"{series[k].name} は、今の絵と位置を合わせられないので使っていない")
             continue
         stack.append(same[0])
-        lift = AL.lay(np.atleast_3d(series[k].ends).astype(np.float32), np.zeros(m.shape, bool), same[1], off.shape)[0].reshape(*off.shape, -1)
+        lift = AL.lay(np.atleast_3d(series[k].ends).astype(np.float32), np.zeros(m.shape, bool), same[1], off.shape, cv2.INTER_CUBIC)[0].reshape(*off.shape, -1)
         ends.append((lift > .5).astype(np.int8) - (lift < -.5).astype(np.int8))
         keep.append(k)
         base = base or (same[1], m.shape)
@@ -213,7 +213,8 @@ def _together(got, ways, shape) -> dict:
         c["way"] = ways[c.pop("_way")]
     every = lambda key: np.any([g["_"][key] for g in got], 0)                      # noqa: E731
     keep = {"see": np.all([g["_"]["see"] for g in got], 0), "blind": every("blind"), "usual": every("usual") & (marks == 0), "eased": np.zeros(shape, bool), "bend": None, "diff": diff,
-            "marks": marks, "numbers": np.where(np.isin(marks, [c["no"] for c in lists["changes"]]), marks, 0), "leave": got[lead]["_"]["leave"]}
+            "marks": marks, "numbers": np.where(np.isin(marks, [c["no"] for c in lists["changes"]]), marks, 0), "leave": got[lead]["_"]["leave"],
+            "why": np.where(marks > 0, 0, np.max([g["_"]["why"] for g in got], 0)).astype(np.uint8), "dull": got[lead]["_"]["dull"]}
     return {**out, **lists, "eased": [], "verdict": "違う所がある" if lists["changes"] else "違いは見つからない", "notes": list(dict.fromkeys(s for g in got for s in g["notes"])), "small": max(g["small"] for g in got),
             "more": any(g["more"] for g in got), "_": keep}
 

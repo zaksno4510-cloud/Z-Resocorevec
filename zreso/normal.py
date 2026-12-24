@@ -13,8 +13,8 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL, tilt as TL
-from .compare import CompareError, Rules, _for_bend, _match_light, _prepare, blown
+from . import align as AL, focus as FO, tilt as TL
+from .compare import CompareError, Rules, _for_bend, _match_light, _prepare, blown, vague
 from .read import Picture, ReadError
 
 ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
@@ -23,9 +23,10 @@ LIVELY = 2.5                 # 良品どうしの違いが、台の何倍より�
 ALIKE = 1.5                  # 平均に残った細かい模様が、雑音だけの時の何倍より強ければ、その模様は物の側の物（どの良品にもある）とみなすか
 
 
-def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.ndarray, AL.Laid] | None:
-    """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方)。見えない所は NaN。位置を合わせられなければ None"""
-    laid = AL.align(v, aim, m, off, loose=rules.loose)
+def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules, net: bool = False) -> tuple[np.ndarray, AL.Laid, float] | None:
+    """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方, 照明のむらとみなして引いた分 %)。見えない所は NaN。位置を合わせられなければ None。
+    net は、同じ設計の良品どうしの時：照明のゆるいむらを、網でも合わせる"""
+    laid = AL.align(v, aim, m, off, loose=rules.loose, vague=vague(one, goal, rules))
     if rules.tilt:
         laid = TL.tilt(v, aim, m, off, laid)
     if laid.how == "確かめられない":
@@ -35,11 +36,12 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules) -> tuple[np.
     m0 = m
     v, m = AL.lay(v, m, laid, aim.shape[:2])
     v = v if v.ndim == 3 else v[..., None]
-    see, lost = ~(m | off), blown(one, goal, laid, m0, aim.shape[:2])
+    see, lost, uneven = ~(m | off), blown(one, goal, laid, m0, aim.shape[:2]), 0.
     if rules.light == "fit" and see.sum() >= 400:
-        v = np.dstack([_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see)[0] for c in range(aim.shape[2])])
+        v, told = zip(*[_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see, net=net) for c in range(aim.shape[2])])
+        v, uneven = np.dstack(v), max(t["uneven"] for t in told)
         v = np.where(lost & see[..., None], aim, v)           # どちらも振り切れた所は、明るさを合わせた後も、同じ「分からない」のまま
-    return np.where(m[..., None], np.nan, v).astype(np.float32), laid
+    return np.where(m[..., None], np.nan, v).astype(np.float32), laid, uneven
 
 
 def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: bool = True, people: bool = False, thing: bool = False) -> Picture:
@@ -62,18 +64,19 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         raise CompareError("透けのある絵は、正常の台帳にまだ使えません")
     shape, notes = raw[0][0].shape, []
     aim, off = raw[0]
-    stack, ends = [], [np.atleast_3d(pictures[0].ends)]
+    stack, ends, uneven = [], [np.atleast_3d(pictures[0].ends)], []
     for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
         if k:
-            got = onto(v, m, aim, off, pictures[k], pictures[0], rules)
+            got = onto(v, m, aim, off, pictures[k], pictures[0], rules, not people)
             if got is None:
                 raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
             stack.append(got[0])
+            uneven.append(got[2])
             ends.append(_ends_on(pictures[k], got[1], m, off.shape))
         else:
             stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
     stack = np.stack(stack)
-    aim, spread, count, odd = _sum_up(stack)
+    aim, spread, count, odd = _sum_up(stack, ends)
     laids = None
     if people:
         whole = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=pictures[0].unit, edges=_share(ends))
@@ -81,7 +84,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         if all(g is not None for g in again):
             stack, laids = np.stack([g[0] for g in again]), [g[1] for g in again]
             ends = [_ends_on(p, l, m, off.shape) for p, l, (_, m) in zip(pictures, laids, raw)]
-            aim, spread, count, odd = _sum_up(stack)
+            aim, spread, count, odd = _sum_up(stack, ends)
     off = count < max(2, len(raw) // 2)
     if thing:
         ground = _ground(stack, aim, count)
@@ -106,6 +109,11 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     out.goods = np.nan_to_num(stack - aim, nan=0.).astype(np.float32) * (len(raw) / (len(raw) - 1))        # 自分も真ん中に入っている分、外れは小さく出る。その分を戻す
     out.goods[:, off] = 0
     out.loose = people
+    out.uneven = None if people or light != "fit" else np.float32(uneven)
+    if not people:
+        clear = ~off & (cv2.dilate(np.uint8((np.abs(np.stack(ends)) > .02).any((0, -1))), np.ones((9, 9), np.uint8)) == 0)                # 振り切れた縁は、ぼけの手がかりにならない
+        sharp = [q[0] for v in stack if (q := FO.read(aim, np.where(np.isfinite(v), v, aim), clear & np.isfinite(v).all(-1)))]
+        out.sharp = float(np.median(sharp)) if len(sharp) > len(raw) / 2 else 0.
     if people and not (laids and laids[0].strip):             # 帯（溶接など）には、左右が無い
         from .mirror import learn                             # 左右の比較は、この台帳を使う側なので、ここで読む
         learn(out, pictures, laids)
@@ -137,7 +145,7 @@ def _ends_on(p: Picture, laid, m, shape) -> np.ndarray:
     e = np.atleast_3d(p.ends)
     if not e.any():
         return np.zeros((*shape, e.shape[2]), np.float32)
-    return np.atleast_3d(AL.lay(e.astype(np.float32), np.zeros(m.shape, bool), laid, shape)[0])
+    return np.atleast_3d(AL.lay(e.astype(np.float32), np.zeros(m.shape, bool), laid, shape, cv2.INTER_CUBIC)[0])
 
 
 def _share(ends) -> np.ndarray:
@@ -146,8 +154,8 @@ def _share(ends) -> np.ndarray:
     return out if out.shape[2] > 1 else out[..., 0]
 
 
-def _sum_up(S: np.ndarray):
-    """場所ごとの (平均, 揺れ, 枚数, 絵ごとの外れた所)"""
+def _sum_up(S: np.ndarray, ends):
+    """場所ごとの (平均, 揺れ, 枚数, 絵ごとの外れた所)。ends：一枚ずつの、振り切れた所"""
     n = np.isfinite(S[..., 0]).sum(0)
     odd = np.zeros(S.shape[:3], bool)
     with np.errstate(all="ignore"):
@@ -157,8 +165,11 @@ def _sum_up(S: np.ndarray):
             if len(S) >= 4:                                   # 外れた値が混ざっても、真ん中の値は動かない
                 mid = np.nanmedian(S, 0)
                 near = 1.4826 * np.nanmedian(np.abs(S - mid), 0)
-                near = np.maximum(cv2.GaussianBlur(np.nan_to_num(near), (0, 0), 2.).reshape(near.shape), 1e-6 * float(np.nanmax(np.abs(mid))) + 1e-12)
+                near = np.maximum(np.maximum(cv2.GaussianBlur(np.nan_to_num(near), (0, 0), 2.).reshape(near.shape), np.nan_to_num(near)), 1e-6 * float(np.nanmax(np.abs(mid))) + 1e-12)
                 odd = (np.abs(S - mid) > ODD * near).any(-1)
+                lost = (np.abs(np.stack(ends)) > .02).any((0, -1))                       # 振り切れた絵が混じる所の揺れは、値が端に揃うので小さく見える。外れとは言えない
+                odd[:, cv2.dilate(np.uint8(lost), np.ones((3, 3), np.uint8)) > 0] = False
+                odd[:, 2 * odd.sum(0) >= n] = False                                      # 半分より多くが外れる事は無い。みな外すと、そこの平均が無くなる
                 S = np.where(odd[..., None], np.nan, S)
             mean, sd = np.nanmean(S, 0), np.nanstd(S, 0, ddof=1)
     return np.nan_to_num(mean), np.nan_to_num(sd), n, odd
@@ -179,7 +190,7 @@ def _open(z, name, most) -> np.ndarray | None:
 def save(p: Picture, path) -> None:
     (goods, most), (gaps, most_gap) = _pack(p.goods), _pack(p.gaps)
     with open(path, "wb") as f:
-        np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, mean=p.stored, spread=p.spread, count=p.count, ends=p.ends.astype(np.float16), missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
+        np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, sharp=np.float64(p.sharp), uneven=np.zeros(0, np.float32) if p.uneven is None else p.uneven, mean=p.stored, spread=p.spread, count=p.count, ends=p.ends.astype(np.float16), missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
                             spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
 
 
@@ -195,6 +206,8 @@ def load(path) -> Picture:
             p.spread, p.count = z["spread"], int(z["count"])
             p.loose = "loose" in z.files and bool(z["loose"])
             p.goods, p.gaps = _open(z, "goods", "most"), _open(z, "gaps", "most_gap")
+            p.sharp = float(z["sharp"]) if "sharp" in z.files else 0.
+            p.uneven = z["uneven"] if "uneven" in z.files and z["uneven"].size else None
             p.edges = z["ends"].astype(np.float32) if "ends" in z.files else None
             return p
     except (OSError, ValueError, KeyError, EOFError) as error:
