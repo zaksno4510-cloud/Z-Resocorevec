@@ -31,7 +31,7 @@ def sort_of(c: dict, sure: bool, line: float) -> str:
     v = c.get("views") or {}
     if any(v.get(k) is False for k in ("noise", "goods", "taking")) or v.get("rarity") is False and c["strength"] < STRONG * line:
         return "split"
-    return "place" if c["kind"] in ("動いた（元の所）", "動いた（来た所）", "形が変わった") else "clear"
+    return "place" if c["kind"] in ("動いた（元の所）", "動いた（来た所）", "形が変わった") or (c.get("trait") or {}).get("what") == "shift" else "clear"
 
 
 def sorts(got: dict) -> dict:
@@ -204,7 +204,7 @@ def _lines(got: dict) -> list:
         size = phrase("{0} px", c['px']) + (phrase("（{0:g} mm²）", c['mm2']) if "mm2" in c else phrase("（{0:g} mm³", c['mm3']) + (phrase("、直径 {0:g} mm の球に相当", c['diameter_mm']) if "diameter_mm" in c else "") + "）" if "mm3" in c else "")
         deep = phrase("、断面 {0}〜{1}", c['box'][2] + 1, c['box'][2] + c['box'][5]) if len(c["box"]) == 6 else ""
         more = phrase("、{0} 番へ {1:.1f} px", c['to'], np.hypot(*c['move'])) if "to" in c else ""
-        out.append(phrase("  {0}. {1} {2}{3}　場所 {4}({5:g}, {6:g}{7})　{8}　差 {9}　確かさ しきい値の {10:.1f} 倍", c['no'], sort[c['no']], c['kind'], more, c.get('side', ''), c['at'][0], c['at'][1], deep, size, d, c['strength'] / got['threshold']))
+        out.append(phrase("  {0}. {1} {2}{3}　場所 {4}({5:g}, {6:g}{7})　{8}　差 {9}　確かさ しきい値の {10:.1f} 倍", c['no'], sort[c['no']], heading(c), more, c.get('side', ''), c['at'][0], c['at'][1], deep, size, d, c['strength'] / got['threshold']))
         if c.get("cells"):
             out.append(phrase("     {0}：{1}", *tell_cells(c)[0]))
         for fine in (tell(c.get("size")), tell_volume(c.get("volume")), tell_goods(c, unit)):
@@ -267,6 +267,15 @@ PART = {"missing": "あるべき物が無い", "unexpected": "無いはずの物
 SEEN = {"view": "良品のどれとも眺めが違う", "texture": "画素の段差が良品と違う", "split": "一つだった画素の群が割れている", "outline": "あるはずの境目が無い"}
 
 
+SHORT = {"missing": "あるべき物が無い", "unexpected": "無いはずの物がある", "altered": "様子が違う", "shift": "元の位置からずれている", "streak": "元の絵に無い筋", "line_gone": "あった筋が無い"}
+
+
+def heading(c: dict, short: bool = False) -> str:
+    """見出し：変わり方と、分かる時は、それを言葉で。short：言葉だけ（狭い一覧のため）"""
+    what = (c.get("part") or c.get("trait") or {}).get("what")
+    return c["kind"] if not what else SHORT[what] if short else phrase("{0}：{1}", c["kind"], SHORT[what])
+
+
 def tell_goods(c: dict, unit: str = "") -> list:
     """正常な絵の範囲・左右の組・丸い影の、(見出し, 文) の並び"""
     out = []
@@ -282,7 +291,7 @@ def tell_goods(c: dict, unit: str = "") -> list:
         out.append(("まわりより", phrase("値が{0}{1}", c['form']['side'], FORM[c['form']['kind']])))
     if "trait" in c:
         p = c["trait"]
-        out.append(("言葉で言うと", TRAIT[p["what"]] + (phrase("（長さ {0:g} px、幅 {1:g} px）", p["length_px"], p["width_px"]) if "length_px" in p else "")))
+        out.append(("言葉で言うと", TRAIT[p["what"]] + (phrase("（長さ {0:g} px、幅 {1:g} px）", p["length_px"], p["width_px"]) if "length_px" in p and "length" not in (c.get("size") or {}) else phrase("（{0:g} px）", p["move_px"]) if "move_px" in p else "")))
     if "part" in c:
         p = c["part"]
         out.append(("部品", PART[p["what"]]))

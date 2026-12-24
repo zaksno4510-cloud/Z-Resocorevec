@@ -733,5 +733,10 @@
 "元の位置からずれている（折れ・曲がり・外れなら、こう見える）": "Shifted from its original position (what a break, bend or dislocation looks like)",
 "元の絵に無い筋が入っている（傷・ひびなら、こう見える）": "A line that is not in the original picture (what a scratch or crack looks like)",
 "元の絵にあった筋が無い": "A line that was in the original picture is gone",
-"（長さ {0:g} px、幅 {1:g} px）": " (length {0:g} px, width {1:g} px)"
+"（長さ {0:g} px、幅 {1:g} px）": " (length {0:g} px, width {1:g} px)",
+"様子が違う": "looks different",
+"元の位置からずれている": "shifted from its original position",
+"元の絵に無い筋": "a line not in the original picture",
+"あった筋が無い": "a line that was there is gone",
+"（{0:g} px）": " ({0:g} px)"
 }

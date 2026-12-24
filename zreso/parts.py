@@ -237,7 +237,7 @@ def places(now, goods, use, seen: dict | None = None) -> list[dict]:
 
 
 def _unnamed(seen, line, rows, use) -> list[dict]:
-    """どれかの見方では良品に無い違いなのに、色の遠さが足りず、どの部品の答えにも入らなかった所。黙って落とさず「様子が違う」と言う"""
+    """どれかの見方では良品に無い違いなのに、色の遠さが足りず、どの部品の答えにも入らなかった所。黙って落とさず、「様子が違う」候補として残す"""
     told = np.any([np.zeros(use.shape, bool), *(r["where"] for r in rows)], 0)
     told = cv2.dilate(np.uint8(told), np.ones((9, 9), np.uint8)) > 0
     loud = np.max([s["times"] / line[k][0] for k, s in seen.items()], 0)
@@ -251,7 +251,7 @@ def _unnamed(seen, line, rows, use) -> list[dict]:
             continue
         where = np.zeros(use.shape, bool)
         where[cut] = on
-        out.append({"what": "altered", "where": where, "times": {m: float(s["times"][where].max()) for m, s in seen.items()}, "px": int(px)})
+        out.append({"what": "altered", "where": where, "times": {m: float(s["times"][where].max()) for m, s in seen.items()}, "px": int(px), "vague": True})
     return out
 
 
@@ -269,7 +269,7 @@ def tell(now: np.ndarray, goods: np.ndarray, use: np.ndarray) -> list[dict]:
     rows += _unnamed(seen, line, rows, use)
     for r in rows:
         r["px"] = int(r["where"].sum())
-        r["sure"] = any(r["times"][k] >= line[k][0] for k in line)
+        r["sure"] = not r.get("vague") and any(r["times"][k] >= line[k][0] for k in line)
         r["seen_by"] = [k for k in line if r["times"][k] >= line[k][1]]
         r["line"] = {k: line[k][0] for k in line}
         r["rank"] = max(r["times"][k] / line[k][0] for k in line)

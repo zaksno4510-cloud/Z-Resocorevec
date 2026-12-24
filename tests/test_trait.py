@@ -3,6 +3,8 @@ import numpy as np
 import cv2
 
 from zreso import trait as T
+from zreso.compare import Rules, compare
+from zreso.read import Picture
 
 
 def _wall(plate=0., crack=False, joint=True):
@@ -52,3 +54,32 @@ def test_length_and_width():
     along, off = (x - 10) * way[0] + (y - 20) * way[1], np.abs((x - 10) * way[1] - (y - 20) * way[0])
     far, wide = T.slim((off <= 1.5) & (along >= 0) & (along <= 92))              # 長さ 92、幅 3 の、斜めの線
     assert abs(far - 92) < 5 and abs(wide - 3) < .3
+
+
+def test_the_words_reach_the_answer_and_the_screen_order():
+    """二枚の比較の答えに載る。ずれは「位置・形状の変化」、筋は「明確な変化」に並ぶ"""
+    from zreso import report as R
+    r = np.random.default_rng(3)
+    see = lambda v: Picture(np.float32(v + r.normal(0, 2, v.shape)))                                      # noqa: E731
+    got = compare(see(_wall()), see(_wall(crack=True)), Rules())
+    assert [c["trait"]["what"] for c in got["changes"]] == ["streak"] and R.sorts(got)["clear"] == [1]
+    assert R.heading(got["changes"][0], short=True) == "元の絵に無い筋"
+    v, plate = _wall(), np.s_[56:104, 86:156]
+    v[plate] = _wall(plate=2.)[plate]                         # 板だけがずれた。壁と目地は動いていない
+    got = compare(see(_wall()), see(v), Rules())
+    assert got["changes"] and {c["trait"]["what"] for c in got["changes"]} == {"shift"} and len(R.sorts(got)["place"]) == len(got["changes"])
+
+
+def _one_plate(move):
+    r = np.random.default_rng(int(move * 10))
+    see = lambda v: Picture(np.float32(v + r.normal(0, 2, v.shape)))                                      # noqa: E731
+    v, plate = _wall(), np.s_[56:104, 86:156]
+    v[plate] = _wall(plate=move)[plate]
+    return compare(see(_wall()), see(v), Rules())["changes"]
+
+
+def test_a_small_shift_of_one_plate_is_not_smoothed_away():
+    """なだらかなずれを直す段が、板だけのずれまで直して「違いは無い」と言わない。動いた量も言う"""
+    for move in (1., 1.5):
+        got = [c for c in _one_plate(move) if (c.get("trait") or {}).get("what") == "shift"]
+        assert len(got) == 1 and abs(got[0]["move"][0] - move) < .15 and abs(got[0]["move"][1]) < .15

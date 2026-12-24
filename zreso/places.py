@@ -111,6 +111,47 @@ def levels(m, A, B) -> dict:
     return {"was": was[0] if len(was) == 1 else was, "now": now[0] if len(now) == 1 else now}
 
 
+SLID = .7                                # px：まわりよりこれだけ多く動いていれば、「元の位置からずれている」と言う
+STILL = .15                              # 一番動いた所の、この割合より動いていない境目は、「動いていない」
+NOISE = .25                              # px：ずれの見積もりの、ふだんの誤差
+MOST_STILL = .6                          # 境目の何割が動いていなければ、「一か所だけ」と言うか。レンズのゆがみは、真ん中の 5 割弱が動かない
+
+
+def slid(eased, bend, A, sig, use, numbers, K, error) -> list:
+    """なだらかなずれを直す段が、直してしまった、一か所だけのずれ：[(答えの行, 場所)]。
+
+    呼吸やレンズのゆがみなら、絵の広い範囲がいっしょに動く。境目のほとんどが動いていないのに、一か所だけが動いていれば、
+    それは部品が元の位置からずれた跡。直して「違いは無い」と言うと、折れ・曲がり・外れを隠す"""
+    gx, gy = (cv2.Sobel(cv2.GaussianBlur(np.float32(A), (0, 0), .8), cv2.CV_32F, *o, scale=1 / 8).reshape(A.shape) for o in ((1, 0), (0, 1)))
+    slope = np.hypot(gx, gy)
+    clear = (slope / sig).max(-1)
+    edge = use & (clear > max(3., .3 * float(np.percentile(clear[use], 99))))              # はっきりした境目だけ。ざらつきの所のずれは、まわりから延ばした見当に過ぎない
+    if edge.sum() < 60 or not eased.any():
+        return []
+    away = bend - np.median(bend[edge], 0)
+    far = np.hypot(*away.transpose(2, 0, 1))
+    c = slope.argmax(-1)[..., None]                           # 境目を横切る向きの動き。線にそった動きは、見えないので決まらない
+    across = np.abs(sum(away[..., k] * np.take_along_axis(g, c, -1)[..., 0] for k, g in enumerate((gx, gy)))) / (slope.max(-1) + 1e-9)
+    top = float(far[eased].max())
+    if top < SLID or (across[edge] <= max(STILL * top, NOISE)).mean() < MOST_STILL:
+        return []
+    lab, n = ndimage.label(far > .4 * top)                    # いっしょに動いた広がりごとに、一件（板の右の縁と左の縁を、別々に言わない）
+    lab[~eased] = 0
+    out = []
+    for k in range(1, n + 1):
+        m = lab == k
+        if m.sum() < 12 or (cv2.dilate(np.uint8(m), np.ones((7, 7), np.uint8)) * numbers).any():
+            continue
+        move = [round(-float(v), 2) for v in np.median(bend[m], 0)]
+        size = float(np.hypot(*move))
+        if size < SLID:
+            continue
+        ys, xs = np.nonzero(m)
+        out.append(({"kind": "形が変わった", "at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": box(m), "px": int(m.sum()),
+                     "strength": round(K * size / max(SLID, 4 * min(error, 1.)), 2), "difference": 0., "move": move, "trait": {"what": "shift", "move_px": round(size, 2)}}, m))
+    return out
+
+
 def eased(mask, bend) -> list:
     """ずれを直したら合った所のまとまり（大きい順）。move は、そこが動いた量（px、今の絵で右・下へ）"""
     if bend is None or not mask.any():

@@ -13,7 +13,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import cause as CA, groups as GR, say as W
-from .report import DULL, EASED, FAINT, MARK, SHADE, SORTS, USUAL, look, sort_of, tell_cells, tell_goods, tell_views, tell_volume, tell_when
+from .report import DULL, EASED, FAINT, MARK, SHADE, SORTS, USUAL, heading, look, sort_of, tell_cells, tell_goods, tell_views, tell_volume, tell_when
 from .size import tell
 from .say import phrase
 
@@ -72,6 +72,7 @@ def _write(got, names, size, slices, looks, path, calm=((), None), lang="ja", fa
     for sure, many in ((True, got["changes"]), (False, got["maybe"])):
         for c in many:
             r = {k: c.get(k) for k in ("no", "kind", "at", "box", "px", "mm2", "mm3", "diameter_mm", "difference", "was", "now", "move", "to", "came_from", "trust")}
+            r["name"] = heading(c, short=True)
             r["sort"], r["often"] = sort_of(c, sure, got["threshold"]), (c.get("views") or {}).get("rarity") is False
             if len(c["box"]) == 6:                                                 # 立体：平面の枠と、断面の範囲（始まり, 枚数）に分ける
                 x, y, z, w, h, d = c["box"]

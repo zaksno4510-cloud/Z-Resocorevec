@@ -264,7 +264,7 @@ def _sift(rows, maybe, d, use, why, usual, laid, ma, ref, goods, rules, base, K)
     return rows, maybe, shapes, goods, alike
 
 
-def _told(rows, maybe, shapes, A, first, d, use, see, numbers, laid, ref, test, rules, K):
+def _told(rows, maybe, shapes, A, first, d, use, see, numbers, laid, ref, test, rules, K, slipped=None):
     """場所ごとに、名前・大きさ・動いた先を付けて並べる：(確か, 候補, 場所ごとの番号, 候補の本当の場所)"""
     b0, R, sig, lines, C, (h, w) = d.b0, d.R, d.sig, d.lines, d.R.shape[-1], use.shape
     out = PC.places(rows, A, first, b0, R, sig, see, test, numbers, ref.loose)
@@ -286,6 +286,10 @@ def _told(rows, maybe, shapes, A, first, d, use, see, numbers, laid, ref, test, 
         if s["strength"] >= 1:
             out.append(PC.shape_row(s, len(out) + 1, K, test.spacing))
             numbers[s["where"]] = len(out)
+    for r, m in PC.slid(slipped, laid.bend, A, sig, use, numbers, K, laid.error) if slipped is not None else ():
+        r["difference"] = [0.] * A.shape[2] if A.shape[2] > 1 else 0.
+        out.append({"no": len(out) + 1, **r, **PC.levels(m, A, b0)})
+        numbers[m] = len(out)
     faint = [s for s in shapes if s["strength"] < 1]
     maybe = [r for r in maybe if not any((r["where"] & s["where"]).any() for s in shapes)]
     busy = np.zeros((h, w), np.uint8)
@@ -407,13 +411,14 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     usual_down = [float(np.median(d[use])) if np.ndim(d) else float(d) for d in seeker.down]         # ふつうの所の物差し（縁の上・隠した所は、これより大きい）
     base["limit"] = PC.limits(sig, use, usual_down, K, test, [v for v, _ in habits])
     numbers = np.zeros((h, w), np.int32)
-    out, guess, marks, own = _told(rows, maybe, shapes, A, first, d, use, see, numbers, laid, ref, test, rules, K)
+    out, guess, marks, own = _told(rows, maybe, shapes, A, first, d, use, see, numbers, laid, ref, test, rules, K, eased if ref.goods is None and ref.count == 1 and not rules.loose and laid.bend is not None else None)
     causes, firm = CA.Causes(R, sig, b0 - R, use), None if goods is None else float(np.interp(len(goods), GO.GOODS[0], GO.GOODS[2]))
     rare = ref.goods is not None and not ref.loose and len(goods) >= RA.FEW
     for r in out + guess:                                     # どの見方で、違うと言えたか（True・False。None は、その見方では測れない）
         on = own.get(r["no"], marks == r["no"])
-        r["cause"] = causes.of(on)
-        r["views"] = {"noise": bool((above & on).any()) or "tint" in r, "goods": None if firm is None or "times_goods" not in r else r["times_goods"] >= round(firm, 1),
+        slipped = "move_px" in r.get("trait", {})             # ずれを直す段で見つけたずれ：直した後の差は無いので、「ずれで説明できるか」は問わない
+        r["cause"] = {} if slipped else causes.of(on)
+        r["views"] = {"noise": bool((above & on).any()) or "tint" in r or "part" in r or slipped, "goods": None if firm is None or "times_goods" not in r else r["times_goods"] >= round(firm, 1),
                       "rarity": None if not rare or "rarity" not in r and GO.brink(r["box"], use) else r.get("rarity", 9.) <= rules.false_per_picture,
                       "form": True if "form" in r or "shape" in r else None, "tint": True if "tint" in r else None, "taking": r["cause"]["all"] < CA.HALF if r["cause"] else None}
         r["trust"] = CA.trust(r["views"], r["no"] <= len(out))
