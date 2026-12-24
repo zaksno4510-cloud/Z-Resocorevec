@@ -1,5 +1,15 @@
 # Z-Resocorevec
 
+汎用高精度画像解析エンジン
+
+「画像とは何か」を原点に、画素・空間・構造・時間・観測条件を多角的に解析し、画像から得られる情報を可能な限り引き出すことを目指した汎用高精度画像解析エンジン。
+
+## General-Purpose, High-Precision Image Analysis Engine
+
+Built on the fundamental question “What is an image?”, Z-Resocorevec is a general-purpose, high-precision image analysis engine designed to extract as much information as possible from images by analyzing pixels, space, structure, time, and imaging conditions from multiple angles.
+
+## できること
+
 画像の構造と変化を測る、分野を選ばない解析エンジン。元の値（16 bit・小数・HU・温度など）のまま読み、位置と明るさのずれを直し、その絵の雑音を物差しにして違いを見つける。AI は使っていない。
 
 **診断や、検査の合否の判断はしない。** 数のほとんどは合成の絵の値。本物の写真では、白黒 2 色の基板（傷の多くは人が描き足した物）で一度確かめただけで、弱い濃さの違いを本物でどこまで見つけられるかは、まだ言えない。
