@@ -16,6 +16,7 @@ from . import compare as C, flex
 from .bulk import Bulks
 from .compare import Rules, _mad, _noise, _over
 from .volume import Volume
+from .say import phrase
 
 SCALES = (.7, 1.4, 2.8, 5.6)             # px：窓の広さ（標準偏差、よこの画素で）
 POINTS = 200000                          # 位置合わせに使う点の数
@@ -245,11 +246,11 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     rules = rules or Rules()
     a, b = (np.asarray(p.values, np.float32) for p in (ref, test))
     ma, mb = (np.zeros(p.values.shape, bool) if p.missing is None else p.missing for p in (ref, test))
-    notes = [*(f"基準：{n}" for n in ref.notes), *test.notes]
+    notes = [*(phrase("基準：{0}", n) for n in ref.notes), *test.notes]
     base = {"size": list(b.shape[::-1]), "unit": test.unit, "spacing_mm": test.spacing, "rules": rules.name, "notes": notes}
     cannot = lambda why: {"verdict": "比べられない", "why": why, **base, "changes": [], "maybe": [], "_": {}}          # noqa: E731
     if ref.unit != test.unit and ref.unit and test.unit:
-        return cannot(f"値の単位が違います（{ref.unit} と {test.unit}）")
+        return cannot(phrase("値の単位が違います（{0} と {1}）", ref.unit, test.unit))
     if bool(ref.spacing) != bool(test.spacing) or (not test.spacing and a.shape != b.shape):
         return cannot("片方の間隔（mm）が分からないので、重ねられません。--spacing で教えてください")
     if min(b.shape) < 3 or min(a.shape) < 3:
@@ -330,7 +331,7 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     hot = float((np.maximum(score(0), score(1)) > K)[use].mean())
     base["differs"] = round(hot, 5)
     if hot > C.WIDE:
-        return cannot(f"見える所の {hot:.0%} が違います。別の物か、位置が合っていません")
+        return cannot(phrase("見える所の {0:.0%} が違います。別の物か、位置が合っていません", hot))
     usual = use & (np.maximum(np.abs(F[0]) / unit[0], np.abs(F[1]) / unit[1]) > K)
 
     taken, rows, maybe, small = np.zeros(b.shape, bool), [], [], 0
@@ -400,7 +401,7 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
             out, guess = ([c for c in q if c not in push] for q in (out, guess))
             if push:
                 base["pushed"] = push
-                notes.append(f"{len(push)} か所は、前と今の体積が誤差の中で同じ。まわりが伸び縮みして押されただけと見て、違いに数えず、灰色で見せた")
+                notes.append(phrase("{0} か所は、前と今の体積が誤差の中で同じ。まわりが伸び縮みして押されただけと見て、違いに数えず、灰色で見せた", len(push)))
     return {"verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": float(best.max()) > line, "threshold": round(K, 2),
             "_": {"ref": A, "see": use, "marks": marks, "usual": usual & (marks == 0), "diff": R, "where": lambda c: _mm(laid, c, a.shape, b.shape, gr, gt)}}
 
@@ -519,7 +520,7 @@ def _limits(sig, use, unit, K, widths, gap, mm) -> list:
                 e = np.exp(-t ** 2 / 2 / q ** 2) / np.sqrt((_line(q) ** 0 * np.exp(-np.arange(-int(np.ceil(3 * q)), int(np.ceil(3 * q)) + 1) ** 2 / q ** 2)).sum()) if q else (t == 0).astype(float)
                 v = np.tensordot(e, v, (0, 0))
             gain = max(gain, float(v) / u)
-        row = {"diameter_px": d, "least_difference": float(f"{(K + 1.28) / gain * s:.3g}")}
+        row = {"diameter_px": d, "least_difference": float(phrase("{0:.3g}", (K + 1.28) / gain * s))}
         if mm:
             row["diameter_mm"] = round(d * flat, 2)
         out.append(row)

@@ -16,6 +16,7 @@ from scipy import ndimage, optimize
 
 from . import align as AL, compare as C, things as T
 from .read import Picture
+from .say import phrase, phrases
 
 LEVELS = 32                  # 切り出しで試す、濃さの段の数
 CLEAR = 4.                   # 縁の急さが、絵のふだんの急さの何倍なら「はっきりしている」か
@@ -326,7 +327,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     for i, g in enumerate(tops[0]):
         no += 1
         j = back.get(i)
-        n = _node(f"{no}", "物", "台紙", g["r"], tops[1][j]["r"] if j is not None else None)
+        n = _node(phrase("{0}", no), "物", "台紙", g["r"], tops[1][j]["r"] if j is not None else None)
         nodes.append(n)
         first[i] = n["id"]
         s = by.get((i, j))
@@ -351,7 +352,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     for j, h in enumerate(tops[1]):
         if j not in pairs:
             no += 1
-            n = _node(f"{no}", "物", "台紙", None, h["r"])
+            n = _node(phrase("{0}", no), "物", "台紙", None, h["r"])
             n["history"] = [_still(h, B, A, "新しい")]
             source = next((k for k, g in enumerate(tops[0]) if (g["m"] & h["m"]).sum() > .6 * h["px"] and g["sign"] == h["sign"]), None)
             if n["history"] != ["新しい"]:
@@ -396,7 +397,7 @@ def _say_own(n, s, sigma) -> None:
         say.append("回った")
     if abs(p[4]) > max(SAY * e[4], .3 * sigma):
         say.append("濃さが上がった" if p[4] > 0 else "濃さが下がった")
-    n["history"] = ["・".join(say) or "同じ"]
+    n["history"] = [phrases("・", say) or "同じ"]
 
 
 def _parts(found, nodes, n, s, g, h, old, now, B, sigma, K) -> None:
@@ -423,7 +424,7 @@ def _parts(found, nodes, n, s, g, h, old, now, B, sigma, K) -> None:
     k = 0
     for p in parts:
         k += 1
-        q = _node(f"{n['id']}-{k}", "所", n["id"], p["old"] and p["old"]["r"], p["now"] and p["now"]["r"])
+        q = _node(phrase("{0}-{1}", n['id'], k), "所", n["id"], p["old"] and p["old"]["r"], p["now"] and p["now"]["r"])
         q["mapped"] = to(p["old"]["r"]["at"]) if p["old"] else p["now"]["r"]["at"]
         q["share"] = _address(q["now"]["at"] if q["now"] else q["mapped"], h["r"], turn)
         nodes.append(q)
@@ -431,7 +432,7 @@ def _parts(found, nodes, n, s, g, h, old, now, B, sigma, K) -> None:
     for spot in fresh:
         k += 1
         ys, xs = np.nonzero(spot["m"])
-        q = _node(f"{n['id']}-{k}", "所", n["id"], None, None)
+        q = _node(phrase("{0}-{1}", n['id'], k), "所", n["id"], None, None)
         q["now"] = {"at": [round(float(xs.mean()), 2), round(float(ys.mean()), 2)], "size": [len(ys), round(float(np.sqrt(len(ys))), 1)], "value": None, "edge": False}
         q["share"], q["history"] = _address(q["now"]["at"], h["r"], turn), [_say_spot(spot, s, B, sigma)]
         q["change"], q["sure"] = _change(spot["m"], s, sigma), round(spot["strength"] / K, 2)
@@ -499,7 +500,7 @@ def _say_part(nodes, q, p, s, B, sigma, n, h, turn, K) -> None:
         r = p["now"]["r"] if p["now"] else None
         for k, t in enumerate(inner, 1):
             ys, xs = np.nonzero(t["m"])
-            c = _node(f"{q['id']}-{k}", "中", q["id"], None, None)
+            c = _node(phrase("{0}-{1}", q['id'], k), "中", q["id"], None, None)
             c["now"] = {"at": [round(float(xs.mean()), 2), round(float(ys.mean()), 2)], "size": [len(ys), round(float(np.sqrt(len(ys))), 1)], "value": None, "edge": False}
             c["share"], c["in_part"] = _address(c["now"]["at"], h["r"], turn), _address(c["now"]["at"], r, turn) if r else None
             c["change"], c["sure"] = _change(t["m"], s, sigma), round(t["strength"] / K, 2)
@@ -516,4 +517,4 @@ def _say_part(nodes, q, p, s, B, sigma, n, h, turn, K) -> None:
         q["grown"] = [round(100 * grow, 1), round(100 * e, 1)]
         if abs(grow) > max(SAY * e, .1):
             say.append("広がった" if grow > 0 else "縮んだ")
-    q["history"] = ["・".join(say) or "形が変わった"]
+    q["history"] = [phrases("・", say) or "形が変わった"]

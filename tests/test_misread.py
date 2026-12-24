@@ -132,3 +132,23 @@ def test_a_strong_change_is_not_read_as_a_bend(seed):
     got = compare(*(Picture(np.float32(q + r.normal(0, noise, q.shape))) for q in (was, now)))
     assert not got["place"].get("bend_px")
     assert len(got["changes"]) == 1 and np.hypot(got["changes"][0]["at"][0] - at[0], got["changes"][0]["at"][1] - at[1]) < 2
+
+
+def test_an_upside_down_board_is_still_compared():
+    """逆さに置いた基板：光った所が二枚で違っても、逆さのまま合わせて、傷を言う（本物の基板で「比べられない」になった）"""
+    r = np.random.default_rng(5)
+    v = np.full((260, 340), 70., np.float32)
+    for _ in range(40):
+        x, y, w, h = r.integers(20, 290), r.integers(20, 220), r.integers(8, 36), r.integers(8, 30)
+        v[y:y + h, x:x + w] = r.uniform(40, 170)
+    now = v.copy()
+    for k in range(12):                                      # 光る所は、撮るたびに違う
+        cv2.circle(v if k % 2 else now, (int(r.integers(30, 310)), int(r.integers(30, 230))), 4, 250, -1)
+    cv2.circle(now, (170, 130), 7, 235, -1)
+    M = cv2.getRotationMatrix2D((169.5, 129.5), 178, 1.)
+    turned = cv2.warpAffine(cv2.GaussianBlur(now, (0, 0), .8), M, (340, 260), borderValue=70)
+    was = cv2.GaussianBlur(v, (0, 0), .8)
+    got = compare(*(Picture(np.uint8(np.clip(np.rint(q + r.normal(0, 2, q.shape)), 0, 255))) for q in (was, turned)))
+    x, y = M @ (170, 130, 1)
+    assert got["place"]["how"] == "重ねた" and abs(abs(got["place"]["turn"]) - 178) < .5
+    assert any(np.hypot(c["at"][0] - x, c["at"][1] - y) < 6 for c in got["changes"])

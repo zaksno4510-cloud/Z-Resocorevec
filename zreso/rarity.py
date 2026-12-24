@@ -20,6 +20,7 @@ LOW = 3.                                  # これより弱い山は、数えな
 FEW = 4                                   # 良品がこれより少なければ、線を引けない
 APART = 9                                 # px：これより近い山は、一つと数える
 PAD = 24
+FLOOR = .001                              # これより珍しいとは言わない（少ない良品から延ばした線なので、その先の数に意味は無い）
 BRINK = 4                                 # px：見えない所（振り切れた所など）のそばは、見ない。露出が違うと境目が動くので、良品のばらつきでは測れない
 
 
@@ -130,8 +131,8 @@ def find(R: np.ndarray, sig: np.ndarray, goods: np.ndarray, fit: np.ndarray, use
         t[0] /= max(1., calm[0] / (float(np.median(calm[1:])) + 1e-9))                               # 調べる絵の雑音が良品より大きい時は、その分だけ線を上げる
         line = _Line(np.concatenate([_peaks(v)[0] for v in t[1:]]), n)
         firm = line.height(sure / len(top))
-        out += [{"rate": line(float(v)) * len(top), "times": float(v) / firm, "at": (int(y), int(x)), "kind": kind, "window": int(best[kind][y, x])} for v, y, x in zip(*_peaks(t[0]))]
-    out = sorted((q for q in out if q["rate"] <= max(sure, maybe)), key=lambda q: q["rate"])
+        out += [{"rate": max(line(float(v)) * len(top), FLOOR), "times": float(v) / firm, "at": (int(y), int(x)), "kind": kind, "window": int(best[kind][y, x])} for v, y, x in zip(*_peaks(t[0]))]
+    out = sorted((q for q in out if q["rate"] <= max(sure, maybe)), key=lambda q: (q["rate"], -q["times"]))
     seen: list[dict] = []
     for q in out:                                             # 三つの種類で同じ所に立った山は、一番珍しい一つに
         if any(max(abs(q["at"][0] - p["at"][0]), abs(q["at"][1] - p["at"][1])) <= APART for p in seen):

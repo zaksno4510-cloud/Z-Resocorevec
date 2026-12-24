@@ -16,6 +16,7 @@ from scipy import ndimage
 from . import align as AL, focus as FO, tilt as TL
 from .compare import CompareError, Rules, _for_bend, _match_light, _prepare, blown, vague
 from .read import Picture, ReadError
+from .say import phrase
 
 ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
 FEW = 5                      # これより少ないと、場所ごとの揺れは当てにしにくい
@@ -25,7 +26,7 @@ ALIKE = 1.5                  # 平均に残った細かい模様が、雑音だ�
 
 def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules, net: bool = False) -> tuple[np.ndarray, AL.Laid, float] | None:
     """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方, 照明のむらとみなして引いた分 %)。見えない所は NaN。位置を合わせられなければ None。
-    net は、同じ設計の良品どうしの時：照明のゆるいむらを、網でも合わせる"""
+    net は、同じ設計の良品どうしの時：照明のゆるいむらを、網でも合わせる（白黒の絵だけ。色の写真では、部品に広く付いた汚れや焼けまで吸い取る）"""
     laid = AL.align(v, aim, m, off, loose=rules.loose, vague=vague(one, goal, rules))
     if rules.tilt:
         laid = TL.tilt(v, aim, m, off, laid)
@@ -38,7 +39,7 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules, net: bool = 
     v = v if v.ndim == 3 else v[..., None]
     see, lost, uneven = ~(m | off), blown(one, goal, laid, m0, aim.shape[:2]), 0.
     if rules.light == "fit" and see.sum() >= 400:
-        v, told = zip(*[_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see, net=net) for c in range(aim.shape[2])])
+        v, told = zip(*[_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see, net=net and aim.shape[2] == 1) for c in range(aim.shape[2])])
         v, uneven = np.dstack(v), max(t["uneven"] for t in told)
         v = np.where(lost & see[..., None], aim, v)           # どちらも振り切れた所は、明るさを合わせた後も、同じ「分からない」のまま
     return np.where(m[..., None], np.nan, v).astype(np.float32), laid, uneven
@@ -69,7 +70,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         if k:
             got = onto(v, m, aim, off, pictures[k], pictures[0], rules, not people)
             if got is None:
-                raise CompareError(f"正常の {k + 1} 枚目（{pictures[k].name}）は、ほかの絵と位置を合わせられません")
+                raise CompareError(phrase("正常の {0} 枚目（{1}）は、ほかの絵と位置を合わせられません", k + 1, pictures[k].name))
             stack.append(got[0])
             uneven.append(got[2])
             ends.append(_ends_on(pictures[k], got[1], m, off.shape))
@@ -92,19 +93,19 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
             notes.append("どの絵にも共通の模様が見つからず、物と台を見分けられない。絵の全体を比べる")
         else:
             off |= ground
-            notes.append(f"物の外（良品どうしで模様がそろわず、絵の縁につながる所。台や布）とみなした、絵の {ground.mean():.0%} は比べない")
+            notes.append(phrase("物の外（良品どうしで模様がそろわず、絵の縁につながる所。台や布）とみなした、絵の {0:.0%} は比べない", ground.mean()))
     aim = np.where(off[..., None], 0, aim)
     for k, o in enumerate([] if people else odd):             # 別の人たちは、形が一人ずつ違う。違う所がある事は、知らせにならない
         lab, n = ndimage.label(ndimage.binary_opening(o))
         big = [s for s, c in zip(ndimage.find_objects(lab), np.bincount(lab.ravel())[1:]) if c >= 9]
         if big:
             s = big[0]
-            notes.append(f"正常の {k + 1} 枚目（{pictures[k].name}）に、ほかと違う所が {len(big)} か所（一つは ({(s[1].start + s[1].stop) // 2}, {(s[0].start + s[0].stop) // 2}) あたり）。傷のある絵が混ざっていないか見てください。そこは使っていません")
+            notes.append(phrase("正常の {0} 枚目（{1}）に、ほかと違う所が {2} か所（一つは ({3}, {4}) あたり）。傷のある絵が混ざっていないか見てください。そこは使っていません", k + 1, pictures[k].name, len(big), (s[1].start + s[1].stop) // 2, (s[0].start + s[0].stop) // 2))
     if len(raw) < FEW:
-        notes.append(f"正常が {len(raw)} 枚と少ないので、場所ごとの揺れはまだ粗い")
+        notes.append(phrase("正常が {0} 枚と少ないので、場所ごとの揺れはまだ粗い", len(raw)))
     first = pictures[0]
     out = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=next((p.unit for p in pictures if p.unit), None), spacing=first.spacing, missing=off if off.any() else None,
-                  colours=first.colours, inverted=first.inverted, name=f"正常 {len(raw)} 枚", notes=notes, edges=_share(ends))
+                  colours=first.colours, inverted=first.inverted, name=phrase("正常 {0} 枚", len(raw)), notes=notes, edges=_share(ends))
     out.spread, out.count = np.where(off[..., None], 0, spread).astype(np.float32), len(raw)
     out.goods = np.nan_to_num(stack - aim, nan=0.).astype(np.float32) * (len(raw) / (len(raw) - 1))        # 自分も真ん中に入っている分、外れは小さく出る。その分を戻す
     out.goods[:, off] = 0
@@ -211,7 +212,7 @@ def load(path) -> Picture:
             p.edges = z["ends"].astype(np.float32) if "ends" in z.files else None
             return p
     except (OSError, ValueError, KeyError, EOFError) as error:
-        raise ReadError(f"{path.name}：正常の台帳として読めません") from error
+        raise ReadError(phrase("{0}：正常の台帳として読めません", path.name)) from error
 
 
 def unrest(mean: np.ndarray, spread: np.ndarray, use: np.ndarray) -> np.ndarray:

@@ -93,3 +93,10 @@ def test_colours_say_how_the_views_agree():
     assert CA.trust({"noise": True, "taking": False}, True) == "purple"
     assert CA.trust({"noise": False, "goods": True, "rarity": True}, True) == "purple"
     assert CA.trust({"noise": True}, False) == "yellow"
+
+
+def test_a_hidden_place_does_not_stop_the_answer():
+    """候補の場所が、ほかの違いの下に丸ごと隠れても、落ちずに答える（基板の絵で、実際に落ちた）"""
+    z = np.zeros((20, 30, 1), np.float32)
+    got = CA.Causes(z, z + 1, z, np.ones((20, 30), bool))
+    assert got.of(np.zeros((20, 30), bool)) == {}

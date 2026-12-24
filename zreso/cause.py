@@ -9,11 +9,12 @@ import numpy as np
 
 MARGIN = 4                                # px：違う所のまわりを、少なくともどれだけ一緒に見るか。ずれとぼけは、この近さまで（縁の一部だけが動く事がある）。明るさは、違う所と同じ広さのまわりまで（まわりが変わっていないなら、照明ではない）
 MANY = 40000                              # 広い所は、この数まで間引いて計算する
-EDGE, SHOOK, SLIP, GOODS, SHADE, BLUR, BEND, UNSEEN, BLOWN = range(1, 10)          # 灰色と斜線の理由
+EDGE, SHOOK, SLIP, GOODS, SHADE, BLUR, BEND, HABIT, LEFT, UNSEEN, BLOWN = range(1, 12)          # 灰色と斜線の理由
 WHY = {EDGE: "縁の重ね残りの範囲（重ねる時に、いつも少し残る分）", SHOOK: "物の縁が、ふだんゆれる範囲で動いただけ", SLIP: "縁のわずかなずれだけで説明できる", GOODS: "良品どうしでも、同じ所が同じくらい違う",
-       SHADE: "明るさのむらを直したら合った", BLUR: "ぼけをそろえたら合った", BEND: "なだらかなずれを直したら合った", UNSEEN: "比べていない（写っていない・重ならない・比べないと決めた）", BLOWN: "比べられない（二枚とも振り切れている）"}
+       SHADE: "明るさのむらを直したら合った", BLUR: "ぼけをそろえたら合った", BEND: "なだらかなずれを直したら合った", HABIT: "絵のくせ（しま・むら・ざらつき）とみなして引いた分。絵の広い所に付いた変化が混ざる事がある",
+       LEFT: "弱いか小さいので、違いとも候補とも数えなかった差。撮り方では説明できていない", UNSEEN: "比べていない（写っていない・重ならない・比べないと決めた）", BLOWN: "比べられない（二枚とも振り切れている）"}
 HALF = .5                                 # 撮り方の違いだけで、これ以上説明できるなら、「撮り方では説明できない」とは言わない
-NAMES = {"noise": "雑音より大きい", "goods": "良品どうしの違いより大きい", "rarity": "良品ではめったに出ない", "form": "まわりから浮いた形", "taking": "撮り方（明るさ・ずれ・ぼけ）では説明できない"}
+NAMES = {"noise": "雑音より大きい", "goods": "良品どうしの違いより大きい", "rarity": "良品ではめったに出ない", "form": "まわりから浮いた形", "tint": "良品のどの一枚にも無い色", "taking": "撮り方（明るさ・ずれ・ぼけ）では説明できない"}
 
 
 class Causes:
@@ -34,6 +35,8 @@ class Causes:
     def of(self, where) -> dict:
         """その場所の差のうち、明るさ・ずれ・ぼけだけで説明できる割合（0〜1）。all は、三つを合わせて"""
         ys, xs = np.nonzero(where)
+        if not len(ys):
+            return {}
         far = MARGIN + int(max(np.ptp(ys), np.ptp(xs)))
         box = np.s_[max(0, ys.min() - far):ys.max() + far + 1, max(0, xs.min() - far):xs.max() + far + 1]
         at = np.flatnonzero(self.use[box])

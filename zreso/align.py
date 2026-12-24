@@ -28,7 +28,8 @@ LOOSE = (16.,) * 4 + (8.,) * 4 + (4.,) * 4 + (2., 2., 1.)            # 別の物
 FREE = 2.5               # その時の、ありそうな伸び縮みと上限を、何倍まで許すか
 PLAIN = .5               # px：手がかりの少ない絵では、ずれがこれより大きい時だけ信じる
 FLAT = .33               # 1 px ならした雑音が作る傾きの 2 乗の、雑音の 2 乗に対する割合（二枚の差の雑音で数えて、二つの向きの合計）
-HALF, TOP = .5, 25.        # ずれを直して、そこの違いがこの割合まで減らなければ、ずれでなく変化。TOP：一つの画素を、雑音の 2 乗の何倍まで重く見るか
+STRONG = .2                # 節ひとつの受け持ちの広さで均した、雑音の 2 乗の何倍残れば、強い変化とみなすか（弱い残りは、変化でも、ずれの直し残りでもありうる）
+LEFT, TOP = .9, 25.        # ずれを直しても、そこの違いがこの割合より多く残れば、ずれでなく変化かもしれない（傷の縁では .92〜1.0、まだ直している途中の文字では .67〜.87）。TOP：一つの画素を、雑音の 2 乗の何倍まで重く見るか
 SURE = 4.0               # 誤差の何倍動いて、はじめて「ずれている」と言うか
 LOST = 1.0               # px：四隅の誤差がこれを超えたら、位置は確かめられない
 LOST_LOOSE = 5.          # px：別の物どうしの時の、その上限。形が同じでない分だけ誤差は大きく出るが、この後で、なだらかに直す
@@ -469,6 +470,7 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
             if stay[1] is not None and _one_place(ra, tb, oa, ob, (still,), None, max(sd, FINE)):
                 return Laid(np.eye(2, 3), "動かさない", 0., stay[2])
         p, cov, agree, _ = done[pick]
+        rough = agree                                                                     # 極端な点を切った絵での似かた。切らずに詰めた後は、光った所の違いの分だけ、同じ答えでも低く出る
         if not loose:                                                                     # ここからは、極端な点も切らずに見る（切り口が、縁のずれに化ける）。変わった点には、重みで引っぱられない
             ra, tb = (cv2.GaussianBlur(_shrink(q, g.shape[::-1]) if g.shape != q.shape else q, (0, 0), 1.) for g, q in ((ra, one_tone(ref, miss_ref, cut=False)), (tb, one_tone(test, miss_test, cut=False))))
         if not strip:                                                                     # 最後の詰め：照明のむらを引き、振り切れた所とその縁を見ない
@@ -484,12 +486,13 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
             vague = None
     else:
         p, cov, agree, _ = done[0]
+        rough = agree
     if cov is None:
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", np.inf, agree)
     error = _worst(cov, *b.shape)
     moved = float(np.abs(_corner(*b.shape) @ (p - still)).max())
     far_turn = abs(np.degrees(np.arctan2(p[1], p[0]))) > NEAR
-    if error > (LOST_LOOSE if loose else LOST) or agree < (2 * LIKE if far_turn else LIKE):
+    if error > (LOST_LOOSE if loose else LOST) or (max(agree, rough) < 2 * LIKE if far_turn else agree < LIKE):
         return Laid(_matrix(still, b.shape, a.shape), "確かめられない", error, agree)
     if same and moved < max(SURE * error, .03):
         return Laid(np.eye(2, 3), "そのまま", error, agree, vague=vague, strip=strip)
@@ -526,6 +529,30 @@ def where(laid: Laid, h: int, w: int):
         k = M[2, 0] * x + M[2, 1] * y + M[2, 2]
         return (M[0, 0] * x + M[0, 1] * y + M[0, 2]) / k, (M[1, 0] * x + M[1, 1] * y + M[1, 2]) / k
     return M[0, 0] * x + M[0, 1] * y + M[0, 2], M[1, 0] * x + M[1, 1] * y + M[1, 2]
+
+
+def _slid_here(new, old, y, x, r, floor, far=4) -> bool:
+    """(y, x) のまわり ±r を、±far px まで動かし、少しぼかす（細かさの違い）だけで、そこの違いの 2/3 より多くが消えるか。ゆるい明暗は見ない。
+    floor：雑音だけの所の、一画素あたりの違い（2 乗）。どこにでも残るので、引いてから比べる"""
+    h, w = new.shape
+    y0, y1, x0, x1 = max(y - r, far), min(y + r, h - far), max(x - r, far), min(x + r, w - far)
+    if y1 - y0 < 8 or x1 - x0 < 8:
+        return False
+    n, mid = 4, far * 4
+    cut = (slice(y0 - far, y1 + far), slice(x0 - far, x1 + far))
+    a, b = (v[cut] - cv2.GaussianBlur(v[cut], (0, 0), 4.) for v in (np.float32(old), np.float32(new)))
+    v, u = np.mgrid[:a.shape[0] * n, :a.shape[1] * n].astype(np.float32) / n
+    fines = lambda s: cv2.remap(cv2.GaussianBlur(a, (0, 0), s) if s else a, u, v, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)            # noqa: E731    1/4 px ごと
+    inside = lambda q: q[far:q.shape[0] - far, far:q.shape[1] - far]                                          # noqa: E731
+    left = lambda T, fine, i, j: float(((T - fine[i::n, j::n][:T.shape[0], :T.shape[1]]) ** 2).sum())         # noqa: E731
+    T, fine = inside(b), fines(0)
+    at, first = (mid, mid), left(T, fine, mid, mid)
+    for step in (n, 2, 1):                                    # 粗く全部、それから近くを細かく
+        span = range(-far, far + 1) if step == n else range(-2, 3)
+        at = min(((i, j) for i in (at[0] + step * k for k in span) for j in (at[1] + step * k for k in span) if 0 <= i <= 2 * mid and 0 <= j <= 2 * mid), key=lambda q: left(T, fine, *q))
+    best = min([left(T, fine, *at)] + [f for s in (.4, .7, 1.) for f in (left(T, fines(s), *at), left(inside(cv2.GaussianBlur(b, (0, 0), s)), fine, *at))])
+    least = floor * T.size
+    return best - least < (first - least) / 3 or first < 1.3 * least
 
 
 def _gentle(H, r, d, stiff, knot, free=1.) -> np.ndarray:
@@ -593,18 +620,30 @@ def bend(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.
     trust, looked = np.ones(P.shape[0]), 0
 
     def changed(now, d) -> np.ndarray:
-        """ずれを直しても、そこの違いの半分も減らない節。ずれたのでなく、そこの物が変わった（強い傷の縁の片側だけを、ずれで説明してしまう事がある）"""
-        far, on, s = [], np.zeros(P.shape[0], bool), None
+        """ずれを直しても、そこの違いがほとんど減らず、そこだけをどう動かしても説明の付かない節。ずれたのでなく、そこの物が変わった
+        （強い傷の縁の片側だけを、ずれで説明してしまう事がある）。減ったかどうかだけで決めると、まだ直している途中の強い縁まで、変化に見える"""
+        far, on, s, both = [], np.zeros(P.shape[0], bool), None, []
         for how in (laid, now):
             A, gone = lay(a, miss_ref, how, (h, w))
-            e = (softs[1.] - cv2.GaussianBlur(A, (0, 0), 1.))[pick].ravel()
+            both.append(cv2.GaussianBlur(A, (0, 0), 1.))
+            e = (softs[1.] - both[-1])[pick].ravel()
             ok = ~(gone | blind(how, 1.))[pick].ravel()
             e = e - np.median(e[ok])
             s = s or 1.4826 * np.median(np.abs(e[ok])) + 1e-6                             # 雑音の物差しは、同じ物を使う
             far.append(np.maximum(np.minimum((e / max(s, FINE)) ** 2, TOP) - 1, 0) * ok)
             on = on | ~ok
-        was, still = (P.T @ (q * ~on) for q in far)
-        return (np.hypot(*d.T) > BENT / 2) & (was > 0) & (still > HALF * was)
+        many = np.maximum(P.T @ (~on).astype(float), 1.)
+        was, still = (P.T @ (q * ~on) / many for q in far)
+        mid = np.median(still)                                                           # 絵のどこにでも残る分（粒・雑音の裾）。これを引かないと、正しく直したずれまで「減っていない」に見える
+        rare = still - mid > np.maximum(3 * 1.4826 * np.median(np.abs(still - mid)), STRONG)
+        out = (np.hypot(*d.T) > BENT / 2) & rare & (still - mid > LEFT * (was - mid))
+        if out.any():
+            q = softs[1.] - both[0]
+            q = (q - cv2.GaussianBlur(q, (0, 0), 4.))[pick].ravel()[~on]
+            floor = float((1.4826 * np.median(np.abs(q - np.median(q)))) ** 2)
+        for k in np.flatnonzero(out):
+            out[k] = not _slid_here(softs[1.], both[0], int(k // nx * knot), int(k % nx * knot), int(knot), floor)
+        return out
     for turn in range(-len(steps) + 1, 12):                                              # 初めの何回かは、ぼかした絵で大まかに（細い字や線は、ずれが太さを超えると、合わせ所を見失う）
         blur = steps[min(turn + len(steps) - 1, len(steps) - 1)]
         near = max(1., blur / 2) if loose else 1.                                         # px：まだこれくらいずれている、と見ておく

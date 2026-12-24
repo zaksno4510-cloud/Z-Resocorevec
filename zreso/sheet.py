@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import align as AL
+from .say import phrase
 
 ACROSS = 16                  # 長い辺を、およそ何マスに分けるか
 NICE = (1, 2, 2.5, 5, 10)    # きりの良い大きさ
@@ -37,9 +38,9 @@ class Sheet:
 
     def name(self, no: int) -> str:
         if not 1 <= no <= self.rows * self.cols:
-            raise ValueError(f"シートに {no} 番はありません（1〜{self.rows * self.cols}）")
+            raise ValueError(phrase("シートに {0} 番はありません（1〜{1}）", no, self.rows * self.cols))
         r, c = divmod(int(no) - 1, self.cols)
-        return f"{letters(r)}-{c + 1}"
+        return phrase("{0}-{1}", letters(r), c + 1)
 
     def number(self, name: str) -> int:
         """C-7 → 通し番号"""
@@ -51,9 +52,9 @@ class Sheet:
                     raise ValueError
                 row = row * 26 + ord(k) - 64
         except ValueError:
-            raise ValueError(f"マスの番号は C-7 の形です：{name}") from None
+            raise ValueError(phrase("マスの番号は C-7 の形です：{0}", name)) from None
         if not (1 <= row <= self.rows and 1 <= col <= self.cols):
-            raise ValueError(f"シートに {name} はありません（A-1〜{letters(self.rows - 1)}-{self.cols}）")
+            raise ValueError(phrase("シートに {0} はありません（A-1〜{1}-{2}）", name, letters(self.rows - 1), self.cols))
         return (row - 1) * self.cols + col
 
     def box(self, no: int) -> list:

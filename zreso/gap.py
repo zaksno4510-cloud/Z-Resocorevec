@@ -17,6 +17,7 @@ from scipy.special import ndtr
 
 from . import compare as C, size as Z, things as T, tree as E
 from .read import Picture
+from .say import phrase
 
 FAR = 1.                     # 小さい方の物の直径の何倍までを、となりとみなすか
 HALF = 4., 14.               # px：向き合う縁に沿って、片側に見る長さの下限と上限
@@ -256,7 +257,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
         for k, line in enumerate(lines):
             line = [float(c) for at in (line[:2], line[2:]) for c in (M @ [*at, 1])[:2]]
             got = [_along(s, line, band, spacing) for s in sheets]
-            rows.append({"id": f"線{k + 1}", "things": None, "line": [round(v, 2) for v in line], "band": band, **_compare(got[0], got[1] if test is not None else None), "share": None})
+            rows.append({"id": phrase("線{0}", k + 1), "things": None, "line": [round(v, 2) for v in line], "band": band, **_compare(got[0], got[1] if test is not None else None), "share": None})
     else:
         old, names = _split(base["tops"][0], base["found"][0])
         now, _ = _split(base["tops"][1], base["found"][1])
@@ -274,7 +275,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
                 mean = [np.mean([p[c]["r"]["diameter"] for p, c in zip(t, q)]) for t, q in (((old, old), (i, j)), *([((now, now), (back[i], back[j]))] if after else []))]
                 if was is None and after is None:
                     continue
-                row = {"id": f"{names[i]}–{names[j]}", "things": [names[i], names[j]], **_compare(was, after)}
+                row = {"id": phrase("{0}–{1}", names[i], names[j]), "things": [names[i], names[j]], **_compare(was, after)}
                 row["share"] = [None if g is None else [round(v / m, 4) for v in g["gap"]] for g, m in zip((was, after), (*mean, mean[-1]))]      # 二つの物の直径の平均に対する割合
                 rows.append(row)
     out["gaps"] = rows
@@ -290,7 +291,7 @@ def _split(tops, found):
         kids = [f for f in found if f["parent"] == me and f["sign"] == g["sign"] and f["px"] >= E.SHEET]
         apart = len(kids) > 1 and sum(f["px"] for f in kids) > .6 * g["px"]
         for n, f in enumerate(kids if apart else [g]):
-            names[len(out)] = f"{k + 1}{chr(97 + n)}" if apart else f"{k + 1}"
+            names[len(out)] = phrase("{0}{1}", k + 1, chr(97 + n)) if apart else phrase("{0}", k + 1)
             out.append(f)
     return out, names
 

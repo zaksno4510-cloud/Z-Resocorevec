@@ -17,6 +17,7 @@ from scipy import ndimage
 from . import align as AL
 from .compare import CompareError, Rules, _least, _mad, _match_light, _noise, _prepare, vague, _steep
 from .read import Picture
+from .say import phrase
 
 GRID = 16                    # px：升目の間
 WINDOW = 9.                  # px：窓の広さ（標準偏差）
@@ -76,7 +77,7 @@ def measure(ref: Picture, test: Picture, rules: Rules | None = None, still: np.n
     stretch, wrong = _stretch(got)
     notes = []
     if known.mean() < .2:
-        notes.append(f"動きを測れたのは、絵の {known.mean():.0%} だけ。残りは、手がかりになる形が無いか、二枚で絵が変わっていて分からない")
+        notes.append(phrase("動きを測れたのは、絵の {0:.0%} だけ。残りは、手がかりになる形が無いか、二枚で絵が変わっていて分からない", known.mean()))
     if still is None:
         notes.append("一番多くの升目が乗る動きを、置き方の違いとみなして引いた。絵の大半がいっしょに動いた時は、分からない（動かない所を still で指定する）")
     got.update(size=[w, h], grid=GRID, unit=test.unit, spacing_mm=test.spacing, place={**laid.told, "matrix": [[round(float(v), 6) for v in q] for q in P]}, seen=round(float(known.mean()), 4), notes=notes, stretch=stretch, stretch_error=wrong)

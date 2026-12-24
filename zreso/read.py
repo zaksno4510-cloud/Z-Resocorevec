@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from . import dicom
+from .say import phrase, phrases
 
 FLAT = (".png", ".tif", ".tiff", ".bmp", ".jpg", ".jpeg", ".webp", ".npy", ".dcm")
 ENOUGH = 20              # 画素：いちばん上（下）の値が、これだけ並べば、振り切れとみなす
@@ -103,9 +104,9 @@ def _dicom(raw: bytes, page: int | None) -> Picture:
     got = dicom.read(raw)
     a = got["stored"]
     if len(a) > 1 and page is None:
-        raise ReadError(f"一つのファイルに {len(a)} 枚入っています。何枚目かを page（0 から）で選んでください")
+        raise ReadError(phrase("一つのファイルに {0} 枚入っています。何枚目かを page（0 から）で選んでください", len(a)))
     if not 0 <= (page or 0) < len(a):
-        raise ReadError(f"{page} 枚目はありません（0〜{len(a) - 1}）")
+        raise ReadError(phrase("{0} 枚目はありません（0〜{1}）", page, len(a) - 1))
     a = a[page or 0]
     lo, hi = got["padding"]
     miss = None
@@ -123,24 +124,24 @@ def read(path, page: int | None = None, spacing: float | tuple | None = None, un
     try:
         raw = np.fromfile(path, np.uint8)
     except OSError as error:
-        raise ReadError(f"{path.name}：開けません（{error.strerror or error}）") from None
+        raise ReadError(phrase("{0}：開けません（{1}）", path.name, error.strerror or error)) from None
     data = raw.tobytes()
     try:
         if dicom.is_dicom(data[:132]):
             pic = _dicom(data, page)
         elif path.suffix.lower() not in FLAT:
-            raise ReadError(f"読める形は {'・'.join(s[1:] for s in FLAT)} です")
+            raise ReadError(phrase("読める形は {0} です", phrases('・', (s[1:] for s in FLAT))))
         else:
             pic = _flat(path, raw, data, page)
     except (dicom.DicomError, ReadError, struct.error, IndexError) as error:
-        raise ReadError(f"{path.name}：{error}") from None
+        raise ReadError(phrase("{0}：{1}", path.name, error)) from None
     pic.name = path.name
     if spacing is not None:
         said = tuple(float(v) for v in np.broadcast_to(spacing, 2))
         if min(said) <= 0:
             raise ReadError("画素の間隔は、0 より大きい数（mm）です")
         if pic.spacing and not np.allclose(said, pic.spacing, rtol=.001):
-            pic.notes.append(f"画素の間隔は、ファイルでは {pic.spacing[0]:g} mm。渡された {said[0]:g} mm を使う")
+            pic.notes.append(phrase("画素の間隔は、ファイルでは {0:g} mm。渡された {1:g} mm を使う", pic.spacing[0], said[0]))
         pic.spacing = said
     pic.unit = unit or pic.unit
     return pic
@@ -161,27 +162,27 @@ def _flat(path: Path, raw: np.ndarray, data: bytes, page: int | None) -> Picture
     else:
         count, many = 1, None
     if count > 1 and page is None:
-        raise ReadError(f"一つのファイルに {count} 枚入っています。何枚目かを page（0 から）で選んでください")
+        raise ReadError(phrase("一つのファイルに {0} 枚入っています。何枚目かを page（0 から）で選んでください", count))
     if not 0 <= (page or 0) < count:
-        raise ReadError(f"{page} 枚目はありません（0〜{count - 1}）")
+        raise ReadError(phrase("{0} 枚目はありません（0〜{1}）", page, count - 1))
     if many is not None:
         a = np.asarray(many[page or 0])
     elif count > 1:
         ok, got = cv2.imdecodemulti(raw, cv2.IMREAD_UNCHANGED)
         if not ok or len(got) != count:
-            raise ReadError(f"{count} 枚のはずが、全部は開けません")
+            raise ReadError(phrase("{0} 枚のはずが、全部は開けません", count))
         a = got[page or 0]
     else:
         a = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED) if len(raw) else None
         if a is None:
             raise ReadError("開けません（壊れているか、まだ読めない形です）")
     if a.dtype.kind not in "iuf" or a.ndim not in (2, 3) or min(a.shape[:2]) < 1:
-        raise ReadError(f"値の種類 {a.dtype}・形 {a.shape} は、絵として読めません")
+        raise ReadError(phrase("値の種類 {0}・形 {1} は、絵として読めません", a.dtype, a.shape))
     colours = "灰"
     if a.ndim == 3:
         n = a.shape[2]
         if n not in (1, 2, 3, 4):
-            raise ReadError(f"1 画素に {n} 種の値がある絵は、まだ読めません")
+            raise ReadError(phrase("1 画素に {0} 種の値がある絵は、まだ読めません", n))
         if end != ".npy" and n >= 3:
             a = a[..., [2, 1, 0, 3][:n]]                     # 青緑赤の順で来る
         if n in (2, 4):

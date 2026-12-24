@@ -14,6 +14,7 @@ from scipy import ndimage
 from . import align as AL, things as T
 from .read import Picture
 from .volume import Volume, shift
+from .say import phrase
 
 HOLD = 200                   # 一度に測る物の上限
 
@@ -28,7 +29,7 @@ def _grey(p):
     if isinstance(p, Volume):
         return p.values, np.zeros(p.values.shape, bool) if p.missing is None else p.missing
     if p.colours == "色と透け":
-        raise LedgerError(f"{p.name}：透けのある絵の番号付けは、まだできません")
+        raise LedgerError(phrase("{0}：透けのある絵の番号付けは、まだできません", p.name))
     v = p.values
     miss = ~np.isfinite(v) if v.ndim == 2 else ~np.isfinite(v).all(-1)
     v = v if v.ndim == 2 else v.mean(-1)
@@ -40,7 +41,7 @@ def things_in(p: Picture | Volume, apart: float = 5., least_px: int = T.LEAST) -
     v, miss = _grey(p)
     see = ~miss
     if not see.any():
-        raise LedgerError(f"{p.name}：値のある画素がありません")
+        raise LedgerError(phrase("{0}：値のある画素がありません", p.name))
     sigma = T.noise_of(v, see)
     lab = T.split(v, miss if miss.any() else None, sigma, apart)
     count = np.bincount(lab.ravel())
@@ -110,7 +111,7 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
             laid = AL.align(first["values"], got["values"], first["missing"], got["missing"])
             told, err = laid.told, min(laid.error, 1.)
             if laid.how == "確かめられない" and first["values"].shape != got["values"].shape:
-                raise LedgerError(f"{names[t]}：最初の絵と位置を合わせられません")
+                raise LedgerError(phrase("{0}：最初の絵と位置を合わせられません", names[t]))
             M, told["with"] = laid.M, "最初"
             if t > 1 and before["raw"]["values"].shape == got["values"].shape:            # 最初から変わり過ぎた時は、一つ前の方がよく合う
                 near = AL.align(before["raw"]["values"], got["values"], before["raw"]["missing"], got["missing"])
@@ -168,7 +169,7 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
                 book[n] = {"no": n, "since": t, "last": t, "state": "ある", "rows": [], "events": []}
                 if t:
                     whose = links["parted"].get(q["no"])
-                    event = [f"{before['own'][whose]} 番から分かれた" if whose else EDGE if q["no"] in links["edge_new"] else "新しく現れた"]
+                    event = [phrase("{0} 番から分かれた", before['own'][whose]) if whose else EDGE if q["no"] in links["edge_new"] else "新しく現れた"]
             else:
                 e = book[n]
                 if e["state"] in ("消えた", "境に入った"):
@@ -189,10 +190,10 @@ def follow(series: list, names: list | None = None, apart: float = 5., light: st
             for a, b in links["joined"].items():
                 n = before["own"][a]
                 book[n]["state"] = "くっついた"
-                book[n]["events"].append({"time": names[t], "say": [f"{own[b]} 番にくっついた"]})
+                book[n]["events"].append({"time": names[t], "say": [phrase("{0} 番にくっついた", own[b])]})
         times.append({"time": names[t], "place": told, "light": {"times": round(times_, 5), "plus": round(plus, 4), "sure": sure_light}, "noise": round(got["noise"], 5), "things": len(rows), "left_out": got["left_out"]})
         before = {"labels": seen, "values": seen_values, "rows": now, "own": own, "raw": got, "M": np.eye(2, 3) if t == 0 or all(solid) else M, "err": err}
         times[-1]["_labels"] = np.asarray([0] + [own.get(n, 0) for n in range(1, int(lab.max()) + 1)], np.int32)[lab]
     dims = 3 if solid[0] else 2
     return {"dimensions": dims, "unit": next((p.unit for p in series if p.unit), None), "spacing_mm": series[0].spacing, "times": times, "things": list(book.values()),
-            "notes": [f"{n}：{x}" for n, p in zip(names, series) for x in p.notes] + [f"{x['time']}：全体の明るさの違いか、物の値の変化か、分けられない" for x in times if not x["light"]["sure"]] + (["立体は、平行のずれだけを合わせている。回った時の位置は当てにならない"] if dims == 3 else [])}
+            "notes": [phrase("{0}：{1}", n, x) for n, p in zip(names, series) for x in p.notes] + [phrase("{0}：全体の明るさの違いか、物の値の変化か、分けられない", x['time']) for x in times if not x["light"]["sure"]] + (["立体は、平行のずれだけを合わせている。回った時の位置は当てにならない"] if dims == 3 else [])}

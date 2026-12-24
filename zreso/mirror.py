@@ -17,6 +17,7 @@ import numpy as np
 
 from . import align as AL, compare as C, normal as N
 from .read import Picture
+from .say import phrase, phrases
 
 LIKE = .6                # 返した絵との似かたがこれより低ければ、左右がそろった物とは言わない
 MATE = .3                # 向かい側の印と、これだけ重なれば、同じ組
@@ -25,7 +26,7 @@ FEW = 3                  # 正常な人の左右差は、これだけの人数�
 
 def flip(p: Picture) -> Picture:
     turn = lambda v: None if v is None else v[:, ::-1].copy()                              # noqa: E731
-    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, uneven=None, loose=False, count=1, name=f"{p.name}（左右を返した絵）", notes=[])
+    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, uneven=None, loose=False, count=1, name=phrase("{0}（左右を返した絵）", p.name), notes=[])
 
 
 def _axis(p: Picture, leave=None) -> AL.Laid:
@@ -95,7 +96,7 @@ def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> 
         book.notes.append("左右に返しても重ならない絵なので、左右の比較（mirror）の台帳には使えない")
         return
     if odd:
-        book.notes.append(f"{len(odd)} 枚（{'、'.join(odd[:3])}{' など' if len(odd) > 3 else ''}）は、左右に返すと重ならないので、左右差の範囲には使っていない")
+        book.notes.append(phrase("{0} 枚（{1}{2}）は、左右に返すと重ならないので、左右差の範囲には使っていない", len(odd), phrases('、', odd[:3]), ' など' if len(odd) > 3 else ''))
     book.gaps = np.float32(out)
 
 

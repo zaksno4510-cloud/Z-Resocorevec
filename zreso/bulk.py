@@ -14,6 +14,7 @@ from scipy.signal import fftconvolve
 from scipy.special import erf
 
 from .size import _solve
+from .say import phrase
 
 
 def _mad(v):
@@ -215,7 +216,7 @@ class Bulks:
                 if not np.isfinite(np.float64([q for v in got.values() if isinstance(v, list) for q in v] or [0.])).all():
                     got = {"why": "雑音のくせが強く、誤差を言えないので、体積も言わない"}
             except Exception as e:                                                        # 測る部品がどう転んでも、見つけた違いは必ず残す。理由は答えに書く
-                got = {"why": f"測れなかった（{type(e).__name__}：{e}）"}
+                got = {"why": phrase("測れなかった（{0}：{1}）", type(e).__name__, e)}
             c["volume"] = got
 
     def _box(self, mid, far):

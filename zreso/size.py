@@ -14,6 +14,7 @@ import numpy as np
 from scipy import ndimage, sparse
 from scipy.special import ndtr
 from scipy.sparse.csgraph import dijkstra
+from .say import phrase
 
 LAG = 4                                  # px：雑音のつながりを見る広さ
 BLUR = (.35, 3.)                         # px：ぼけの強さとして信じる範囲
@@ -665,7 +666,7 @@ class Sizes:
                 if not np.isfinite(np.concatenate([np.ravel(np.float64(q)) for k, v in got.items() if k != "why" for q in (v if isinstance(v, (list, tuple)) else [v])] or [[0.]])).all():
                     got = {"why": "雑音のくせが強く、誤差を言えないので、大きさも言わない"}
             except Exception as e:                                                       # 測る部品がどう転んでも、見つけた違いは必ず残す。理由は答えに書く
-                got = {"why": f"測れなかった（{type(e).__name__}：{e}）"}
+                got = {"why": phrase("測れなかった（{0}：{1}）", type(e).__name__, e)}
             if self.px:
                 for k, n in (("area", 2), ("area_change", 2), ("area_before", 2), ("diameter", 1), ("width", 1), ("length", 1)):
                     if k in got and (n == 2 or self.square):
@@ -707,20 +708,20 @@ def tell(size: dict | None) -> list:
         if key not in size:
             return
         v, e = size[key]
-        text = f"{sign if v > 0 else ''}{n(v, e)} ± {n(2 * e, e)} {unit}"
+        text = phrase("{0}{1} ± {2} {3}", sign if v > 0 else '', n(v, e), n(2 * e, e), unit)
         if key + mm in size:
             w, f = size[key + mm]
-            text += f"（{sign if w > 0 else ''}{n(w, f)} ± {n(2 * f, f)} {'mm²' if mm == '_mm2' else 'mm'}）"
+            text += phrase("（{0}{1} ± {2} {3}）", sign if w > 0 else '', n(w, f), n(2 * f, f), 'mm²' if mm == '_mm2' else 'mm')
         out.append([name, text])
     if "move" in size:
         (x, y), e = size["move"]
         far = float(np.hypot(x, y))
-        text = f"{n(far, e)} ± {n(2 * e, e)} px"
+        text = phrase("{0} ± {1} px", n(far, e), n(2 * e, e))
         if "move_mm" in size:
-            text += f"（{n(float(np.hypot(*size['move_mm'][0])), size['move_mm'][1])} ± {n(2 * size['move_mm'][1], size['move_mm'][1])} mm）"
-        out.append(["動いた量", text if far > 2 * e else f"誤差の中（{n(2 * e, e)} px より小さい）"])
+            text += phrase("（{0} ± {1} mm）", n(float(np.hypot(*size['move_mm'][0])), size['move_mm'][1]), n(2 * size['move_mm'][1], size['move_mm'][1]))
+        out.append(["動いた量", text if far > 2 * e else phrase("誤差の中（{0} px より小さい）", n(2 * e, e))])
     if "area_change" in size and abs(size["area_change"][0]) <= 2 * size["area_change"][1]:
-        out.append(["面積の変化", f"誤差の中（{n(2 * size['area_change'][1], size['area_change'][1])} px² より小さい）"])
+        out.append(["面積の変化", phrase("誤差の中（{0} px² より小さい）", n(2 * size['area_change'][1], size['area_change'][1]))])
     else:
         one("面積の変化", "area_change", "px²", "_mm2", "+")
     one("前の面積", "area_before", "px²", "_mm2")
@@ -729,7 +730,7 @@ def tell(size: dict | None) -> list:
     one("長さ", "length", "px", "_mm")
     one("幅", "width", "px", "_mm")
     if "width_most" in size:
-        out.append(["幅", f"{size['width_most']:.1f} px" + (f"（{size['width_most_mm']:.3g} mm）" if "width_most_mm" in size else "") + " 以下（細いか弱いため、これ以上は言えない）"])
+        out.append(["幅", phrase("{0:.1f} px", size['width_most']) + (phrase("（{0:.3g} mm）", size['width_most_mm']) if "width_most_mm" in size else "") + " 以下（細いか弱いため、これ以上は言えない）"])
     if "most" in size:
-        out.append(["面積", f"{size['most']:.0f} px² 以下（絵のぼけと同じくらい小さく、これ以上は言えない）"])
+        out.append(["面積", phrase("{0:.0f} px² 以下（絵のぼけと同じくらい小さく、これ以上は言えない）", size['most'])])
     return out

@@ -17,10 +17,11 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL
+from . import align as AL, cause as CA
 from .compare import LEFT, CompareError, Rules, _mad, _noise, _least, _prepare, _slip, _slopes, _steep, _worn, compare as pair
 from .normal import onto
 from .read import Picture
+from .say import phrase
 
 ONCE = 5.                    # 前の絵とも次の絵とも、雑音の何倍違えば「その 1 枚だけ」か
 SLID = 3.                    # px：その 1 枚だけの違いのうち、ここまでの縁のずれで説明できる物は、写った物と言わない
@@ -91,9 +92,9 @@ def _stack(series, t, rules):
         same = onto(v, m, aim, off, series[k], series[-1], rules)
         if same is None and v.shape == aim.shape and _plain(aim, off):
             same = np.where(m[..., None], np.nan, v).astype(np.float32), AL.Laid(np.eye(2, 3), "確かめられない", np.inf, 0.)
-            notes.append(f"{series[k].name}：位置を確かめる手がかりが無い絵。ずれていないものとして比べた")
+            notes.append(phrase("{0}：位置を確かめる手がかりが無い絵。ずれていないものとして比べた", series[k].name))
         if same is None:
-            notes.append(f"{series[k].name} は、今の絵と位置を合わせられないので使っていない")
+            notes.append(phrase("{0} は、今の絵と位置を合わせられないので使っていない", series[k].name))
             continue
         stack.append(same[0])
         lift = AL.lay(np.atleast_3d(series[k].ends).astype(np.float32), np.zeros(m.shape, bool), same[1], off.shape, cv2.INTER_CUBIC)[0].reshape(*off.shape, -1)
@@ -212,9 +213,10 @@ def _together(got, ways, shape) -> dict:
     for c in lists["changes"] + lists["maybe"]:
         c["way"] = ways[c.pop("_way")]
     every = lambda key: np.any([g["_"][key] for g in got], 0)                      # noqa: E731
+    why = np.max([g["_"]["why"] for g in got], 0)             # どれか一枚と比べて違ったのに、まとめた答えに残らなかった所も、黙って消さない
     keep = {"see": np.all([g["_"]["see"] for g in got], 0), "blind": every("blind"), "usual": every("usual") & (marks == 0), "eased": np.zeros(shape, bool), "bend": None, "diff": diff,
             "marks": marks, "numbers": np.where(np.isin(marks, [c["no"] for c in lists["changes"]]), marks, 0), "leave": got[lead]["_"]["leave"],
-            "why": np.where(marks > 0, 0, np.max([g["_"]["why"] for g in got], 0)).astype(np.uint8), "dull": got[lead]["_"]["dull"]}
+            "why": np.where(marks > 0, 0, np.where((why == 0) & every("marks"), CA.LEFT, why)).astype(np.uint8), "picked": np.max([g["_"]["picked"] for g in got], 0), "dull": got[lead]["_"]["dull"]}
     return {**out, **lists, "eased": [], "verdict": "違う所がある" if lists["changes"] else "違いは見つからない", "notes": list(dict.fromkeys(s for g in got for s in g["notes"])), "small": max(g["small"] for g in got),
             "more": any(g["more"] for g in got), "_": keep}
 

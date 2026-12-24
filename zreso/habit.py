@@ -11,6 +11,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy import fft, ndimage
+from .say import phrase
 
 WIDE = 256                               # px：窓の効き方を計算する升目
 TILE = 64                                # px：升目。これより長い周期のむらは、位置と明るさの合わせに任せる
@@ -82,7 +83,7 @@ def _name(P, usual) -> str:
         return "ゆるいむら"
     if np.median(more[np.abs(f - f[k]) < 1 / TILE]) > .2 * more[k]:                       # くり返しなら、強さは周波数の点に集まる。輪に沿って広がっていれば、そろわない粒
         return "ざらつき（粒のそろわない模様）"
-    return f"約 {1 / f[k]:.1f} px ごとのくり返し"
+    return phrase("約 {0:.1f} px ごとのくり返し", 1 / f[k])
 
 
 def _blob(v, s):
@@ -120,9 +121,10 @@ def _finer(v, fy, fx):
     return cv2.remap(v, *(np.float32(q * TILE + TILE // 2) for q in np.meshgrid(fx, fy)), cv2.INTER_LINEAR)
 
 
-def find(z: np.ndarray, use: np.ndarray, line: float, scene: np.ndarray | None = None) -> Habit | None:
+def find(z: np.ndarray, use: np.ndarray, line: float, scene: np.ndarray | None = None, odd: np.ndarray | None = None) -> Habit | None:
     """差 z（雑音の何倍か）の中の、くせ。line：これを超える所は傷とみなして隠す高さ。くせが無ければ None。
-    scene：絵そのもの（z と同じ目盛り）。渡すと、絵の模様が SLIP px ずれただけで出る分は、くせに数えない（まだ細かく重ねていない時に使う）"""
+    scene：絵そのもの（z と同じ目盛り）。渡すと、絵の模様が SLIP px ずれただけで出る分は、くせに数えない（まだ細かく重ねていない時に使う）
+    odd：くせでないと、もう分かっている所。そこからは、くせを読まず、引くのも、まわりから続く分だけ"""
     middle = float(np.median(z[use]))
     z = np.where(use, z - middle, 0).astype(np.float32)                                    # 全体の値の違いは、くせではない
     if not np.median(np.abs(z[use])) > 1e-6:                                               # 雑音の無い絵（塗り絵・2 値）に、くせは無い
@@ -164,7 +166,7 @@ def find(z: np.ndarray, use: np.ndarray, line: float, scene: np.ndarray | None =
 
     def hidden(rest):
         """傷らしい所を、傷ぎりぎりに隠す。細かい窓から順に見て、もう隠した所は抜いてから広い窓を掛ける（強い傷のすそまで隠すと、そこのくせを埋められない）"""
-        keep = use.copy()
+        keep = use.copy() if odd is None else use & ~odd
         for s in SIZES:
             f = np.abs(_blob(np.where(keep, rest, 0).astype(np.float32), s))
             q = f[keep]

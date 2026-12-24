@@ -10,6 +10,7 @@ import struct
 import zlib
 
 import numpy as np
+from .say import phrase, phrases
 
 LONG = {b"OB", b"OW", b"OF", b"OD", b"OL", b"OV", b"SQ", b"UC", b"UR", b"UT", b"UN", b"SV", b"UV"}
 IMPLICIT, EXPLICIT, BIG, DEFLATED, RLE = ("1.2.840.10008.1.2", "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.2", "1.2.840.10008.1.2.1.99", "1.2.840.10008.1.2.5")
@@ -88,7 +89,7 @@ def _packed(b: bytes, size: int) -> np.ndarray:
 
 def _rle(pieces: list[bytes], frames: int, pixels: int, samples: int, wide: int) -> np.ndarray:
     if len(pieces) != frames:
-        raise DicomError(f"{frames} 枚のはずが、{len(pieces)} 枚分しかありません")
+        raise DicomError(phrase("{0} 枚のはずが、{1} 枚分しかありません", frames, len(pieces)))
     out = np.zeros((frames, pixels, samples, wide), np.uint8)
     for f, p in enumerate(pieces):
         head = struct.unpack_from("<16I", p, 0)
@@ -112,7 +113,7 @@ def read(raw: bytes) -> dict:
             syntax = raw[start:start + n].rstrip(b"\0 ").decode("ascii")
         at = start + n
     if syntax not in (IMPLICIT, EXPLICIT, BIG, DEFLATED, RLE):
-        raise DicomError(f"この圧縮（{syntax}）は、まだ読めません。圧縮なしの DICOM に変えて渡してください")
+        raise DicomError(phrase("この圧縮（{0}）は、まだ読めません。圧縮なしの DICOM に変えて渡してください", syntax))
     if syntax == DEFLATED:
         raw, at = zlib.decompress(raw[at:], -15), 0
     explicit, end = syntax != IMPLICIT, ">" if syntax == BIG else "<"
@@ -136,42 +137,42 @@ def read(raw: bytes) -> dict:
                          else v.decode("latin-1").strip("\0 "))
     lost = [k for k in ("rows", "cols") if k not in got] + ([] if any(k in got for k in ("pixels", "float", "double")) else ["絵"])
     if lost:
-        raise DicomError("絵の入っていない DICOM です（無い物：" + "・".join(lost) + "）")
+        raise DicomError("絵の入っていない DICOM です（無い物：" + phrases("・", lost) + "）")
 
     def numbers(k):
         try:
             return [float(v) for v in got[k].split("\\") if v.strip()] if got.get(k) else None
         except ValueError:
-            raise DicomError(f"{k} が数ではありません（{got[k][:16]}）") from None
+            raise DicomError(phrase("{0} が数ではありません（{1}）", k, got[k][:16])) from None
     one = lambda k, other: (numbers(k) or [other])[0]                                                                                # noqa: E731
     frames, samples, bits = int(one("frames", 1)), got.get("samples", 1), got.get("allocated", 16)
     size = frames * got["rows"] * got["cols"]
     if "pixels" in got:
         if bits not in (8, 16, 32):
-            raise DicomError(f"1 画素 {bits} bit の並び方は、まだ読めません")
+            raise DicomError(phrase("1 画素 {0} bit の並び方は、まだ読めません", bits))
         if syntax == RLE:
             if not isinstance(got["pixels"], list):
                 raise DicomError("RLE の並びが壊れています")
-            a = _rle(got["pixels"], frames, got["rows"] * got["cols"], samples, bits // 8).reshape(-1).view(f"<u{bits // 8}").astype(f"u{bits // 8}")
+            a = _rle(got["pixels"], frames, got["rows"] * got["cols"], samples, bits // 8).reshape(-1).view(phrase("<u{0}", bits // 8)).astype(phrase("u{0}", bits // 8))
         else:
             if end == ">" and bits == 8 and got.get("by_word"):                               # 8 bit の値が、二つずつ逆に入っている
                 got["pixels"] = np.frombuffer(got["pixels"][:len(got["pixels"]) // 2 * 2], "<u2").astype(">u2").tobytes()
-            a = np.frombuffer(got["pixels"], f"{end}u{bits // 8}", count=min(size * samples, len(got["pixels"]) * 8 // bits)).astype(f"u{bits // 8}")
+            a = np.frombuffer(got["pixels"], phrase("{0}u{1}", end, bits // 8), count=min(size * samples, len(got["pixels"]) * 8 // bits)).astype(phrase("u{0}", bits // 8))
         keep, high = got.get("stored", bits), got.get("high", got.get("stored", bits) - 1)
         if not 0 < keep <= bits or not keep - 1 <= high < bits:
             raise DicomError("bit の数の書き方が合いません")
         a = a >> (high + 1 - keep) & np.array((1 << keep) - 1, a.dtype)                       # 使っていない bit に、別の印が入っている事がある
         if got.get("signed"):
             wide = a.astype(np.int64)
-            a = np.where(wide >= 1 << (keep - 1), wide - (1 << keep), wide).astype(f"i{bits // 8}")
+            a = np.where(wide >= 1 << (keep - 1), wide - (1 << keep), wide).astype(phrase("i{0}", bits // 8))
     else:
         kind = "f4" if "float" in got else "f8"
         a, keep = np.frombuffer(got.get("float") or got["double"], end + kind).astype(kind), None
     if a.size != size * samples:
-        raise DicomError(f"絵の大きさが合いません（{size * samples} 画素のはずが {a.size}）")
+        raise DicomError(phrase("絵の大きさが合いません（{0} 画素のはずが {1}）", size * samples, a.size))
     photo = got.get("photometric", "MONOCHROME2")
     if photo not in ("MONOCHROME1", "MONOCHROME2", "RGB", "YBR_FULL"):
-        raise DicomError(f"色の持ち方 {photo} は、まだ読めません")
+        raise DicomError(phrase("色の持ち方 {0} は、まだ読めません", photo))
     if samples > 1:
         flat = got.get("planar") and syntax != RLE
         a = np.moveaxis(a.reshape(frames, samples, got["rows"], got["cols"]), 1, -1) if flat else a.reshape(frames, got["rows"], got["cols"], samples)

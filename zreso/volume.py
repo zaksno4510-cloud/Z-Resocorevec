@@ -11,6 +11,7 @@ import numpy as np
 
 from . import dicom
 from .read import ReadError
+from .say import phrase
 
 
 @dataclass
@@ -37,9 +38,9 @@ def read(path, spacing=None) -> Volume:
         try:
             v = np.load(path, allow_pickle=False)
         except (ValueError, OSError):
-            raise ReadError(f"{path.name}：npy として読めません") from None
+            raise ReadError(phrase("{0}：npy として読めません", path.name)) from None
         if v.ndim != 3 or v.dtype.kind not in "iuf":
-            raise ReadError(f"{path.name}：立体は（奥, たて, よこ）の数の並びです")
+            raise ReadError(phrase("{0}：立体は（奥, たて, よこ）の数の並びです", path.name))
         v = v.astype(np.float32)
         bad = ~np.isfinite(v)
         out = Volume(np.where(bad, 0, v), missing=bad if bad.any() else None)
@@ -52,29 +53,29 @@ def read(path, spacing=None) -> Volume:
                 try:
                     got.append(dicom.read(raw))
                 except dicom.DicomError as error:
-                    raise ReadError(f"{p.name}：{error}") from None
+                    raise ReadError(phrase("{0}：{1}", p.name, error)) from None
         if not got:
-            raise ReadError(f"{path.name}：断面の DICOM も npy もありません")
+            raise ReadError(phrase("{0}：断面の DICOM も npy もありません", path.name))
         shapes = {g["stored"].shape[1:] for g in got}
         if len(shapes) > 1 or len(next(iter(shapes))) != 2:
-            raise ReadError(f"{path.name}：大きさや向きの違う断面が混ざっています。一つの撮影だけにしてください")
+            raise ReadError(phrase("{0}：大きさや向きの違う断面が混ざっています。一つの撮影だけにしてください", path.name))
         notes, gap = [n for n in got[0]["notes"]], got[0]["between"]
         if len(got) > 1:
             at = [_place(g) for g in got]
             if None in at:
-                raise ReadError(f"{path.name}：断面の位置が書いていないので、並べる順番が決まりません")
+                raise ReadError(phrase("{0}：断面の位置が書いていないので、並べる順番が決まりません", path.name))
             if any(g["orientation"] != got[0]["orientation"] for g in got):
-                raise ReadError(f"{path.name}：向きの違う断面が混ざっています")
+                raise ReadError(phrase("{0}：向きの違う断面が混ざっています", path.name))
             order = np.argsort(at)
             got, at = [got[k] for k in order], np.float64(at)[order]
             step = np.diff(at)
             if step.min() < .01 * max(step.max(), 1e-9):
-                raise ReadError(f"{path.name}：同じ位置の断面が 2 枚あります。別の撮影が混ざっていないか見てください")
+                raise ReadError(phrase("{0}：同じ位置の断面が 2 枚あります。別の撮影が混ざっていないか見てください", path.name))
             if step.max() > 1.05 * step.min():
-                raise ReadError(f"{path.name}：断面の間隔がそろっていません（{step.min():g}〜{step.max():g} mm）。抜けた断面があるかもしれません")
+                raise ReadError(phrase("{0}：断面の間隔がそろっていません（{1:g}〜{2:g} mm）。抜けた断面があるかもしれません", path.name, step.min(), step.max()))
             gap = float(step.mean())
         elif got[0]["stored"].shape[0] < 2:
-            raise ReadError(f"{path.name}：断面が 1 枚だけです")
+            raise ReadError(phrase("{0}：断面が 1 枚だけです", path.name))
         v = np.concatenate([g["stored"].astype(np.float32) * g["slope"] + g["intercept"] for g in got]).astype(np.float32)
         miss = np.concatenate([np.zeros(g["stored"].shape, bool) if g["padding"][0] is None else (g["stored"] >= min(q for q in g["padding"] if q is not None))
                                & (g["stored"] <= max(q for q in g["padding"] if q is not None)) for g in got])
@@ -89,7 +90,7 @@ def read(path, spacing=None) -> Volume:
 def shift(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, float]:
     """(b の場所 + ずれ = a の場所, 誤差 px)。立体は、まだ平行のずれだけ（回りと拡大は合わせない）。"""
     if a.shape != b.shape:
-        raise ReadError(f"立体の大きさが違います（{a.shape} と {b.shape}）")
+        raise ReadError(phrase("立体の大きさが違います（{0} と {1}）", a.shape, b.shape))
     w = 1.
     for k, n in enumerate(a.shape):
         w = w * np.hanning(n + 2)[1:-1].reshape([-1 if j == k else 1 for j in range(3)])
