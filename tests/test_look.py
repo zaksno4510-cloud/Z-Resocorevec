@@ -56,3 +56,16 @@ def test_one_way_failing_does_not_stop_the_others(monkeypatch):
     monkeypatch.setattr(PL, "together", broken)
     got = LO.look(scene(2, dark=True), [scene(1)], mode="before,line")
     assert "why_not" in got["modes"]["line"] and at(got, 130, 90) and got["notes"]
+
+
+def test_parts_are_a_way_of_their_own():
+    """良品の台帳があれば、「無い・ある」も一つの見方として数える"""
+    from test_parts import _board
+
+    from zreso.normal import build
+    book = build([Picture(_board(s)) for s in range(8)])
+    now = Picture(_board(101, pins=(60, 120)))
+    assert LO.choose("auto", now, normal=book) == ["goods", "tint", "part"]
+    got = LO.look(now, normal=book)
+    lost = at(got, 90, 60)
+    assert lost["sure"] and "part" in lost["seen_by"] and "goods" in lost["seen_by"]

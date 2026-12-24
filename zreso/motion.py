@@ -158,6 +158,9 @@ def _once(a, b, ma, mb, laid, D, step, ref, test, rules, last=False):
     now = AL.Laid(laid.M, laid.how, laid.error, laid.agree, D)
     A, gone = AL.lay(a, ma, now, (h, w))
     use = ~(gone | mb)
+    if rules.clip and rules.light == "fit":                   # 二枚とも振り切れた所は、本当の値が分からない。動きの手がかりにもしない
+        clear = use & ~EN.blown(ref, test, now, ma, (h, w)).any(-1)
+        use = clear if clear.sum() >= 400 else use
     A0 = np.where(gone, np.median(A[use]), A)
     fit = LI.match(A0, b, use, 1, B0.least(ref, test, A0))[0] if rules.light == "fit" else A0
     r = np.where(use, b - fit, 0).astype(np.float32)

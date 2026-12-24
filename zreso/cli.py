@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, compare as C, gap as G, ledger as L, look as LO, mirror as I, motion as M, normal as N, palette as PL, past as P, report as R, sheet as H, solid as S, tree as E, view as V, say as W
+from . import __version__, align as AL, compare as C, gap as G, gate as J, ledger as L, look as LO, mirror as I, motion as M, normal as N, palette as PL, past as P, report as R, sheet as H, solid as S, square as Q, tree as E, view as V, say as W
 from .shots import pile
 from .read import ReadError, read, shrink
 from .volume import Volume, read as read_volume
@@ -99,13 +99,18 @@ def _days(words) -> list | None:
         raise ReadError("日付は 2024-05-01 の形か、数（日数）で書いてください") from None
 
 
-def _sheet(a, got, ref, test) -> list:
-    """シートを貼り、表と図にする"""
+def _sheet(a, got, ref, test, own=False) -> list:
+    """シートを貼り、表と図にする。own：前の絵でなく、調べる絵そのものに貼る（左右の比較）"""
     if got["_"].get("marks") is None:
         return []
     try:
         lab = L.things_in(test)["labels"] if a.things else None
-        H.add(got, ref, test, a.cell, lab)
+        x = got["_"]
+        mine = {**got, "_": {**x, "laid": AL.Laid(np.eye(2, 3), "そのまま", 0., 1.), "base": x["marks"].shape}} if own else got
+        H.add(mine, ref, test, a.cell, lab)
+        if own:
+            got.update({k: mine[k] for k in ("cells", "sheet")})
+            x["cells"] = mine["_"]["cells"]
     except ValueError as error:
         raise ReadError(error.args[0]) from None
     return [("シートの図.png", R.sheet_picture(got, test))]
@@ -156,7 +161,7 @@ def main(argv=None) -> int:
     u.add_argument("pictures", nargs="+", help="古い順。最後が今の絵（3 枚以上がおすすめ）")
     u.add_argument("--when", nargs="+", help="撮った日（2024-05-01）か日数を、絵と同じ数だけ")
     u.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
-    for q in (c, u):
+    for q in (c, u, i):
         q.add_argument("--cell", type=float, help="シートのマスの大きさ（px。間隔が分かる時は mm）。書かなければ、長い辺をおよそ 16 に分ける")
         q.add_argument("--things", action="store_true", help="シートの表に、今の絵の物の番号も入れる（少し時間がかかる）")
     m = sub.add_parser("motion", help="動きの地図：どこが・どちらへ・何 px 動いたか")
@@ -182,13 +187,26 @@ def main(argv=None) -> int:
     o.add_argument("--before", nargs="+", default=[], metavar="IMAGE", help="同じ所を前に撮った絵（古い順）")
     o.add_argument("--normal", metavar="NPZ", help="normal で作った良品の台帳（.npz）")
     o.add_argument("--more", nargs="+", default=[], metavar="IMAGE", help="調べる物を、続けて撮り直した絵。重ねて平均する")
-    o.add_argument("--mode", default="auto", help="auto＝渡した物に合わせて選ぶ（既定）、all＝動かせる物を全部、または before,goods,tint,past,line,mirror,base から , で並べて選ぶ")
+    o.add_argument("--mode", default="auto", help="auto＝渡した物に合わせて選ぶ（既定）、all＝動かせる物を全部、または before,goods,tint,part,past,line,mirror,base から , で並べて選ぶ")
     o.add_argument("--field", default="general", help="分野の決まり（名前か JSON）")
     k = sub.add_parser("colour", help="一枚の色の写真を、下地の色と、その上に乗った色に分ける（皮膚・臓器など、同じ場所の良品が無い物）")
     k.add_argument("ref")
     k.add_argument("--before", metavar="IMAGE", help="同じ所を前に撮った絵。重ねて、同じ場所の線（血管・ひび・配線など）の太さを比べる")
+    j = sub.add_parser("judge", help="測った答え（JSON）に、自分で決めた基準を当てる。解析はやり直さない")
+    j.add_argument("answer", type=Path, help="compare・past・mirror が書き出した答えの JSON")
+    j.add_argument("rule", type=Path, help='基準の JSON。例：{"name": "3 mm まで", "most": {"length_mm": 3}, "seen": 0.95}')
+    j.add_argument("-o", "--out", type=Path, help="答え（JSON）を入れるフォルダ")
+    w = sub.add_parser("app", help="画面を開く：ブラウザで、絵を置いて調べる。この機械の中だけで動き、外へは何も送らない")
+    w.add_argument("--home", type=Path, help="答えと台帳を残すフォルダ（既定は、使う人のフォルダの Z-Resocorevec）")
+    w.add_argument("--port", type=int, default=0, help="使う番号（既定は、空いている番号）")
+    w.add_argument("--no-open", action="store_true", help="ブラウザを自分では開かない")
     f = sub.add_parser("follow", help="古い順に並べて、同じ物を追う（変化の台帳）")
     f.add_argument("pictures", nargs="+")
+    for q in (c, m, e, g):
+        q.add_argument("--points", nargs=8, metavar="x,y", help="自動で重ならない時：同じ四つの角などの場所を、前の絵で四つ、続けて今の絵で同じ順に四つ")
+    for q in (m, e, g):
+        q.add_argument("--straighten", action="store_true", help="撮った向きの違い（斜め）を先に直す。物が一方向に伸びた変化も一緒に消える事があるので、頼まれた時だけ")
+    u.add_argument("--leave", help="比べない範囲の絵（黒でない所を比べない。最後の絵と同じ大きさ）")
     for q in (c, i, u, m, e, g, t, f, k, o):
         q.add_argument("-o", "--out", type=Path, help="答え（JSON）と図を入れるフォルダ")
     for q in (c, i, u, m, e, g, t, f, n, k, o):
@@ -217,6 +235,16 @@ def main(argv=None) -> int:
             return v
         return read(path, a.page, a.spacing, a.unit)
 
+    def before(ref, test):
+        """前の絵を、今の絵の見え方へ先に置き直す（頼まれた時だけ）"""
+        if a.points:
+            try:
+                p, q = ([tuple(float(v) for v in w.split(",")) for w in many] for many in (a.points[:4], a.points[4:]))
+            except ValueError:
+                p = q = []
+            return Q.by_points(ref, test, p, q)
+        return Q.by_itself(ref, test, rules(a.field)) if getattr(a, "straighten", False) else ref
+
     def left_out():
         if not a.leave:
             return None
@@ -226,8 +254,9 @@ def main(argv=None) -> int:
         if a.what == "mirror":
             p = read(a.test, a.page, a.spacing, a.unit)
             got = I.compare(p, rules(a.field), left_out(), N.load(a.normals) if a.normals else None)
+            laid = _sheet(a, got, p, p, own=True)
             _tell(R.say_changes(got))
-            _out(a, "左右の答え", got, [("比べた図.png", R.changes_picture(got, p)), ("差の色.png", R.colour_picture(got, p))])
+            _out(a, "左右の答え", got, [("比べた図.png", R.changes_picture(got, p)), ("差の色.png", R.colour_picture(got, p)), *laid])
             if a.out and got["_"].get("marks") is not None:
                 V.save(got, I.flip(p), p, a.out / _name("見る画面.html"), LANG)
                 _tell(phrase("ブラウザで開くと、切り替えて見られる：{0}", a.out / _name('見る画面.html')))
@@ -236,6 +265,7 @@ def main(argv=None) -> int:
             if a.solid or Path(a.test).is_dir():
                 return _solid(a, load)
             ref, test = load(a.ref), pile([read(p, a.page, a.spacing, a.unit) for p in (a.test, *a.more)])
+            ref = before(ref, test)
             got = C.compare(ref, test, rules(a.field), left_out())
             laid = _sheet(a, got, ref, test)
             _tell(R.say_changes(got))
@@ -251,6 +281,17 @@ def main(argv=None) -> int:
             _tell(R.say_look(got))
             _out(a, "見た答え", got, [("見た図.png", R.look_picture(got, test)), ("群の色分け.png", R.groups_picture(got, test))])
             return {"違いは見つからない": 0, "違う所がある": 1}.get(got["verdict"], 2)
+        if a.what == "app":
+            from .app import main as show
+            return show(a.home, a.port, LANG, not a.no_open)
+        if a.what == "judge":
+            try:
+                got = J.judge(json.loads(a.answer.read_text(encoding="utf-8")), J.read(a.rule))
+            except json.JSONDecodeError as error:
+                raise ReadError(phrase("{0}：JSON として読めません（{1}）", a.answer.name, error)) from None
+            _tell(R.say_judge(got))
+            _out(a, "基準の答え", got, [])
+            return {J.INSIDE: 0, J.OVER: 1}.get(got["verdict"], 2)
         if a.what == "colour":
             p = read(a.ref, a.page, a.spacing, a.unit)
             old = read(a.before, a.page, a.spacing, a.unit) if a.before else None
@@ -263,7 +304,7 @@ def main(argv=None) -> int:
             if len({p.name for p in series}) < len(series):
                 for p, path in zip(series, a.pictures):
                     p.name = str(path)
-            got = P.compare(series, _days(a.when), rules(a.field))
+            got = P.compare(series, _days(a.when), rules(a.field), left_out())
             laid = _sheet(a, got, next((p for p in series if "times" in got and p.name == got["times"][0]["name"]), series[0]), series[-1])
             _tell(R.say_past(got))
             if a.out:
@@ -282,6 +323,7 @@ def main(argv=None) -> int:
                     raise ReadError("--still は x,y,幅,高さ の四つの数です") from None
                 still = np.zeros(test.stored.shape[:2], bool)
                 still[max(0, y):max(0, y + h), max(0, x):max(0, x + w)] = True
+            ref = before(ref, test)
             got = M.measure(ref, test, rules(a.field), still)
             _tell(R.say_motion(got))
             keep = {k: v for k, v in got.items() if not isinstance(v, np.ndarray)}
@@ -291,7 +333,7 @@ def main(argv=None) -> int:
             return 1 if got["parts"] else 0
         if a.what == "tree":
             test = load(a.test)
-            got = E.tree(load(a.ref), test, rules(a.field), [load(p) for p in a.normal] if a.normal else None)
+            got = E.tree(before(load(a.ref), test), test, rules(a.field), [load(p) for p in a.normal] if a.normal else None)
             _tell(R.say_tree(got))
             _out(a, "階層の答え", got, [("階層の図.png", R.tree_picture(got, test))])
             return int(any(n["history"][0] not in ("同じ", E.NOT_LAID, E.UNCLEAR) for n in got["nodes"][1:]))
@@ -305,6 +347,7 @@ def main(argv=None) -> int:
                 if any(len(q) != 4 for q in lines):
                     raise ReadError("--line は x1,y1,x2,y2 の四つの数です")
             ref, test = load(a.ref), load(a.test) if a.test else None
+            ref = before(ref, test) if test else ref
             got = G.measure(ref, test, rules(a.field), lines, a.band)
             _tell(R.say_gaps(got))
             _out(a, "間隔の答え", got, [("間隔の図.png", R.gaps_picture(got, test or ref))])

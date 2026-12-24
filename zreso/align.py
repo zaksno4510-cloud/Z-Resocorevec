@@ -45,6 +45,7 @@ PEAKS = 4                # 回りと大きさの候補の数
 NEAR = 20.               # 度：ふつうに探す回りの幅
 MARKS = 1500             # 目印の数
 AGREED = 12              # 同じ動きだと言う目印が、これより少なければ使わない
+TORN = .15               # 動かさない方がよく合う分が、絵の値の動き全体のこれより多ければ、はっきりしている
 LIKE = .35               # 重ねても形の似かたがこれより低ければ、合ったとは言わない
 
 
@@ -353,6 +354,28 @@ def _corner(h, w) -> np.ndarray:
     return np.float64([[x, -y, 1, 0] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)] + [[y, x, 0, 1] for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)])
 
 
+def _told(ra, tb, oa, ob, M, wide) -> np.ndarray:
+    """M（今 → 前）で重ねた時、今の絵の形を、窓ごとにどれだけ説明できたか（説明できた値の動きの 2 乗。明るさの倍は窓ごとに自由。白黒が逆の一致は数えない）"""
+    size, turn = tb.shape[::-1], cv2.warpAffine if len(M) == 2 else cv2.warpPerspective
+    W = turn(ra, M, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    see = np.float32((turn(np.float32(oa), M, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0.) > .99) & (np.asarray(ob) > .99))
+    mean = lambda v: cv2.GaussianBlur(v * see, (0, 0), wide)                                               # noqa: E731
+    n = np.maximum(mean(np.ones_like(see)), 1e-3)
+    w, t = mean(W) / n, mean(tb) / n
+    ww, wt = mean(W * W) / n - w * w, mean(W * tb) / n - w * t
+    return np.where(n > .3, np.maximum(wt, 0) ** 2 / np.maximum(ww, 1e-9), 0) * see
+
+
+def torn(ra, tb, oa, ob, M, still) -> bool:
+    """動かさない（still）方が、動かす（M）より、はっきりよく合う所があるか。
+
+    広い一色の地に小さい物が少しだけの絵では、雑音どうしや、別の物どうしを合わせた答えが「似ている」と出る。絵が本当に動いたのなら、動かさない方が合う所は、ほとんど残らない"""
+    wide = max(tb.shape) / (4 * PARTS)
+    better = _told(ra, tb, oa, ob, M, wide) - _told(ra, tb, oa, ob, still, wide)
+    lose, gain = -float(better[better < 0].sum()), float(better[better > 0].sum())
+    return lose > TORN * float(np.var(tb[np.asarray(ob) > .99])) * tb.size and lose > .5 * gain
+
+
 def _worst(cov, h, w) -> float:
     """四隅の誤差（px）"""
     c = _corner(h, w)
@@ -484,6 +507,10 @@ def align(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np
                 break
         else:
             vague = None
+        if same and not strip and not loose and np.abs(_corner(*b.shape) @ (p - still)).max() > .5:
+            flat = np.eye(2, 3)
+            if torn(ra, tb, oa, ob, _matrix(p, tb.shape, ra.shape), flat):
+                return Laid(flat, "そのまま", _worst(cov, *b.shape), agree, vague=vague)
     else:
         p, cov, agree, _ = done[0]
         rough = agree

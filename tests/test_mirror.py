@@ -1,9 +1,11 @@
 """左右の比較・別の人たちの台帳・正常の範囲に無い丸い影"""
+import json
+
 import cv2
 import numpy as np
 import pytest
 
-from zreso import mirror, normal, shapes
+from zreso import mirror, normal, shapes, sheet as H
 from zreso.cli import main
 from zreso.compare import CompareError, compare
 from zreso.read import Picture
@@ -114,5 +116,9 @@ def test_from_the_command(tmp_path, capsys):
     assert main(["mirror", str(tmp_path / "今.tif"), "--normals", book, "-o", str(tmp_path / "左右")]) == 1
     said = capsys.readouterr().out
     assert "左右の軸" in said and "向かい側" in said and (tmp_path / "左右/差の色.png").exists() and "左右を返した絵" in (tmp_path / "左右/見る画面.html").read_text(encoding="utf-8")
+    page = json.loads((tmp_path / "左右/左右の答え.json").read_text(encoding="utf-8"))      # シートの番号は、調べる絵そのものに貼る
+    c = page["changes"][0]
+    row, col = (int(c["at"][k] // page["sheet"]["cell_px"][k]) for k in (1, 0))
+    assert c["cells"] and (tmp_path / "左右/シートの図.png").exists() and f"{H.letters(row)}-{col + 1}" in c["cells"]
     assert main(["compare", book, str(tmp_path / "今.tif"), "-o", str(tmp_path / "人")]) in (0, 1) and (tmp_path / "人/見る画面.html").exists()
     assert main(["mirror", str(tmp_path / "今.tif"), "--normals", str(tmp_path / "無い.npz")]) == 2

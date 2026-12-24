@@ -272,7 +272,10 @@ def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     A, B = (np.where(use, v, np.median(v[use])).astype(np.float32) for v in (A, b))
     light = None
     if rules.light == "fit":
-        A, light = LI.match(A, B, use, ref.count, B0.least(ref, test, A))
+        lost = EN.blown(ref, test, laid, ma, mb.shape).any(-1) & rules.clip                                           # 二枚とも振り切れた所は、明るさ合わせの手がかりにしない
+        clear = use & ~lost
+        A, light = LI.match(A, B, clear if clear.sum() >= 400 else use, ref.count, B0.least(ref, test, A))
+        A = np.where(lost, B, A).astype(np.float32)                                          # 本当の値が分からない所を、違いと言わない
     old, now = find(A, use), find(B, use)
     noise = [T.noise_of(v, use) for v in (A, B)]
     rim = cv2.erode(np.pad(use, 1).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=4)[1:-1, 1:-1] == 0       # 絵の端・重ならない所のきわ

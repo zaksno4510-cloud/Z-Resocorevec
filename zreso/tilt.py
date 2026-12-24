@@ -266,8 +266,10 @@ def tilt(ref, test, miss_ref, miss_test, laid: AL.Laid) -> AL.Laid:
         ways = [H / H[2, 2] for H in ways]
         if len(sizes) > 1 and size == sizes[1] and laid.how != "確かめられない" and np.hypot(*(_corners(ways[0], h, w) - _corners(flat, h, w)).T).max() < STILL:
             return laid
-    fine = (cv2.GaussianBlur(small(AL.one_tone(v, m, cut=False)), (0, 0), 1.) for v, m in ((ref, miss_ref), (test, miss_test)))
+    fine = [cv2.GaussianBlur(small(AL.one_tone(v, m, cut=False)), (0, 0), 1.) for v, m in ((ref, miss_ref), (test, miss_test))]
     g = _refine(*fine, oa, ob, got[0][0], LAST, 8, True) or got[0]              # 良い方だけを、最後まで詰める（形の少ない絵では、なかなか止まらない）
+    if a.shape == b.shape and AL.torn(*fine, oa, ob, g[0], flat):
+        return laid
     return _choose(ra, tb, oa, ob, a, laid, flat, g[0], g, sd, (h, w))
 
 

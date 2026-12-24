@@ -16,7 +16,7 @@ HOME = Path(__file__).parent / "locales"
 # 言語によらない名前（JSON と API で使う）
 IDS = {"増えた": "added", "消えた": "removed", "変わった": "changed", "形が変わった": "reshaped", "動いた（元の所）": "moved_from", "動いた（来た所）": "moved_to", "左右で違う": "asymmetric", "丸い影": "round_shadow", "範囲の外": "outside_range",
        "同じ": "identical", "違いは見つからない": "no_difference_found", "違う所がある": "different", "比べられない": "cannot_compare",
-       "重ねた": "aligned", "そのまま": "as_is", "動かさない": "kept_still", "確かめられない": "unconfirmed"}
+       "基準の中": "within_limits", "基準を超えた物がある": "over_limits", "人が見る": "needs_a_person", "重ねた": "aligned", "そのまま": "as_is", "動かさない": "kept_still", "確かめられない": "unconfirmed"}
 MARKS = str.maketrans({"（": " (", "）": ")", "、": ", ", "。": ". ", "・": ", ", "：": ": ", "　": "  ", "〜": "–", "「": "“", "」": "”", "［": "[", "］": "] ", "！": "!", "？": "?"})
 
 

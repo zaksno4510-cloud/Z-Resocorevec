@@ -236,6 +236,28 @@ def say_changes(got: dict) -> str:
     return phrases("\n", _lines(got))
 
 
+LIMITS = {"length": "長さ", "width": "幅", "diameter": "直径", "area": "広さ", "count": "個数"}
+
+
+def say_judge(got: dict) -> str:
+    """基準を当てた答え"""
+    def line(q):
+        head = phrase("{0}. ", q["no"]) if q["no"] is not None else ""
+        bits = []
+        for w in q["why"]:
+            name, _, unit = w["what"].partition("_")
+            unit = {"": "" if name == "count" else "px²" if name == "area" else "px", "mm": "mm", "mm2": "mm²"}[unit]
+            bits.append(phrase("{0} が測れない（上限 {1:g} {2}）", LIMITS[name], w["limit"], unit) if w["measured"] is None else phrase("{0} {1} {2}（上限 {3:g}）", LIMITS[name], _round(w["measured"][0], 2 * w["measured"][1]), unit, w["limit"]))
+        return phrase("  {0}{1}", head, phrases("、", bits))
+    out = [phrase("{0}{1}", got["verdict"], phrase("（基準：{0}）", got["name"]) if got["name"] else "")]
+    for key, name in (("over", "基準を超えた所"), ("ask", "人が見る所（± を入れると線をまたぐ・弱い候補・大きさが測れない）")):
+        if got[key]:
+            out += [phrase("{0}：{1} か所", name, len(got[key])), *(line(q) for q in got[key][:20])]
+    out += [phrase("注意：{0}", n) for n in got["notes"]]
+    out.append("基準は使う人が決めた物。解析が、合格・不合格を決めたのではない")
+    return phrases("\n", out)
+
+
 def tell_volume(v: dict | None) -> list:
     """立体の、細かく測った体積を、人が読む (見出し, 文) の並びに。± は 2 倍にして「ほぼこの中」の幅で書く"""
     if not v:

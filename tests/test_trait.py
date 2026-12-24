@@ -48,6 +48,18 @@ def test_a_round_spot_is_none_of_them():
     assert _said(_wall(), b) == [None]
 
 
+def test_roughness_is_not_a_border():
+    """ざらついた地の上の弱い細長い差：境目が無いのに「ずれた」とは言わない"""
+    r = np.random.default_rng(4)
+    a = np.float32(150 + r.normal(0, 6, (120, 160)))
+    b = np.float32(150 + r.normal(0, 6, (120, 160)))
+    b[40:80, 70:75] += 8
+    m = np.zeros(a.shape, bool)
+    m[40:80, 70:75] = True
+    got = T.of(m, a, b, np.float32([8]))
+    assert got is None or got["what"] != "shift"
+
+
 def test_length_and_width():
     y, x = np.mgrid[:60, :120].astype(float)
     way = np.float64([90, 20]) / np.hypot(90, 20)

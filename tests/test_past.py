@@ -115,6 +115,10 @@ def test_from_the_command(tmp_path, capsys):
     said = capsys.readouterr().out
     assert "3 枚目（2.png）から" in said and "371 日目" in said
     assert {p.name for p in (tmp_path / "out").iterdir()} == {"流れの答え.json", "シートの図.png", "差の色.png", "流れの図.png", "見る画面.html"}
+    hide = np.zeros((*series(n=1)[0].stored.shape[:2],), np.uint8)
+    hide[45:76, 105:136] = 255                               # 比べない範囲に入れた物は、知らせない
+    cv2.imencode(".png", hide)[1].tofile(tmp_path / "隠す.png")
+    assert main(["past", *names, "--leave", str(tmp_path / "隠す.png")]) == 0
     assert main(["past", *names, "--when", "きのう", "きょう", "あす", "あさって"]) == 2
 
 

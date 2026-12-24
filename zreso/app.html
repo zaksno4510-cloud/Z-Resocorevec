@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Z-Resocorevec</title>
+<style>
+:root{--ground:#16191c;--panel:#1f2428;--line:#363e45;--ink:#e8ebed;--soft:#a3adb5;--pick:#f3f5f6;--go:#3f8f68}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.6 system-ui,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif;display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}
+button,input,select{font:inherit;color:inherit}
+button{background:#2a3137;border:1px solid var(--line);border-radius:6px;padding:6px 14px;cursor:pointer}
+button:hover{border-color:#5a6670}button:disabled{color:#68727a;cursor:default;border-color:var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible,.drop:focus-within{outline:2px solid var(--pick);outline-offset:1px}
+input[type=text],input[type=number],input[type=date],select{background:var(--ground);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+input[type=number]{width:110px}
+nav{background:var(--panel);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:4px}
+nav h1{font-size:17px;margin:0 6px 2px}nav p{margin:0 6px 14px;color:var(--soft);font-size:12px;line-height:1.5}
+nav button{text-align:left;background:none;border-color:transparent;padding:9px 10px}
+nav button[aria-current=true]{background:#33404a}
+nav .end{margin-top:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+nav .end button,nav .end select{padding:4px 10px;font-size:13px;border-color:var(--line)}
+main{padding:22px 28px;max-width:1180px;width:100%}
+h2{font-size:21px;margin:0 0 2px}h3{font-size:15px;margin:22px 0 8px}
+.about{color:var(--soft);margin:0 0 16px}
+.ways{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+.ways button[aria-pressed=true]{background:var(--pick);color:#16191c;border-color:var(--pick)}
+.drops{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.drop{border:1.5px dashed #56636d;border-radius:10px;padding:14px;min-height:190px;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;text-align:center;background:var(--panel);cursor:pointer}
+.drop.over{border-color:var(--pick);background:#28323a}.drop.full{border-style:solid;border-color:var(--line)}
+.drop img{max-width:100%;max-height:230px;border-radius:4px}.drop b{font-size:15px}.drop small{color:var(--soft);overflow-wrap:anywhere}
+.drop input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.many{list-style:none;padding:0;margin:0;width:100%;text-align:left}
+.many li{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:13px}
+.many img{width:52px;height:40px;object-fit:cover;border-radius:3px}.many span{flex:1;min-width:0;overflow-wrap:anywhere}
+.many button{padding:1px 8px}
+.set{display:grid;grid-template-columns:fit-content(260px) minmax(0,1fr);gap:9px 16px;align-items:center;margin-top:16px}
+.set small,.note{color:var(--soft);font-size:13px}
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer}
+#run{background:var(--go);border-color:var(--go);font-weight:600;padding:9px 30px;font-size:16px}
+#run:disabled{background:#2a3137;border-color:var(--line)}
+a{color:inherit}
+.act{display:flex;gap:10px;align-items:center;margin:20px 0;flex-wrap:wrap}
+#wrong{color:#ffb3a8;margin:0}
+#out{border-top:1px solid var(--line);margin-top:10px;padding-top:16px}
+#out pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font:13.5px/1.65 inherit;max-height:360px;overflow:auto}
+#out iframe{width:100%;height:78vh;border:1px solid var(--line);border-radius:8px;background:var(--ground)}
+.pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.pics a{color:var(--soft);font-size:13px;text-decoration:none}.pics img{width:100%;border-radius:6px;border:1px solid var(--line);display:block}
+.bar{height:4px;border-radius:2px;background:#2a3137;overflow:hidden;margin:8px 0}.bar i{display:block;width:30%;height:100%;background:var(--pick);animation:go 1.6s infinite ease-in-out}
+@keyframes go{0%{margin-left:-30%}100%{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
+dialog{width:min(1240px,96vw);max-height:95vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:18px 22px}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two.one{grid-template-columns:1fr}
+canvas{width:100%;display:block;background:#0e1012;border-radius:6px;touch-action:none;cursor:crosshair}
+[hidden]{display:none!important}
+@media (max-width:820px){body{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line)}main{padding:16px}.two{grid-template-columns:1fr}.set{grid-template-columns:1fr;gap:4px}}
+</style>
+</head>
+<body>
+<nav>
+<h1>Z-Resocorevec</h1>
+<p>微細な変化を測り、人間の見落としを減らす。</p>
+<div id="tabs" style="display:contents"></div>
+<div class="end"><select id="lang" aria-label="Language"><option value="ja">日本語</option><option value="en">English</option></select><button id="quit">終わる</button></div>
+</nav>
+<main>
+<h2 id="title"></h2><p class="about" id="about"></p>
+<div class="ways" id="ways"></div>
+<div class="drops" id="drops"></div>
+<div class="set" id="set"></div>
+<details id="more"><summary>くわしい設定</summary><div class="set" id="set2"></div></details>
+<div class="act"><button id="run">調べる</button><button id="stop" hidden>止める</button><p id="wrong" role="alert"></p></div>
+<section id="out" hidden aria-live="polite"><h3 id="head"></h3><div class="bar" id="bar"><i></i></div><div id="body"></div></section>
+</main>
+<dialog id="pick"><h3 id="pickhead" style="margin-top:0"></h3><p class="note" id="picknote"></p>
+<div class="act" id="turnrow" style="margin:8px 0"><label><span>回す</span> <input type="number" id="turn" step="0.1" value="0"> °</label><button data-turn="-90">−90°</button><button data-turn="90">+90°</button><button data-turn="180">180°</button><label><span>大きさ</span> <input type="number" id="scale" step="1" value="100" min="40" max="250"> %</label></div>
+<div class="two" id="two"><div><b id="ca"></b><canvas id="A"></canvas></div><div id="boxb"><b id="cb"></b><canvas id="B"></canvas></div></div>
+<div class="act"><button id="ok">これで決める</button><button id="clear">やり直す</button><button id="cancel">閉じる</button></div></dialog>
+<script>
+const ALL = /*DATA*/null;
+let LANG = localStorage.getItem('zreso_lang') || ALL.lang;
+const t = (text, ...put) => ((ALL.page[LANG] || {})[text] ?? text).replace(/\{(\d+)\}/g, (_, n) => put[n]);
+const $ = id => document.getElementById(id);
+const el = (tag, put = {}, ...kids) => { const e = Object.assign(document.createElement(tag), put); e.append(...kids.filter(k => k != null)); return e; };
+history.replaceState(null, '', '/');
+const api = async (way, body, raw) => {
+  const r = await fetch('/api/' + way, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Zreso': ALL.token, 'X-Lang': LANG}, body: body === undefined ? undefined : raw ? body : JSON.stringify(body)});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || t('うまくいきませんでした'));
+  return r;
+};
+/* 入口：調べ方（what）ごとに、要る絵（役目・見出し・何枚も）と、出す設定 */
+const TABS = [
+  {id: 'pair', name: '画像比較', about: '前と今・良品と検査品・左と右。違う所を、色と数値と理由で示します。', ways: [
+    {what: 'compare', name: '前の絵と比べる', files: [['ref', '前の絵（基準）'], ['test', '今の絵']], set: ['field'], more: ['spacing', 'points', 'limits']},
+    {what: 'book', name: '登録した良品と比べる', files: [['test', '調べる絵']], set: ['book', 'field'], more: ['spacing', 'limits']},
+    {what: 'mirror', name: '左右を比べる', files: [['test', '左右がそろった物の絵']], set: ['field'], more: ['spacing', 'limits']},
+    {what: 'colour', name: '下地と違う色を探す', files: [['test', '色の写真']], set: [], more: ['spacing']}]},
+  {id: 'size', name: '精密測定', about: '大きさ・間隔・動いた量を、画素より細かく、誤差（±）つきで測ります。', ways: [
+    {what: 'gap', name: '間隔を測る', files: [['ref', '測る絵（前の絵）'], ['test', '今の絵（無くてもよい）', false, true]], set: ['lines', 'spacing'], more: ['field', 'points', 'straighten']},
+    {what: 'things', name: '物の大きさを測る', files: [['test', '測る絵']], set: ['spacing'], more: []},
+    {what: 'motion', name: '動いた量を測る', files: [['ref', '前の絵'], ['test', '今の絵']], set: ['spacing'], more: ['field', 'points', 'straighten']}]},
+  {id: 'normal', name: '正常範囲の登録', about: '良品（変わりの無い物）を何枚か覚えて、「ふだんのばらつき」の範囲を作ります。5 枚以上がおすすめです。', ways: [
+    {what: 'normal', name: '良品を登録する', files: [['goods', '良品の絵（同じ撮り方で何枚か）', true]], set: ['name', 'replace'], more: ['shrink', 'people', 'spacing']}]},
+  {id: 'past', name: '経年変化', about: '同じ所を何度も撮った絵から、いつ始まり、どれだけの速さで変わったかを調べます。', ways: [
+    {what: 'past', name: '流れを調べる', files: [['series', '古い順に並べた絵（最後が今）', true]], set: ['when', 'field'], more: ['spacing', 'limits']}]},
+  {id: 'track', name: '構造追跡', about: '物に番号を付け、動き・太り・回りを差し引いて、その物の上で何が変わったかを追います。', ways: [
+    {what: 'tree', name: '二枚で追う', files: [['ref', '前の絵'], ['test', '今の絵']], set: ['field'], more: ['spacing', 'points', 'straighten']},
+    {what: 'follow', name: '何枚も追う', files: [['series', '古い順に並べた絵（最後が今）', true]], set: [], more: ['spacing']}]}];
+/* 訳の表に載せるための並び：上の文は、出す時に t() を通す */
+let tab = TABS[0], way = tab.ways[0], files = {}, opt = {}, STATE = {books: [], fields: {}}, job = null;
+const say = text => t(text);
+
+async function take(role, many, list) {
+  $('wrong').textContent = '';
+  const pics = [...list]; if (!pics.length) return;
+  if (!many) files[role] = [];
+  for (const f of many ? pics.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true})) : pics.slice(0, 1)) {
+    try {
+      const {no} = await (await api('file?name=' + encodeURIComponent(f.name), f, true)).json();
+      const r = await api('show/' + no), size = JSON.parse(r.headers.get('X-Size')), url = URL.createObjectURL(await r.blob());
+      (files[role] ||= []).push({no, name: f.name, url, ...size, when: ''});
+      if (size.spacing && !opt.spacing) opt.spacing = +size.spacing.toPrecision(6);
+    } catch (e) { $('wrong').textContent = f.name + '：' + e.message; }
+  }
+  delete opt.points; delete opt.lines; draw();
+}
+function drop(role, name, many, free) {
+  const got = files[role] || [], input = el('input', {type: 'file', multiple: !!many});
+  const box = el('label', {className: 'drop' + (got.length ? ' full' : '')}, el('b', {textContent: say(name)}), input);
+  input.onchange = () => take(role, many, input.files);
+  box.ondragover = e => { e.preventDefault(); box.classList.add('over'); };
+  box.ondragleave = () => box.classList.remove('over');
+  box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); take(role, many, e.dataTransfer.files); };
+  if (!many && got[0]) box.append(el('img', {src: got[0].url, alt: ''}), el('small', {textContent: `${got[0].name}　${got[0].width}×${got[0].height}`}));
+  else if (!got.length) box.append(el('small', {textContent: many ? t('ここに絵を何枚か置くか、押して選ぶ') : t('ここに絵を置くか、押して選ぶ')}));
+  if (free && got[0]) box.append(el('button', {type: 'button', textContent: t('外す'), onclick: e => { e.preventDefault(); delete files[role]; draw(); }}));
+  if (many && got.length) {
+    box.append(el('small', {textContent: t('{0} 枚　押すと足せます', got.length)}));
+    const ul = el('ul', {className: 'many'});
+    got.forEach((f, k) => {
+      const move = d => e => { e.preventDefault(); const [q] = got.splice(k, 1); got.splice(k + d, 0, q); draw(); };
+      ul.append(el('li', {onclick: e => e.preventDefault()}, el('img', {src: f.url, alt: ''}), el('span', {textContent: f.name}),
+        way.set.includes('when') ? el('input', {type: 'date', value: f.when, ariaLabel: t('撮った日'), onclick: e => { e.stopPropagation(); }, onchange: e => f.when = e.target.value}) : null,
+        el('button', {type: 'button', textContent: '↑', disabled: !k, ariaLabel: t('前へ'), onclick: move(-1)}), el('button', {type: 'button', textContent: '↓', disabled: k === got.length - 1, ariaLabel: t('後ろへ'), onclick: move(1)}),
+        el('button', {type: 'button', textContent: '×', ariaLabel: t('外す'), onclick: e => { e.preventDefault(); got.splice(k, 1); draw(); }})));
+    });
+    box.append(ul);
+  }
+  return box;
+}
+const SETS = {
+  field: () => { const s = el('select', {onchange: () => { opt.field = s.value; note.textContent = say(ABOUT[s.value] || ''); }}, ...Object.keys(STATE.fields).map(k => el('option', {value: k, textContent: say(FIELDS[k] || k)}))), note = el('small');
+    s.value = opt.field ||= 'general'; note.textContent = say(ABOUT[s.value] || ''); return [t('分野の決まり'), el('div', {}, s, el('br'), note)]; },
+  book: () => { if (!STATE.books.length) return [t('良品の台帳'), el('small', {textContent: t('まだありません。「正常範囲の登録」で作ってください')})]; const s = el('select', {onchange: () => opt.book = s.value}, ...STATE.books.map(b => el('option', {value: b, textContent: b}))); if (!STATE.books.includes(opt.book)) opt.book = STATE.books[0]; s.value = opt.book; return [t('良品の台帳'), s]; },
+  spacing: () => [t('画素の間隔（mm）'), el('div', {}, num('spacing', {step: 'any', min: 0}), ' ', el('small', {textContent: t('入れると mm で答えます。分からなければ空のまま（px で答えます）')}))],
+  name: () => [t('台帳の名前'), el('input', {type: 'text', value: opt.name || '', maxLength: 80, oninput: e => opt.name = e.target.value})],
+  replace: () => [t('同じ名前がある時'), check('replace', '置き換える')],
+  shrink: () => [t('近くで見る'), el('label', {}, el('input', {type: 'checkbox', checked: !!opt.shrink, onchange: e => opt.shrink = e.target.checked ? .4 : null}), ' ', t('0.4 倍に縮めて比べ、見つけた所だけ元の大きさで見直す（大きな色の写真に）'))],
+  people: () => [t('別の人たち'), check('people', '形が一つずつ違う物（人の体など）を登録する。8 枚以上がおすすめ')],
+  straighten: () => [t('斜めの直し'), check('straighten', '撮った向きの違いを先に直す。物が一方向に伸びた変化も一緒に消える事がある')],
+  when: () => [t('撮った日'), el('small', {textContent: t('絵の横に入れると、日ごとの速さも出ます（全部入れるか、全部空のまま）')})],
+  points: () => { const b = (text, mode) => el('button', {type: 'button', textContent: t(text), disabled: !(files.ref?.[0] && files.test?.[0]), onclick: () => pick(mode)}); return [t('手で合わせる'), el('div', {}, b('四つの点で合わせる', 'points'), ' ', b('回して合わせる', 'turn'), ' ', opt.points ? el('button', {type: 'button', textContent: t('自動に戻す'), onclick: () => { delete opt.points; draw(); }}) : null, el('br'), el('small', {textContent: opt.points ? t('手で決めた位置を使います') : t('自動で重ならなかった時だけ使います')}))]; },
+  lines: () => [t('測る場所'), el('div', {}, el('button', {type: 'button', textContent: t('絵の上に線を引く'), disabled: !files.ref?.[0], onclick: () => pick('lines')}), ' ', el('small', {textContent: opt.lines?.length ? t('{0} 本', opt.lines.length) : t('引かなければ、となり合う物の間を全部測ります')}))],
+  limits: () => { const mm = !!opt.spacing, box = el('div'); opt.limits ||= {}; for (const [k, name] of [['length', '長さ'], ['width', '幅'], ['area', '広さ']]) { const key = k + (mm ? k === 'area' ? '_mm2' : '_mm' : ''), unit = k === 'area' ? mm ? 'mm²' : 'px²' : mm ? 'mm' : 'px';
+      box.append(el('label', {}, say(name) + ' ', el('input', {type: 'number', step: 'any', min: 0, value: opt.limits[key] ?? '', oninput: e => opt.limits[key] = e.target.value}), ` ${unit}　`)); }
+    box.append(el('br'), el('small', {textContent: t('自分で決めた上限を入れると、超えた所・人が見る所を分けます。解析の中身は変わりません')})); return [t('基準（上限）'), box]; }};
+const FIELDS = {general: 'ふつう', watch: '見落としが困る時', xray: '透かした絵（X 線など）', cel: '平らな色の絵（図面・印刷物）', values: '値に意味がある絵（CT・温度など）'};
+const ABOUT = {general: 'どの分野でも使える出発点', watch: '言い切れない弱い差も、候補として多めに色を付ける', xray: '溶接・鋳物・胸や手足など。線の量の違いを合わせてから比べる', cel: '人が見て分かる差だけを数える', values: '全体の値の違いも変化とみて、明るさを合わせない'};
+const num = (key, more) => el('input', {type: 'number', value: opt[key] ?? '', ...more, onchange: e => { opt[key] = e.target.value; draw(); }});
+const check = (key, text) => el('label', {}, el('input', {type: 'checkbox', checked: !!opt[key], onchange: e => opt[key] = e.target.checked}), ' ', say(text));
+
+function draw() {
+  document.documentElement.lang = LANG; $('lang').value = LANG;
+  $('tabs').replaceChildren(...TABS.map(q => el('button', {textContent: say(q.name), ariaCurrent: q === tab, onclick: () => { tab = q; way = q.ways[0]; files = {}; opt = {}; $('wrong').textContent = ''; draw(); }})));
+  $('title').textContent = say(tab.name); $('about').textContent = say(tab.about);
+  $('ways').hidden = tab.ways.length < 2;
+  $('ways').replaceChildren(...tab.ways.map(q => el('button', {textContent: say(q.name), ariaPressed: q === way, onclick: () => { way = q; delete opt.points; delete opt.lines; $('wrong').textContent = ''; draw(); }})));
+  $('drops').replaceChildren(...way.files.map(f => drop(...f)));
+  const rows = keys => keys.flatMap(k => { const [name, put] = SETS[k](); return [el('span', {textContent: name}), put]; });
+  $('set').replaceChildren(...rows(way.set)); $('set2').replaceChildren(...rows(way.more)); $('more').hidden = !way.more.length;
+  $('run').textContent = way.what === 'normal' ? t('登録する') : t('調べる');
+  $('run').disabled = !!job || way.files.some(([role, , , free]) => !free && !files[role]?.length) || way.what === 'book' && !STATE.books.length;
+  $('stop').hidden = !job;
+}
+async function run() {
+  $('wrong').textContent = '';
+  if (way.what === 'normal' && !opt.name?.trim()) return $('wrong').textContent = t('台帳の名前を入れてください');
+  const put = {what: way.what, lang: LANG, files: {}, options: {}, limits: {}}, use = [...way.set, ...way.more];
+  for (const [role] of way.files) put.files[role] = (files[role] || []).map(f => f.no);
+  for (const k of ['field', 'book', 'spacing', 'name', 'replace', 'shrink', 'people', 'straighten', 'points', 'lines']) if (use.includes(k) && opt[k] != null && opt[k] !== '') put.options[k] = opt[k];
+  if (use.includes('when')) put.options.when = files.series.map(f => f.when);
+  if (use.includes('limits')) for (const [k, v] of Object.entries(opt.limits || {})) if (/_mm/.test(k) === !!opt.spacing) put.limits[k] = v;
+  try { job = (await (await api('run', put)).json()).no; } catch (e) { return $('wrong').textContent = e.message; }
+  $('out').hidden = false; $('bar').hidden = false; $('head').textContent = t('調べています'); $('body').replaceChildren(el('p', {className: 'note', textContent: t('大きな絵や枚数の多い時は、数分かかる事があります。')})); draw(); $('out').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  const mine = job, began = Date.now(); let got;
+  do {
+    await new Promise(r => setTimeout(r, 700));
+    try { got = await (await api('job/' + mine)).json(); } catch (e) { got = {state: 'failed', said: e.message, files: []}; }
+    $('head').textContent = t('調べています　{0} 秒', Math.round((Date.now() - began) / 1000));
+  } while (got.state === 'run' || got.state === 'wait');
+  job = null; $('bar').hidden = true; await state(); draw(); show(got);
+}
+function show(got) {
+  $('head').textContent = {done: t('結果'), failed: t('調べられませんでした'), stopped: t('止めました')}[got.state];
+  const at = n => `/answers/${encodeURIComponent(got.at)}/${encodeURIComponent(n)}`, page = got.files.find(n => n.endsWith('.html')), body = [];
+  if (got.judged) body.push(el('h3', {textContent: t('基準を当てた結果')}), el('pre', {textContent: got.judged}));
+  if (page) body.push(el('div', {className: 'act'}, el('a', {href: at(page), target: '_blank', rel: 'noopener'}, el('button', {textContent: t('大きく開く')}))), el('iframe', {src: at(page), title: t('結果')}));
+  body.push(el('pre', {textContent: got.said || ''}));
+  const pics = got.files.filter(n => n.endsWith('.png'));
+  if (pics.length) body.push(el('div', {className: 'pics'}, ...pics.map(n => el('a', {href: at(n), target: '_blank', rel: 'noopener'}, el('img', {src: at(n), alt: n, loading: 'lazy'}), n))));
+  if (got.folder) body.push(el('div', {className: 'act'}, el('button', {textContent: t('保存した場所を開く'), onclick: () => api('open', {no: got.no})}), el('small', {className: 'note', textContent: got.folder})));
+  $('body').replaceChildren(...body);
+}
+async function state() { STATE = await (await api('state')).json(); }
+
+/* 四つの点・線・回し方を、絵の上で決める */
+const COLOUR = ['#ff6b6b', '#ffd34d', '#5fd3a0', '#6db7ff'];
+let mode, spots, shift, held = null;
+const IMG = {};
+async function pick(m) {
+  mode = m; spots = {A: [], B: []}; shift = [0, 0];
+  for (const [k, role] of [['A', 'ref'], ['B', 'test']]) if (files[role]?.[0]) { const i = new Image(); i.src = files[role][0].url; await i.decode(); IMG[k] = {i, ...files[role][0]}; }
+  $('pickhead').textContent = {points: t('四つの点で合わせる'), turn: t('回して合わせる'), lines: t('測る場所に線を引く')}[m];
+  $('picknote').textContent = {points: t('両方の絵で、同じ物の角などを、同じ順に四つ押します。離れた四隅ほど正確です。点は引っぱって直せます。'), turn: t('薄く重なっている前の絵を、回し、引っぱって、今の絵に合わせます。およそで構いません。残りは自動で詰めます。'), lines: t('片方の物の中から、もう片方の物の中まで引っぱります。何本でも引けます。')}[m];
+  $('turnrow').hidden = m !== 'turn'; $('boxb').hidden = m !== 'points'; $('two').classList.toggle('one', m !== 'points');
+  $('ca').textContent = m === 'turn' ? t('重ねた所') : t('前の絵'); $('cb').textContent = t('今の絵'); $('turn').value = 0; $('scale').value = 100;
+  $('pick').showModal(); paint();
+}
+const base = k => mode === 'turn' ? IMG.B : IMG[k];
+function paint() {
+  for (const k of mode === 'points' ? ['A', 'B'] : ['A']) {
+    const c = $(k), m = base(k), g = c.getContext('2d'), wide = Math.min(1600, Math.max(700, m.i.width)); c.width = wide; c.height = Math.round(wide * m.height / m.width);
+    const s = c.width / m.width, r = c.width / (c.clientWidth || c.width); g.drawImage(m.i, 0, 0, c.width, c.height);
+    if (mode === 'turn') { const a = IMG.A, z = $('scale').value / 100; g.globalAlpha = .5; g.save(); g.translate(c.width / 2 + shift[0] * s, c.height / 2 + shift[1] * s); g.rotate($('turn').value * Math.PI / 180); g.scale(z, z); g.drawImage(a.i, -a.width * s / 2, -a.height * s / 2, a.width * s, a.height * s); g.restore(); g.globalAlpha = 1; continue; }
+    g.lineWidth = 2 * r; g.font = `600 ${15 * r}px sans-serif`;
+    if (mode === 'lines') for (const q of spots.A) { g.strokeStyle = '#ffd34d'; g.beginPath(); g.moveTo(q[0] * s, q[1] * s); g.lineTo(q[2] * s, q[3] * s); g.stroke(); }
+    else spots[k].forEach((p, n) => { const [x, y] = [p[0] * s, p[1] * s]; g.strokeStyle = COLOUR[n]; g.beginPath(); g.arc(x, y, 9 * r, 0, 7); g.moveTo(x - 14 * r, y); g.lineTo(x + 14 * r, y); g.moveTo(x, y - 14 * r); g.lineTo(x, y + 14 * r); g.stroke(); g.fillStyle = '#000'; g.fillRect(x + 11 * r, y - 27 * r, 17 * r, 19 * r); g.fillStyle = COLOUR[n]; g.fillText(n + 1, x + 15 * r, y - 12 * r); });
+    if (held?.k === k && held.at && mode === 'points') { const [x, y] = held.at, w = 26 * r, z = 5, px = x * s < c.width / 2 ? c.width - 2 * w * z / 1.6 - 8 : 8, d = 2 * w * z / 1.6; g.imageSmoothingEnabled = false; g.drawImage(m.i, (x - w / s / 2.5) * m.i.width / m.width, (y - w / s / 2.5) * m.i.width / m.width, 2 * w / s / 2.5 * m.i.width / m.width, 2 * w / s / 2.5 * m.i.width / m.width, px, 8, d, d); g.strokeStyle = '#fff'; g.strokeRect(px, 8, d, d); g.beginPath(); g.moveTo(px + d / 2, 8); g.lineTo(px + d / 2, 8 + d); g.moveTo(px, 8 + d / 2); g.lineTo(px + d, 8 + d / 2); g.stroke(); }
+  }
+  $('ok').disabled = mode === 'points' ? spots.A.length < 4 || spots.B.length < 4 : mode === 'lines' && !spots.A.length;
+}
+for (const k of ['A', 'B']) {
+  const c = $(k), where = e => { const b = c.getBoundingClientRect(), m = base(k); return [Math.min(Math.max((e.clientX - b.left) / b.width * m.width - .5, 0), m.width - 1), Math.min(Math.max((e.clientY - b.top) / b.height * m.height - .5, 0), m.height - 1)]; };
+  c.onpointerdown = e => { c.setPointerCapture(e.pointerId); const p = where(e);
+    if (mode === 'turn') held = {k, from: p, was: [...shift]};
+    else if (mode === 'lines') { spots.A.push([...p, ...p]); held = {k, line: spots.A.at(-1)}; }
+    else { const near = base(k).width / c.clientWidth * 16; let n = spots[k].findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < near); if (n < 0) { if (spots[k].length > 3) return; n = spots[k].push(p) - 1; } held = {k, n, at: spots[k][n]}; }
+    paint(); };
+  c.onpointermove = e => { if (!held || held.k !== k) return; const p = where(e); if (held.from) shift = [held.was[0] + p[0] - held.from[0], held.was[1] + p[1] - held.from[1]]; else if (held.line) held.line.splice(2, 2, ...p); else spots[k][held.n] = held.at = p; paint(); };
+  c.onpointerup = c.onpointercancel = () => { if (held?.line && Math.hypot(held.line[0] - held.line[2], held.line[1] - held.line[3]) < 3) spots.A.pop(); held = null; paint(); };
+}
+/* 回し方 → 四つの点の組（両方の絵の中に入る、いちばん大きい四角） */
+function turned() {
+  const a = IMG.A, b = IMG.B, z = $('scale').value / 100, w = $('turn').value * Math.PI / 180, inside = (p, m) => p[0] >= 0 && p[1] >= 0 && p[0] <= m.width - 1 && p[1] <= m.height - 1;
+  const back = ([x, y]) => { const u = (x + .5 - b.width / 2 - shift[0]) / z, v = (y + .5 - b.height / 2 - shift[1]) / z; return [Math.cos(w) * u + Math.sin(w) * v + a.width / 2 - .5, -Math.sin(w) * u + Math.cos(w) * v + a.height / 2 - .5]; };
+  for (let k = .98; k > .15; k -= .03) for (const [cx, cy] of [[.5, .5], [.5 + shift[0] / b.width / 2, .5 + shift[1] / b.height / 2]]) {
+    const now = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [(cx + i * k / 2) * (b.width - 1), (cy + j * k / 2) * (b.height - 1)]), old = now.map(back);
+    if (now.every(p => inside(p, b)) && old.every(p => inside(p, a))) return [...old, ...now];
+  }
+  return null;
+}
+$('turn').oninput = $('scale').oninput = paint;
+document.querySelectorAll('[data-turn]').forEach(b => b.onclick = () => { $('turn').value = ((+$('turn').value + +b.dataset.turn + 540) % 360) - 180; paint(); });
+$('ok').onclick = () => {
+  if (mode === 'lines') opt.lines = spots.A;
+  else { const got = mode === 'turn' ? turned() : [...spots.A, ...spots.B]; if (!got) return $('picknote').textContent = t('重なる所が、ほとんどありません'); opt.points = got; }
+  $('pick').close(); draw();
+};
+$('clear').onclick = () => { spots = {A: [], B: []}; shift = [0, 0]; $('turn').value = 0; $('scale').value = 100; paint(); };
+$('cancel').onclick = () => $('pick').close();
+$('run').onclick = run;
+$('stop').onclick = () => api('stop', {no: job});
+$('lang').onchange = e => { LANG = e.target.value; localStorage.setItem('zreso_lang', LANG); word(); draw(); };
+$('quit').onclick = async () => { await api('quit', {}); document.body.replaceChildren(el('main', {}, el('h2', {textContent: t('終わりました')}), el('p', {textContent: t('この画面は閉じて構いません。')}))); };
+/* 画面に直に書いてある文 */
+const FIXED = [];
+for (const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); w.nextNode();) if (w.currentNode.textContent.trim() && !['SCRIPT', 'OPTION'].includes(w.currentNode.parentNode.tagName)) FIXED.push([w.currentNode, w.currentNode.textContent.trim()]);
+const word = () => FIXED.forEach(([n, text]) => n.textContent = t(text));
+word(); state().then(draw).catch(e => $('wrong').textContent = e.message);
+</script>
+</body>
+</html>

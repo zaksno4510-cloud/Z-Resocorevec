@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import compare as C, mirror as MI, palette as PL, past as PA
+from . import compare as C, mirror as MI, palette as PL, parts as PT, past as PA
 from .read import Picture
 from .say import phrase
 
@@ -16,6 +16,7 @@ MODES = {                         # 名前：(呼び名, 要る物, 図の色 BG
     "before": ("前の絵との差", "前の絵", (40, 40, 230)),
     "goods": ("良品の範囲から外れた所", "良品の台帳", (0, 130, 240)),
     "tint": ("良品のどの一枚にも無い色", "良品の台帳（色の写真）", (200, 60, 200)),
+    "part": ("あるべき物が無い・無いはずの物がある", "良品の台帳（色の写真）", (90, 200, 90)),
     "past": ("過去の絵を全部使う", "2 枚より多い、前の絵", (160, 110, 0)),
     "line": ("線の太さの変化", "前の絵（色の写真）", (230, 120, 20)),
     "mirror": ("左右の違い", "左右がそろった物", (0, 160, 60)),
@@ -39,6 +40,8 @@ def able(now: Picture, before=(), normal=None) -> list[str]:
         out.append("goods")
         if colour and normal.goods is not None and len(normal.goods) >= PL.FEW:
             out.append("tint")
+        if colour and normal.goods is not None and len(normal.goods) >= PT.FEW and not normal.loose:
+            out.append("part")
     if len(before) > 1:
         out.append("past")
     if before and colour:
@@ -70,12 +73,11 @@ def choose(text: str, now: Picture, before=(), normal=None) -> list[str]:
 
 
 def _from_compare(got, only=None) -> list[dict]:
-    """compare と同じ形の答え → 見つけた物。only：tint の行だけ・tint 以外だけ"""
+    """compare と同じ形の答え → 見つけた物。only：tint・part の、その見方で見えた行だけ。rest は、どちらか一方だけで見えた行を除く"""
     rows, marks, line = [], got["_"].get("marks"), got.get("threshold") or 1.
     for sure, many in ((True, got["changes"]), (False, got["maybe"])):
         for c in many:
-            tint = "tint" in c
-            if only == "tint" and not tint or only == "rest" and tint and c["tint"].get("alone"):
+            if only in ("tint", "part") and only not in c or only == "rest" and (c.get("tint", {}).get("alone") or "part" in c and not c["part"]["pieces"]):
                 continue
             times = c["tint"]["times_goods"] / PL.LINE if only == "tint" else c["strength"] / line
             rows.append({"at": c["at"][:2], "box": c["box"][:4], "px": c.get("px"), "times": round(float(times), 2), "sure": sure, "what": c["kind"], "_where": marks == c["no"] if marks is not None else None})
@@ -118,12 +120,12 @@ def look(now: Picture, before=(), normal: Picture | None = None, mode: str = "au
     told, rows, whole = {}, [], {}
     for m in names:
         try:
-            if m in ("goods", "tint"):
+            if m in ("goods", "tint", "part"):
                 if "goods" not in whole:
                     whole["goods"] = C.compare(normal, now, rules)
                 got, many = whole["goods"], []
                 if got["verdict"] != "比べられない":
-                    many = _from_compare(got, "tint" if m == "tint" else "rest")
+                    many = _from_compare(got, "rest" if m == "goods" else m)
             elif m == "before":
                 got = whole[m] = C.compare(before[-1], now, rules)
                 many = _from_compare(got) if got["verdict"] != "比べられない" else []

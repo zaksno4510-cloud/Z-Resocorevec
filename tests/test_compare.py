@@ -192,17 +192,19 @@ def test_weak_one_is_shown_as_maybe_and_coloured():
     a, b = P(noisy(scene())), P(noisy(v, seed=2))
     got = compare(a, b, rules("watch"))
     assert len(got["changes"]) == 1 and any(abs(m["at"][0] - 102.5) < 4 and abs(m["at"][1] - 152.5) < 4 for m in got["maybe"])
-    pic = colour_picture(got, b).astype(int)
+    kind = colour_picture(got, b).astype(int)                # ふだんは種類の色：はっきりした変化は、増えても消えても赤
+    assert kind[45, 305, 2] > kind[45, 305, 0]
+    pic = colour_picture(got, b, by="group").astype(int)     # 変わり方の色
     assert pic[45, 305, 2] > pic[45, 305, 0] + 60 and "候補" in say_changes(got)               # 新しく出た所は赤（暗い物でも）
     up = compare(b, a, rules("general"))
-    assert colour_picture(up, a).astype(int)[45, 305, 0] > colour_picture(up, a).astype(int)[45, 305, 2] + 60      # 逆の順なら、消えた所の青
+    assert colour_picture(up, a, by="group").astype(int)[45, 305, 0] > colour_picture(up, a, by="group").astype(int)[45, 305, 2] + 60      # 逆の順なら、消えた所の青
     assert not compare(a, b, rules("cel"))["maybe"]
 
 
 def test_threshold_is_what_it_says():
-    """雑音だけの絵で、候補まで入れて 1 枚 5.05 個の約束が、だいたい守られる"""
+    """雑音だけの絵で、候補まで入れて 1 枚 5.05 個の約束が、だいたい守られる（36 枚で測ると 5.6 個）。8 枚の合計は 40 ± 6.4 なので、その 2.5 倍まで"""
     n = [len(g["changes"]) + len(g["maybe"]) for g in (compare(P(noisy(scene(), seed=100 + s)), P(noisy(scene(), seed=200 + s)), rules("watch")) for s in range(8))]
-    assert 5 <= sum(n) <= 45, n
+    assert 24 <= sum(n) <= 56, n
 
 
 def test_said_strength_is_the_ratio():

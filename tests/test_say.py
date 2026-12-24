@@ -31,7 +31,9 @@ def _texts() -> set:
         out |= {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in about and JA.search(n.value)}
     page = (HOME / "view.html").read_text(encoding="utf-8")
     top, code = page.split("<script>")
-    return out | set(re.findall(r"\bt\('([^']+)'", code)) | {m.strip() for m in re.findall(r">([^<>]+)<", top) if JA.search(m)}
+    app, more = re.sub(r"<option.*?</option>", "", (HOME / "app.html").read_text(encoding="utf-8")).split("<script>")
+    out |= {q for q in re.findall(r"'([^'\n]*)'", re.sub(r"/\*.*?\*/", "", more, flags=re.S)) if JA.search(q)}              # 画面の入口では、日本語の文は全部 t() を通る
+    return out | set(re.findall(r"\bt\('([^']+)'", code)) | {m.strip() for m in re.findall(r">([^<>]+)<", top + app) if JA.search(m)}
 
 
 @pytest.mark.parametrize("lang", [k for k in W.languages() if k != "ja"])
