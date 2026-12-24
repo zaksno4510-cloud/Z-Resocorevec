@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENCV_FOR_THREADS_NUM"):
     os.environ.setdefault(_k, "1")
-os.environ.setdefault("ZRESO_LANG", "ja")                     # 答えの言葉（ZRESO_LANG=en で動かせば、英語の答えも見られる）
 
 import argparse
 import contextlib
@@ -76,7 +75,7 @@ def cases(d: Path) -> dict:
     every = {f: sorted((d / "pairs").glob(f"{f}_*_ref.*")) for f in FIELDS}
     for f, refs in every.items():
         for k in (0, len(refs) // 2):
-            out[f"compare_{f}_{k}"] = [["compare", str(refs[k]), str(refs[k]).replace("_ref.", "_test."), "--field", {"xray": "xray", "cel": "cel", "ct": "values", "thermal": "values"}.get(f, "general"), "-o", "{o}"]]
+            out[f"compare_{f}_{k}"] = [["compare", str(refs[k]), str(refs[k]).replace("_ref.", "_test."), "--field", f if f in ("xray", "ct", "cel", "thermal") else "general", "-o", "{o}"]]
     out["compare_決まりなし"] = [["compare", *p("pairs/xray_01_ref.png", "pairs/xray_01_test.png"), "--leave", *p("見ない所.png"), "--cell", "40", "--things", "--spacing", ".1", "-o", "{o}"]]
     for q in sorted((d / "tilt").glob("*_ref.png")):
         out[f"compare_斜め_{q.name[:-8]}"] = [["compare", str(q), str(q).replace("_ref.", "_test."), "-o", "{o}"]]
@@ -98,12 +97,18 @@ def cases(d: Path) -> dict:
         out[f"tree_{k}"] = [["tree", *p(f"nest/{k:02d}_old.png", f"nest/{k:02d}_now.png"), "-o", "{o}"]]
     for q in sorted((d / "gap").glob("*_00_old.png")):
         out[f"gap_{q.name[:-8]}"] = [["gap", str(q), str(q).replace("_old.", "_now."), "-o", "{o}"]]
+    learn = ["normal", *p(*(f"板{k}.png" for k in range(5))), "--thing", "-o", "{o}/台帳.npz"]
+    out["look_全部"] = [learn, ["look", *p("板5.png"), "--before", *p("板0.png"), "--normal", "{o}/台帳.npz", "--mode", "all", "-o", "{o}"]]
+    out["look_自動"] = [["look", *p("物2.tif"), "--before", *p("物0.tif", "物1.tif"), "-o", "{o}"]]
+    out["compare_何枚も"] = [learn, ["compare", "{o}/台帳.npz", *p("板5.png"), "--more", *p("板4.png"), "-o", "{o}"]]
+    out["colour"] = [["colour", *p("板5.png"), "-o", "{o}"]]
+    out["colour_前と"] = [["colour", *p("板5.png"), "--before", *p("板0.png"), "-o", "{o}"]]
     out["things"] = [["things", *p("物2.tif"), "-o", "{o}"]]
     out["things_立体"] = [["things", *p("球1.npy"), "--solid", "-o", "{o}"]]
     out["follow"] = [["follow", *p("物0.tif", "物1.tif", "物2.tif"), "-o", "{o}"]]
     out["follow_立体"] = [["follow", *p("球0.npy", "球1.npy"), "--solid", "-o", "{o}"]]
     for q in sorted((d / "breath").glob("*_ref.npy"))[:2]:
-        out[f"solid_{q.name[:-8]}"] = [["compare", str(q), str(q).replace("_ref.", "_test."), "--solid", "--field", "values", "--spacing", "1", "-o", "{o}"]]
+        out[f"solid_{q.name[:-8]}"] = [["compare", str(q), str(q).replace("_ref.", "_test."), "--solid", "--field", "ct", "--spacing", "1", "-o", "{o}"]]
     return out
 
 

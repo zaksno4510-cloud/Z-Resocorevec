@@ -719,5 +719,19 @@
 "同じ所を前に撮った絵。重ねて、同じ場所の線（血管・ひび・配線など）の太さを比べる": "An earlier picture of the same place. The two are laid over each other and the width of the same lines (vessels, cracks, traces) is compared",
 "大きさだけ合わせた": "matched in size only",
 "弱い差（傷とも、ばらつきとも言えない）": "Weak difference (cannot say flaw or normal variation)",
-"弱い差。この絵の中では大きい方の差だが、傷とも、良品のばらつきとも言えない。人の目で確かめる所": "Weak difference. One of the larger differences in this picture, but it cannot be called a flaw or normal variation. A place for human eyes"
+"弱い差。この絵の中では大きい方の差だが、傷とも、良品のばらつきとも言えない。人の目で確かめる所": "Weak difference. One of the larger differences in this picture, but it cannot be called a flaw or normal variation. A place for human eyes",
+"部品": "Part",
+"見えた見方": "Seen by",
+"あるべき物が無い": "Something that should be here is missing",
+"無いはずの物がある": "Something is here that should not be",
+"物はあるが、様子が違う": "Present, but looks different",
+"良品のどれとも眺めが違う": "looks unlike every good sample",
+"画素の段差が良品と違う": "pixel steps (texture) differ from the good samples",
+"一つだった画素の群が割れている": "a group of pixels that was one is split",
+"あるはずの境目が無い": "an outline that should be here is missing",
+"言葉で言うと": "In words",
+"元の位置からずれている（折れ・曲がり・外れなら、こう見える）": "Shifted from its original position (what a break, bend or dislocation looks like)",
+"元の絵に無い筋が入っている（傷・ひびなら、こう見える）": "A line that is not in the original picture (what a scratch or crack looks like)",
+"元の絵にあった筋が無い": "A line that was in the original picture is gone",
+"（長さ {0:g} px、幅 {1:g} px）": " (length {0:g} px, width {1:g} px)"
 }

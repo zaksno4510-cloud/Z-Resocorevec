@@ -1,4 +1,4 @@
-"""部品ごとの答え：あるべき物が無い・無いはずの物がある・傾いた。良品には、何も言わない"""
+"""部品ごとの答え：あるべき物が無い・無いはずの物がある。良品には、何も言わない"""
 import numpy as np
 import cv2
 
@@ -35,15 +35,16 @@ def test_a_good_one_has_nothing():
 
 def test_a_missing_part_is_told_as_missing():
     got = _sure(_board(101, pins=(60, 120)))
-    assert got[0]["what"] == "無い" and abs(np.nonzero(got[0]["where"])[1].mean() - 90) < 2
+    assert got[0]["what"] == "missing" and abs(np.nonzero(got[0]["where"])[1].mean() - 90) < 2
 
 
 def test_a_thing_that_should_not_be_there():
     got = _sure(_board(102, blob=True))
-    assert got[0]["what"] == "ある" and abs(np.nonzero(got[0]["where"])[1].mean() - 150) < 3
+    assert got[0]["what"] == "unexpected" and abs(np.nonzero(got[0]["where"])[1].mean() - 150) < 3
 
 
-def test_a_leaning_part_is_told_with_its_angle_not_as_its_neighbour():
-    """隣の同じ棒（30 px 右）を、動いて来た物と取り違えない"""
-    got = next(r for r in _sure(_board(103, turn=30)) if r["what"] == "動いた")
-    assert abs(got["turn"] - 30) < 8
+def test_a_leaning_part_is_missing_there_and_present_here():
+    """傾いた棒：元の所に「無い」、行った先に「ある」。隣の同じ棒には、何も言わない"""
+    got = _sure(_board(103, turn=30))
+    side = {r["what"]: np.nonzero(r["where"])[1].mean() for r in got}
+    assert set(side) == {"missing", "unexpected"} and side["missing"] < side["unexpected"] < 115

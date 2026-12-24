@@ -4,7 +4,8 @@ import pytest
 
 from make import balls
 from zreso.cli import rules
-from zreso.compare import Rules, _match_light, compare
+from zreso.compare import Rules, compare
+from zreso.light import match
 from zreso.read import Picture
 
 RNG = np.random.default_rng
@@ -335,7 +336,7 @@ def test_strong_spot_is_not_lost_in_a_wide_faint_change():
 
 def test_thin_lines_are_seen_alike_at_any_angle():
     """細長い窓の向きのすき間（8 方向の時は 11 度ずれた線が、同じ強さでも 1/8 しか見つからなかった）"""
-    from zreso.compare import KERNELS, LONG, ROUND, WAYS
+    from zreso.windows import KERNELS, LONG, ROUND, WAYS
     y, x = np.mgrid[-40:41, -40:41].astype(np.float32)
     for n, (thin, long) in enumerate(LONG):
         kernels = KERNELS[len(ROUND) + n * WAYS:len(ROUND) + (n + 1) * WAYS]
@@ -412,6 +413,6 @@ def test_big_part_gone_at_the_end_is_not_taken_for_light(slant, most):
     was, now = was * (1 - far) + 30 * far, now * (1 - far) + 100 * far            # 黒い部品が無くなり、下の地が見えた
     y, x = np.mgrid[-1:1:h * 1j, -1:1:w * 1j]
     lit = lambda v: v * (1 + slant * (.6 * x + .8 * y)) + slant * 80 * (.8 * x - .6 * y) + 3                   # noqa: E731
-    fit, _ = _match_light(np.float32(was + r.normal(0, .8, was.shape)), np.float32(lit(now) + r.normal(0, 2.5, now.shape)), np.ones((h, w), bool), 12, 1.)
+    fit, _ = match(np.float32(was + r.normal(0, .8, was.shape)), np.float32(lit(now) + r.normal(0, 2.5, now.shape)), np.ones((h, w), bool), 12, 1.)
     wrong = np.abs(fit - lit(was))
     assert np.median(wrong[part > 0]) < most and np.percentile(wrong[part == 0], 95) < 10

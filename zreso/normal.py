@@ -13,8 +13,8 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL, focus as FO, tilt as TL
-from .compare import CompareError, Rules, _for_bend, _match_light, _prepare, blown, vague
+from . import align as AL, base as B0, ends as EN, focus as FO, light as LI, tilt as TL
+from .compare import CompareError, Rules, _for_bend
 from .read import Picture, ReadError
 from .say import phrase
 
@@ -27,7 +27,7 @@ ALIKE = 1.5                  # 平均に残った細かい模様が、雑音だ�
 def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules, net: bool = False) -> tuple[np.ndarray, AL.Laid, float] | None:
     """v（見えない所 m）を、aim（見えない所 off）の場所と明るさへ。(値, 重ね方, 照明のむらとみなして引いた分 %)。見えない所は NaN。位置を合わせられなければ None。
     net は、同じ設計の良品どうしの時：照明のゆるいむらを、網でも合わせる（白黒の絵だけ。色の写真では、部品に広く付いた汚れや焼けまで吸い取る）"""
-    laid = AL.align(v, aim, m, off, loose=rules.loose, vague=vague(one, goal, rules))
+    laid = AL.align(v, aim, m, off, loose=rules.loose, vague=EN.vague(one, goal, rules))
     if rules.tilt:
         laid = TL.tilt(v, aim, m, off, laid)
     if laid.how == "確かめられない":
@@ -37,9 +37,9 @@ def onto(v, m, aim, off, one: Picture, goal: Picture, rules: Rules, net: bool = 
     m0 = m
     v, m = AL.lay(v, m, laid, aim.shape[:2])
     v = v if v.ndim == 3 else v[..., None]
-    see, lost, uneven = ~(m | off), blown(one, goal, laid, m0, aim.shape[:2]), 0.
+    see, lost, uneven = ~(m | off), EN.blown(one, goal, laid, m0, aim.shape[:2]), 0.
     if rules.light == "fit" and see.sum() >= 400:
-        v, told = zip(*[_match_light(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see, net=net and aim.shape[2] == 1) for c in range(aim.shape[2])])
+        v, told = zip(*[LI.match(np.where(m, 0, v[..., c]), np.where(off, 0, aim[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see, net=net and aim.shape[2] == 1) for c in range(aim.shape[2])])
         v, uneven = np.dstack(v), max(t["uneven"] for t in told)
         v = np.where(lost & see[..., None], aim, v)           # どちらも振り切れた所は、明るさを合わせた後も、同じ「分からない」のまま
     return np.where(m[..., None], np.nan, v).astype(np.float32), laid, uneven
@@ -56,7 +56,7 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
     if people and len(pictures) < 3:
         raise CompareError("別の人たちの台帳には、3 人以上要ります（8 人以上がおすすめ）")
-    raw = [_prepare(p) for p in pictures]
+    raw = [B0.prepare(p) for p in pictures]
     if len({v.shape for v, _ in raw}) > 1:
         raise CompareError("正常の絵の大きさか、色の持ち方がそろっていません")
     if len({p.unit for p in pictures if p.unit}) > 1:

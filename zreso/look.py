@@ -93,7 +93,7 @@ def _lines(got, shape) -> list[dict]:
     for key, name in (("narrower", "細くなった"), ("wider", "太くなった"), ("gone", "見えなくなった"), ("new", "新しく見える"), ("maybe", "はっきりしない")):
         for c in got["ages"][key]:
             p = c["_path"]
-            lo, hi = p.min(0), p.max(0)
+            lo = p.min(0)
             rows.append({"at": c["at"], "box": [int(lo[1]), int(lo[0]), int(np.ptp(p[:, 1])) + 1, int(np.ptp(p[:, 0])) + 1], "px": None, "times": round(c["times"] / 3., 2) if "times" in c else 1., "sure": key != "maybe", "what": phrase(name),
                          **({"ratio": c["ratio"]} if "ratio" in c else {}), "_where": None})
     return rows

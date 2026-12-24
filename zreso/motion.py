@@ -14,8 +14,8 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL
-from .compare import CompareError, Rules, _least, _mad, _match_light, _noise, _prepare, vague, _steep
+from . import align as AL, base as B0, ends as EN, light as LI, noise as NO
+from .compare import CompareError, Rules
 from .read import Picture
 from .say import phrase
 
@@ -34,14 +34,14 @@ FAR = 12.                    # px：全体の動きから、ここまでの動�
 def measure(ref: Picture, test: Picture, rules: Rules | None = None, still: np.ndarray | None = None) -> dict:
     """still は、動かない所（基準点）の真偽（今の絵と同じ大きさ）。場所は、今の絵の画素。move は、物が動いた向き（右, 下）"""
     rules = rules or Rules()
-    a, ma = _prepare(ref)
-    b, mb = _prepare(test)
+    a, ma = B0.prepare(ref)
+    b, mb = B0.prepare(test)
     if a.shape[2] != b.shape[2]:
         raise CompareError("色の持ち方（灰・色・透け）が違います")
     h, w = mb.shape
     if min(h, w) < 4 * GRID:
         raise CompareError("絵が小さ過ぎて、動きの地図を作れません")
-    laid = AL.align(a, b, ma, mb, vague=vague(ref, test, rules))
+    laid = AL.align(a, b, ma, mb, vague=EN.vague(ref, test, rules))
     if laid.how == "確かめられない":
         raise CompareError("同じ形が見つからず、位置を合わせられません")
     a, b = (np.where(m, np.nanmedian(v), v.mean(-1)).astype(np.float32) for v, m in ((a, ma), (b, mb)))
@@ -159,13 +159,13 @@ def _once(a, b, ma, mb, laid, D, step, ref, test, rules, last=False):
     A, gone = AL.lay(a, ma, now, (h, w))
     use = ~(gone | mb)
     A0 = np.where(gone, np.median(A[use]), A)
-    fit = _match_light(A0, b, use, 1, _least(ref, test, A0))[0] if rules.light == "fit" else A0
+    fit = LI.match(A0, b, use, 1, B0.least(ref, test, A0))[0] if rules.light == "fit" else A0
     r = np.where(use, b - fit, 0).astype(np.float32)
     m = np.where(use, (b + fit) / 2, fit).astype(np.float32)
     if step > 1:
         k = lambda v: cv2.resize(v, (max(1, w // step), max(1, h // step)), interpolation=cv2.INTER_AREA)      # noqa: E731
         r, m, use = k(r), k(m), k(use.astype(np.float32)) > .99
-    sigma, _ = _noise(r, cv2.GaussianBlur(m, (0, 0), 1.), _steep(m), use, _least(ref, test, fit) / step)
+    sigma, _ = NO.measure(r, cv2.GaussianBlur(m, (0, 0), 1.), NO.steep(m), use, B0.least(ref, test, fit) / step)
     r = np.where(use, r / sigma, 0).astype(np.float32)
     soft = cv2.GaussianBlur(r, (0, 0), 1.)
     wide = 3. if last else 4.

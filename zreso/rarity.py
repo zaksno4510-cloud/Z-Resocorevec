@@ -10,6 +10,8 @@ import cv2
 import numpy as np
 from scipy import fft, ndimage
 
+from .work import each, threads
+
 BLOBS = .8, 1.2, 1.8, 2.7, 4., 6.         # px：丸い窓の広さ
 STROKES = (5., .9), (9., 1.6)             # px：細長い窓の（長さ, 幅）
 WAYS = 8                                  # 細長い窓の向きの数
@@ -109,7 +111,9 @@ def find(R: np.ndarray, sig: np.ndarray, goods: np.ndarray, fit: np.ndarray, use
     through = lambda q, j: fft.irfft2(q * np.complex64(bank[j] / P)[..., None], s=(H, W), axes=(-3, -2))[..., :h, :w, :].astype(np.float32)               # noqa: E731
     a, b = (n - 1) ** 2 / (n * (n - 2)), (n - 1) ** 3 / (n * (n - 2)) ** 2                         # 一枚を除いた平均からの違いに直す倍と、除いた一枚の混ざり分
     top, best = np.zeros((max(KINDS) + 1, n + 1, h, w), np.float32), np.zeros((max(KINDS) + 1, h, w), np.int8)
-    for j, kind in enumerate(KINDS):
+
+    def seen_by(j):
+        """窓 j で見た強さ（枚, 高さ, 幅）"""
         f = through(Q, j)
         f /= float(np.sqrt((f[1:] ** 2).mean())) + 1e-30
         far = max(POOL, .7 * (BLOBS[j] if j < len(BLOBS) else STROKES[(j - len(BLOBS)) % len(STROKES)][1]))
@@ -117,14 +121,18 @@ def find(R: np.ndarray, sig: np.ndarray, goods: np.ndarray, fit: np.ndarray, use
         soft = np.stack([cv2.GaussianBlur(v, (0, 0), far).reshape(h, w, c) for v in q])
         total, whole = soft.sum(0), q.sum(0)
         usual = np.median(np.maximum(total, .6 * whole)[inside], 0) / n
+        out = np.empty((n + 1, h, w), np.float32)
         for i in range(n + 1):
             s2 = np.maximum(total, .6 * whole)
             if i:                                             # 良品の番の時は、その一枚を除いた残りで測る。残りの違いも、その一枚の混ざっていない平均から測り直した値に（式で直せる）。直さないと、自分の山が自分の物差しを太らせる
                 s2 = np.maximum(np.maximum(a * a * (total - soft[i - 1]) - b * soft[i - 1], .6 * (a * a * (whole - q[i - 1]) - b * q[i - 1])), 0)
-            t = np.sqrt((f[i] ** 2 / ((s2 + PRIOR * usual) / ((n - 1 if i else n) + PRIOR))).mean(-1)) * inside
-            if i == 0:
-                best[kind][t > top[kind, 0]] = j
-            np.maximum(top[kind, i], t, out=top[kind, i])
+            out[i] = np.sqrt((f[i] ** 2 / ((s2 + PRIOR * usual) / ((n - 1 if i else n) + PRIOR))).mean(-1)) * inside
+        return out
+    for some in range(0, len(KINDS), step := max(1, 2 * threads())):                               # 一度に持つ量を抑えるため、少しずつ
+        for j, t in zip(range(some, some + step), each(seen_by, range(some, min(some + step, len(KINDS))))):
+            kind = KINDS[j]
+            best[kind][t[0] > top[kind, 0]] = j
+            np.maximum(top[kind], t, out=top[kind])
     out = []
     for kind, t in enumerate(top):
         calm = [float(np.median(v[inside])) for v in t]

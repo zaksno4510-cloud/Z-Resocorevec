@@ -262,6 +262,11 @@ def _round(v, e, sign="") -> str:
 FORM = {"線": "、細長い所", "丸": "、丸い所", "かたまり": "所"}
 
 
+TRAIT = {"shift": "元の位置からずれている（折れ・曲がり・外れなら、こう見える）", "streak": "元の絵に無い筋が入っている（傷・ひびなら、こう見える）", "line_gone": "元の絵にあった筋が無い"}
+PART = {"missing": "あるべき物が無い", "unexpected": "無いはずの物がある", "altered": "物はあるが、様子が違う"}
+SEEN = {"view": "良品のどれとも眺めが違う", "texture": "画素の段差が良品と違う", "split": "一つだった画素の群が割れている", "outline": "あるはずの境目が無い"}
+
+
 def tell_goods(c: dict, unit: str = "") -> list:
     """正常な絵の範囲・左右の組・丸い影の、(見出し, 文) の並び"""
     out = []
@@ -275,6 +280,13 @@ def tell_goods(c: dict, unit: str = "") -> list:
             out.append(("正常な人の、その近くで一番強い所の", phrase("{0:g} 倍", s['times_people'])))
     if "form" in c:
         out.append(("まわりより", phrase("値が{0}{1}", c['form']['side'], FORM[c['form']['kind']])))
+    if "trait" in c:
+        p = c["trait"]
+        out.append(("言葉で言うと", TRAIT[p["what"]] + (phrase("（長さ {0:g} px、幅 {1:g} px）", p["length_px"], p["width_px"]) if "length_px" in p else "")))
+    if "part" in c:
+        p = c["part"]
+        out.append(("部品", PART[p["what"]]))
+        out.append(("見えた見方", phrases("・", (SEEN[k] for k in p["seen_by"]))))
     if "tint" in c:
         out.append(("下地の色 → 乗った色", phrase("{0} → {1}", c["tint"]["base"], c["tint"]["over"])))
     if "times_goods" in c:

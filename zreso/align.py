@@ -519,6 +519,13 @@ def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple, how: int = cv2
     return out, gone
 
 
+def back(laid: Laid) -> Laid:
+    """逆の重ね方：基準の絵の場所 → 調べる絵の場所（なだらかなずれは入れない）"""
+    M = np.linalg.inv(laid.M if laid.M.shape == (3, 3) else np.vstack([laid.M, [0, 0, 1]]))
+    M = M / M[2, 2]
+    return replace(laid, M=M if laid.lean else M[:2], bend=None, slack=None, lean={**laid.lean, "size": 1 / laid.lean["size"]} if laid.lean else None)
+
+
 def where(laid: Laid, h: int, w: int):
     """今の絵の画素ごとの、前の絵での場所（右, 下）"""
     y, x = np.mgrid[:h, :w].astype(np.float32)

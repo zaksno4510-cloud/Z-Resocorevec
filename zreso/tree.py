@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from scipy import ndimage, optimize
 
-from . import align as AL, compare as C, things as T
+from . import align as AL, base as B0, compare as C, ends as EN, light as LI, noise as NO, things as T, windows as WI
 from .read import Picture
 from .say import phrase, phrases
 
@@ -157,7 +157,7 @@ def _own(A: np.ndarray, B: np.ndarray, old: dict, now: dict, use: np.ndarray) ->
             e = b - f - p[4] * m
             s, k, q = np.exp(-p[2]), np.cos(p[3]), np.sin(p[3])
             J = np.stack([-s * (dx * k - dy * q), -s * (dx * q + dy * k), -(dx * u + dy * w), dx * w - dy * u, m], 1)
-            sd = C._mad(e) + 1e-6 * (np.ptp(b) + 1e-12)
+            sd = NO.mad(e) + 1e-6 * (np.ptp(b) + 1e-12)
             wt = 1 / (1 + (e / (3 * sd)) ** 2) ** 2 / sd ** 2 / (4 * np.pi * (blur ** 2 + .27) / few)      # なました画素の雑音はつながっているので、独立な数だけ数える
             H = (J * wt[:, None]).T @ J + tight
             step = np.linalg.solve(H, J.T @ (wt * e) - tight @ (p * [0, 0, 1, 1, 0]))
@@ -202,12 +202,12 @@ def _spots(D: np.ndarray, m: np.ndarray, slack: np.ndarray, sigma: float, unit: 
     down = np.sqrt(sigma ** 2 + slack[box] ** 2)
     Z, soft, out = np.where(m, D / down, 0).astype(np.float32), cv2.GaussianBlur(np.where(m, D, 0).astype(np.float32), (0, 0), .8), []
     for _ in range(12):
-        F = np.stack([C._filter(Z, k) / u for k, u in zip(C.KERNELS[:len(unit)], unit)])
+        F = np.stack([WI.apply(Z, k) / u for k, u in zip(WI.KERNELS[:len(unit)], unit)])
         F[:, ~m] = 0
         n, y, x = np.unravel_index(int(np.abs(F).argmax()), F.shape)
         if abs(F[n, y, x]) < K:
             break
-        sign, reach = np.sign(F[n, y, x]), 2.5 * C.ROUND[n] + 2
+        sign, reach = np.sign(F[n, y, x]), 2.5 * WI.ROUND[n] + 2
         yy, xx = np.ogrid[:m.shape[0], :m.shape[1]]
         near = m & (np.hypot(yy - y, xx - x) <= reach)
         top = np.quantile(sign * soft[near], .95)
@@ -260,9 +260,9 @@ def _usual(got, calm) -> None:
 def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     """下ごしらえ：二枚の位置と明るさをそろえ、物を切り出し、番号の順に並べ、前と今で対応させる"""
     rules = rules or C.Rules()
-    (a, ma), (b, mb) = C._prepare(ref), C._prepare(test)
+    (a, ma), (b, mb) = B0.prepare(ref), B0.prepare(test)
     a, b = a.mean(-1), b.mean(-1)
-    laid = AL.align(a, b, ma, mb, vague=C.vague(ref, test, rules))
+    laid = AL.align(a, b, ma, mb, vague=EN.vague(ref, test, rules))
     if laid.how == "確かめられない" and a.shape != b.shape:
         raise C.CompareError("大きさの違う絵で、位置が合わせられません")
     A, gone = AL.lay(a, ma, laid, mb.shape)
@@ -272,7 +272,7 @@ def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     A, B = (np.where(use, v, np.median(v[use])).astype(np.float32) for v in (A, b))
     light = None
     if rules.light == "fit":
-        A, light = C._match_light(A, B, use, ref.count, C._least(ref, test, A))
+        A, light = LI.match(A, B, use, ref.count, B0.least(ref, test, A))
     old, now = find(A, use), find(B, use)
     noise = [T.noise_of(v, use) for v in (A, B)]
     rim = cv2.erode(np.pad(use, 1).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=4)[1:-1, 1:-1] == 0       # 絵の端・重ならない所のきわ
@@ -306,7 +306,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
         laid_on = look(A) + np.float32(own["p"][4]) * inside
         m = cv2.erode(h["m"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         D = np.where(m, B - laid_on, 0).astype(np.float32)
-        calm = np.clip(D, *(np.array([-2, 2]) * C._mad(D[m]))).astype(np.float32)                                # 物の中の、ゆるい濃淡の残りを引く。強い違いには引かれないように切ってから
+        calm = np.clip(D, *(np.array([-2, 2]) * NO.mad(D[m]))).astype(np.float32)                                # 物の中の、ゆるい濃淡の残りを引く。強い違いには引かれないように切ってから
         wide = lambda v: cv2.GaussianBlur(v, (0, 0), SHADE)                                                       # noqa: E731
         D = np.where(m, D - wide(calm) / np.maximum(wide(m.astype(np.float32)), 1e-3), 0).astype(np.float32)
         if m.sum() < SHEET / 2:
@@ -315,13 +315,13 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
         left.append(D[m])
     if sheets:
         pool = np.concatenate(left)
-        sigma = max(C._mad(pool), AL.LEAST * float(np.ptp(np.percentile(B[use], (.5, 99.5)))))                    # 雑音の無い絵でも、描き直し・縮小でこれくらいは合わない
-        rough = [[C._filter(np.where(s["m"], s["D"] / np.sqrt(sigma ** 2 + s["slack"] ** 2), 0).astype(np.float32), k)[s["m"]] for s in sheets] for k in C.KERNELS[:4]]
-        unit = [max(C._mad(np.concatenate(r)), 1.) for r in rough]
+        sigma = max(NO.mad(pool), AL.LEAST * float(np.ptp(np.percentile(B[use], (.5, 99.5)))))                    # 雑音の無い絵でも、描き直し・縮小でこれくらいは合わない
+        rough = [[WI.apply(np.where(s["m"], s["D"] / np.sqrt(sigma ** 2 + s["slack"] ** 2), 0).astype(np.float32), k)[s["m"]] for s in sheets] for k in WI.KERNELS[:4]]
+        unit = [max(NO.mad(np.concatenate(r)), 1.) for r in rough]
         for n, s in enumerate(sheets):                        # 透けて重なる絵では、物が動くと下の地の濃淡が残る。むらの多い物の上では、その分きびしく
-            s["unit"] = [max(u, C._mad(r[n])) for u, r in zip(unit, rough)]
-        looks = [sum(1 / (k > k.max() * .5).sum() for k in q) for q in (C.KERNELS[:4], C.KERNELS)]                # 丸い窓 4 つで、物の上だけを探す。見る所が少ない分、しきい値は低くてよい
-        K = C._threshold(rules.false_per_picture, sum(int(s["m"].sum()) for s in sheets) * looks[0] / looks[1], 1)
+            s["unit"] = [max(u, NO.mad(r[n])) for u, r in zip(unit, rough)]
+        looks = [sum(1 / (k > k.max() * .5).sum() for k in q) for q in (WI.KERNELS[:4], WI.KERNELS)]                # 丸い窓 4 つで、物の上だけを探す。見る所が少ない分、しきい値は低くてよい
+        K = WI.threshold(rules.false_per_picture, sum(int(s["m"].sum()) for s in sheets) * looks[0] / looks[1], 1)
     by = {(s["old"], s["now"]): s for s in sheets}
     no, joined, first = 0, [], {}
     for i, g in enumerate(tops[0]):
@@ -402,7 +402,7 @@ def _say_own(n, s, sigma) -> None:
 
 def _parts(found, nodes, n, s, g, h, old, now, B, sigma, K) -> None:
     """物の上の所：前からある所・新しい所と、その変化"""
-    own, m = s["own"], h["m"]
+    own = s["own"]
     kids = [[q for q in every if q is not top and q["px"] < .5 * top["px"] and (q["m"] & top["m"]).sum() > .8 * q["px"]] for every, top in ((old, g), (now, h))]
     to = _through(own)
     pairs = _pair(*kids, to)
@@ -491,7 +491,6 @@ def _say_part(nodes, q, p, s, B, sigma, n, h, turn, K) -> None:
     if p["now"] is None and abs(_contrast(B, p["on"], s["m"])) < .4 * abs(_contrast(s["on"], p["on"], s["m"])):
         q["history"], q["change"] = ["消えた"], _change(p["on"], s, sigma)
         return
-    body = p["on"] | (p["now"]["m"] if p["now"] else False)
     inner = [t for t in spots if (t["m"] & p["on"]).sum() > .8 * t["m"].sum()]
     core = cv2.erode(p["on"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
     q["change"] = _change(p["on"], s, sigma)

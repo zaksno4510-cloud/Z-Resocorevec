@@ -378,7 +378,7 @@ def line(D, m, noise: Noise, use, blur) -> dict | None:
         return None
     # 雑音：同じ形の横切りの平均を、つながった雑音で見る
     lag = lambda a: look(noise.link, LAG + a[0], LAG + a[1], 1)                           # noqa: E731
-    c0, n0 = p[len(p) // 2], n[len(p) // 2]
+    n0 = n[len(p) // 2]
     u0 = np.float64([-n0[1], n0[0]])
     sums = lambda tau: sum(lag((np.atleast_1d(tau) * n0[0] + q * u0[0], np.atleast_1d(tau) * n0[1] + q * u0[1])) for q in np.arange(-LAG, LAG + 1))      # noqa: E731
     cov = np.maximum(sums((t[:, None] - t[None]).ravel()).reshape(len(t), len(t)), 0) * sig * sig / mid.sum()

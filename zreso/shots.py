@@ -9,7 +9,8 @@ import warnings
 
 import numpy as np
 
-from .compare import CompareError, Rules, _prepare
+from . import base as B0
+from .compare import CompareError, Rules
 from .normal import _ends_on, _share, onto
 from .read import Picture
 from .say import phrase
@@ -20,7 +21,7 @@ def pile(pictures: list[Picture]) -> Picture:
     first = pictures[0]
     if len(pictures) < 2:
         return first
-    raw = [_prepare(p) for p in pictures]
+    raw = [B0.prepare(p) for p in pictures]
     if len({v.shape for v, _ in raw}) > 1:
         raise CompareError("続けて撮った絵の大きさか、色の持ち方がそろっていません")
     aim, off = raw[0]

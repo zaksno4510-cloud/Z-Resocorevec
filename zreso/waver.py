@@ -17,6 +17,8 @@ MOVED = 5.                                  # 雑音の何倍より大きい差�
 HALF = .5                                   # 段差の高さの何割より大きい差を、縁が（0.5 px 以上）動いたとみなすか
 SOFT = .15                                  # 段差の高さのこれだけまでの食い違いは、ぼけ方の違いとみなす
 SPREAD = .25                                # 縁のある升目のこれだけ以上（4 か所に 1 か所）でゆれていれば「絵の全体」
+ROOMS = 4                                   # 絵を縦横この数に分けて、ゆれが散らばっているかを見る
+HALL = .5                                   # 縁のある区画の半分以上でゆれていれば「散らばっている」。一つの部品がずれただけなら、その部品のまわりに固まる
 FEW = 12                                    # 縁のある升目がこれより少ない絵では、全体かどうかを言えない
 REACH = (1., 1.5, 2.)                       # px：説明に使う、縁の動きの大きさ。小さい方から試す
 REST = .03                                  # 説明できない升目がこれより少なくなったら、そこで止める
@@ -47,6 +49,14 @@ def _tiles(m: np.ndarray, least: int) -> np.ndarray:
     return m[:h, :w].reshape(h // TILE, TILE, w // TILE, TILE).sum((1, 3)) >= least
 
 
+def _spread(shook, has) -> bool:
+    """ゆれが、絵のあちこちに散らばっているか。一か所に固まっているなら、それは部品が元の位置からずれた跡で、灰色にしてはいけない"""
+    y, x = (np.arange(n) * ROOMS // n for n in has.shape)
+    room = y[:, None] * ROOMS + x[None]
+    edge, sway = (np.bincount(room.ravel(), v.ravel(), ROOMS * ROOMS) for v in (has, shook & has))
+    return float((sway[edge > 0] > 0).mean()) >= HALL
+
+
 def find(old: np.ndarray, new: np.ndarray, sig: np.ndarray, use: np.ndarray, two: bool = False) -> dict | None:
     """縁が絵の全体でゆれていれば {"px": 大きさ, "share": 縁のある所のうち、ゆれている割合, "where": 説明できる画素}。そうでなければ None。
 
@@ -74,9 +84,11 @@ def find(old: np.ndarray, new: np.ndarray, sig: np.ndarray, use: np.ndarray, two
         crumb[0] = False
         crumb = crumb[lab]
         told = told | crumb
-        share = float(_tiles(shook & inner, TILE // 4)[has].mean())
+        sway = _tiles(shook & inner, TILE // 4)
+        share = float(sway[has].mean())
         rest = float(_tiles(moved & ~may & ~crumb & inner, 3)[has].mean())
         best = {"px": w, "share": round(share, 3), "rest": round(rest, 3), "where": told}
+        wide = _spread(sway, has)
         if rest < REST:
             break
-    return best if best["share"] >= SPREAD else None
+    return best if best["share"] >= SPREAD and wide else None

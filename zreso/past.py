@@ -17,8 +17,8 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL, cause as CA
-from .compare import LEFT, CompareError, Rules, _mad, _noise, _least, _prepare, _slip, _slopes, _steep, _worn, compare as pair
+from . import align as AL, base as B0, cause as CA, noise as NO, seek as SE
+from .compare import LEFT, CompareError, Rules, compare as pair
 from .normal import onto
 from .read import Picture
 from .say import phrase
@@ -81,7 +81,7 @@ def compare(series: list[Picture], times: list[float] | None = None, rules: Rule
 
 def _stack(series, t, rules):
     """(絵の枚数, たて, よこ, 色) の値と、振り切れた所。見えない所は NaN。いちばん新しい絵の場所と明るさ"""
-    raw = [_prepare(p) for p in series]
+    raw = [B0.prepare(p) for p in series]
     if len({v.shape[2] for v, _ in raw}) > 1:
         raise CompareError("色の持ち方（灰・色・透け）がそろっていません")
     if len({p.unit for p in series if p.unit}) > 1:
@@ -112,7 +112,7 @@ def _stack(series, t, rules):
 def _plain(v, miss) -> bool:
     """位置の手がかりになる形が、何も無い絵か"""
     g = np.where(miss, 0, v[..., 0])
-    return _mad(cv2.GaussianBlur(g, (0, 0), 4)[~miss]) < _mad((g - cv2.GaussianBlur(g, (0, 0), 1))[~miss])
+    return NO.mad(cv2.GaussianBlur(g, (0, 0), 4)[~miss]) < NO.mad((g - cv2.GaussianBlur(g, (0, 0), 1))[~miss])
 
 
 def _once(S, series, now, names) -> list:
@@ -125,21 +125,21 @@ def _once(S, series, now, names) -> list:
         far, slope, worn, calm = [], [], [], np.full(use.shape, SLID, np.float32)
         for c in range(S.shape[-1]):
             a, x, b = (np.where(use, S[j][..., c], 0) for j in (k - 1, k, k + 1))
-            level, steep = cv2.GaussianBlur((a + x + b) / 3, (0, 0), 1.), _steep((a + b) / 2)
+            level, steep = cv2.GaussianBlur((a + x + b) / 3, (0, 0), 1.), NO.steep((a + b) / 2)
             z = []
             for d in (x - a, x - b):
-                sigma, edge = _noise(d, level, steep, use, _least(now, now, x))
+                sigma, edge = NO.measure(d, level, steep, use, B0.least(now, now, x))
                 z.append(cv2.GaussianBlur(d, (0, 0), 1.) / np.hypot(sigma * .45, edge * steep))          # .45：ならした後に残る雑音（となりとつながった雑音の分まで多めに）
             far.append((x - (a + b) / 2) / sigma)
-            slope.append(np.stack(_slopes((a + b) / 2)) / sigma)
-            worn.append(_worn(np.float32(a + b) / 2)[..., 0] / sigma)
+            slope.append(np.stack(NO.slopes((a + b) / 2)) / sigma)
+            worn.append(NO.worn(np.float32(a + b) / 2)[..., 0] / sigma)
             same = cv2.GaussianBlur(a - b, (0, 0), 1.)
             hit |= use & (z[0] * z[1] > 0) & (np.minimum(*np.abs(z)) > ONCE) & (np.abs(same) < .5 * np.minimum(*(np.abs(cv2.GaussianBlur(d, (0, 0), 1.)) for d in (x - a, x - b))))
         lab, _ = ndimage.label(hit, np.ones((3, 3)))
         far, slope, worn = np.stack(far, -1).astype(np.float32), list(np.stack(slope, -1).astype(np.float32)), np.stack(worn, -1)
         for j, s in enumerate(ndimage.find_objects(lab)):
             m = lab[s] == j + 1
-            if m.sum() >= 5 and not _slip(lab == j + 1, far, slope, calm, worn, use):         # その絵だけ縁がずれた所は、使わないが、物とも言わない
+            if m.sum() >= 5 and not SE.slip(lab == j + 1, far, slope, calm, worn, use):         # その絵だけ縁がずれた所は、使わないが、物とも言わない
                 rows.append({"time": names[k], "at": [round((s[1].start + s[1].stop - 1) / 2, 1), round((s[0].start + s[0].stop - 1) / 2, 1)], "box": [s[1].start, s[0].start, s[1].stop - s[1].start, s[0].stop - s[0].start], "px": int(m.sum())})
         holes.append((k, cv2.dilate(hit.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0))
     for k, m in holes:

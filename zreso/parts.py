@@ -1,16 +1,21 @@
-"""部品の様子を、良品の同じ場所と比べる。一画素ずつの差では弱くしか出ない「部品が無い・曲がった・倒れた・崩れた」を、まとまりとして見る。
+"""部品の様子を、良品の同じ場所と比べる。一画素ずつの差では弱くしか出ない「あるべき物が無い・無いはずの物がある・崩れた」を、まとまりとして見る。
 
-  眺め   小さな区画ごとに、良品のどれかに同じ眺めがあるか（1〜2 画素のずれは許す）
-  段差   画素の段差の、強さ・細かさ・向きのそろい方。崩れた所・はんだの盛り上がり・こすれは、段差の向きがばらばらになる
-  姿勢   無くなった部品の形を回し、ずらして、新しく現れた物に重ねる。近くの部品がもともと居る所には、来た事にできない
+  view     小さな区画ごとに、良品のどれかに同じ眺めがあるか（1〜2 画素のずれは許す）
+  texture  画素の段差の、強さ・細かさ・向きのそろい方。崩れた所・はんだの盛り上がり・こすれは、段差の向きがばらばらになる
+  split    良品で一つだった画素の群の中に、新しい境目ができたか（群の割れ）
+  outline  あった境目が、消えたり動いたりしたか（群の形）
 
-どちらの見方も、良品を一枚ずつ抜いて残りと比べた時の、その場所の一番大きい値で割る。1 を超えたら、良品どうしでは無かった違い。
+どの見方も、良品を一枚ずつ抜いて残りと比べた時の、その場所の一番大きい値で割る。
+
+見方どうしは混ぜない。それぞれが自分の線を持ち、どれか一つで見えれば知らせる。一つの点数にまとめると、
+単独なら正しく見えていた物が、ほかの見方に打ち消されて消えた（基板 80 枚：混ぜると .96 → .88）。
 """
 from __future__ import annotations
 
 import cv2
 import numpy as np
 
+from .groups import _space
 from .work import each
 
 FEW = 5                                   # 良品がこれより少なければ、見ない
@@ -20,10 +25,10 @@ TURN = np.float32([[LIGHT] * 3, [1.2247, 0, -1.2247], [-.7071, 1.4142, -.7071]])
 WIDE = 3., 6.                             # px：段差の性質をまとめる広さ
 PRIOR = 4.                                # 場所ごとのばらつきに混ぜる、絵の全体のばらつき（良品の枚数として）
 RIM = 4                                   # px：物の外との境から、これだけ内側を見る
+STEP = 2.                                 # 境目と数える、色の段の差（CIELAB の ΔE）
+LOW = .3                                  # 新しい境目・消えた境目の強さは、これより下を区別しない（ΔE をまわりとならした値）
 GONE = 20.                                # 無くなった・現れたと言う色の遠さ
-LEAST = 25                                # px：姿勢を測る、無くなった所の広さ
-REACH, SWING = 30, 80                     # px・度：姿勢を探す広さ
-MET = .7                                  # 重なりがこれより低ければ、「見当たらない」
+LEAST = 25                                # px：これより狭い所は、部品の答えにしない
 
 
 def _soft(v, s):
@@ -100,6 +105,41 @@ def _against(now, goods, core):
     return now * core / tops(near), [g / tops(np.delete(near, i, 0)) for i, g in enumerate(G)]
 
 
+def _border(v, see):
+    """(境目の線だけに細らせた、段の強さ, 段の強さ)"""
+    s = _soft(_space(np.where(see[..., None], v, 0)), 1.)
+    s = s if s.ndim == 3 else s[..., None]
+    gx, gy = (cv2.Sobel(s, cv2.CV_32F, *o, scale=1 / 8).reshape(s.shape) for o in ((1, 0), (0, 1)))
+    xx, yy, xy = (gx ** 2).sum(-1), (gy ** 2).sum(-1), (gx * gy).sum(-1)
+    g = np.sqrt((xx + yy + np.sqrt((xx - yy) ** 2 + 4 * xy * xy)) / 2)
+    way = .5 * np.arctan2(2 * xy, xx - yy)
+    y, x = np.mgrid[:g.shape[0], :g.shape[1]].astype(np.float32)
+    beside = lambda k: cv2.remap(g, np.float32(x + k * np.cos(way)), np.float32(y + k * np.sin(way)), cv2.INTER_LINEAR)       # noqa: E731
+    return g * ((g >= beside(1)) & (g >= beside(-1))) * cv2.erode(np.uint8(see), _disc(3)), g
+
+
+def _disc(r):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+
+
+def _broken(now, goods, see, core):
+    """群が割れた（良品のどれにも無い所の新しい境目）・形が変わった（良品の全部にある境目が消えた）：良品の一枚抜きの何倍か：(今の絵, [良品…])"""
+    n = np.maximum(_soft(see, 3.), .1)
+    lines, steps = (np.stack(q) for q in zip(*each(lambda v: _border(v, see), [now, *goods])))
+    wide, tight = (np.stack([cv2.dilate(q, _disc(k)) for q in steps]) for k in (2, 1))
+
+    def seen(i, others):
+        new = np.maximum(lines[i] - wide[others].max(0) - STEP, 0)
+        gone = np.maximum(tight[others].min(0) - wide[i] - STEP, 0) * (np.median(lines[others], 0) > 0)
+        return np.stack([_soft(np.minimum(q, 30), 3.) / n for q in (new, gone)]) * core
+    k = np.arange(1, len(goods) + 1)
+    own = np.stack([seen(i, np.delete(k, i - 1)) for i in k])
+    near = np.stack([[cv2.dilate(q, np.ones((9, 9), np.uint8)) for q in two] for two in own])
+    floor = np.maximum(np.median(own.max((2, 3)), 0), LOW)[:, None, None]
+    times = lambda q, rest: q / ((rest.max(0) + floor) / 2)                                               # noqa: E731
+    return times(seen(0, k), near), [times(own[i], np.delete(near, i, 0)) for i in range(len(goods))]
+
+
 def look(now: np.ndarray, goods: np.ndarray, use: np.ndarray) -> dict | None:
     """now 今の絵（高さ, 幅, 色）・goods 良品（枚, 高さ, 幅, 色。同じ場所と明るさに置いた物）・use 比べた所
     → モードごとに {times 良品どうしの違いの何倍か, heights 良品の一枚抜きの、一枚ごとの一番高い値（高い順）}。
@@ -109,14 +149,19 @@ def look(now: np.ndarray, goods: np.ndarray, use: np.ndarray) -> dict | None:
     if len(goods) < FEW or core.sum() < 400:
         return None
     out = {}
-    for mode, got in (("眺め", _views(now, goods, use)), ("段差", _rough(now, goods, use, core))):
+    for mode, got in (("view", _views(now, goods, use)), ("texture", _rough(now, goods, use, core))):
         times, kin = _against(*got, core)
         out[mode] = {"times": times, "heights": np.sort([float(k.max()) for k in kin])[::-1]}
+    if now.shape[-1] == 3:
+        mine, kin = _broken(now, goods, use, core)
+        for j, mode in enumerate(("split", "outline")):
+            out[mode] = {"times": mine[j], "heights": np.sort([float(k[j].max()) for k in kin])[::-1]}
     return out
 
 
 # ---- あるべき物が無い・無いはずの物がある ----
 SAME = 1.15                               # まわりの色からの遠さが、もう片方のこの倍より遠い側に、物が居る
+HALF = .8                                 # 名前の付かない所の広がり：線の高さの、この割合より高い画素
 PALETTE = 400                             # まわりの色の見本の数
 
 
@@ -177,7 +222,7 @@ def places(now, goods, use, seen: dict | None = None) -> list[dict]:
     core = cv2.erode(np.uint8(use), np.ones((2 * RIM + 1,) * 2, np.uint8)) > 0
     gone, extra, other = (cv2.morphologyEx(np.uint8(m), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0 for m in presence(now, goods, core))
     out = []
-    for what, m in (("無い", gone), ("ある", extra), ("様子が違う", other)):
+    for what, m in (("missing", gone), ("unexpected", extra), ("altered", other)):
         n, lab, box, _ = cv2.connectedComponentsWithStats(cv2.dilate(np.uint8(m), np.ones((3, 3), np.uint8)))
         for k in range(1, n):
             x, y, w, h, _ = box[k]
@@ -191,79 +236,41 @@ def places(now, goods, use, seen: dict | None = None) -> list[dict]:
     return sorted(out, key=lambda r: -max(r["times"].values()))
 
 
-def _pose(m, now) -> tuple[float, float, float, float]:
-    """無くなった形 m を回し、ずらして、新しく現れた画素 now に重ねる：(重なる割合, 度, 右へ px, 下へ px)。
-
-    now には、近くの部品がもともと居る所は入っていない。だから、隣の同じ形の部品を「動いて来た物」と取り違えない"""
-    ys, xs = np.nonzero(m)
-    mid = np.float64([xs.mean(), ys.mean()])
-    P = np.float64([xs, ys]).T - mid
-    far = REACH + int(np.abs(P).max()) + 4
-    x0, y0 = (max(0, int(v) - far) for v in mid)
-    win = np.pad(now[y0:int(mid[1]) + far, x0:int(mid[0]) + far], 1)
-    if win.sum() < LEAST:
-        return 0., 0., 0., 0.
-    field = _soft(win, .7)
-
-    def met(turn, dx, dy, Q):
-        t = np.deg2rad(turn)
-        q = Q @ np.float64([[np.cos(t), np.sin(t)], [-np.sin(t), np.cos(t)]]) + mid + [dx - x0 + 1, dy - y0 + 1]
-        return float(cv2.remap(field, np.float32(q[:, :1]), np.float32(q[:, 1:]), cv2.INTER_LINEAR, borderValue=0).mean())
-    worth = lambda t, dx, dy, Q: met(t, dx, dy, Q) - .002 * np.hypot(dx, dy) - .0005 * abs(t)             # 同じくらい合うなら、動きの小さい方  # noqa: E731
-    some = P[:: max(1, len(P) // 100)]
-    grid = [(worth(t, dx, dy, some), t, dx, dy) for t in range(-SWING, SWING + 1, 5) for dx in range(-REACH, REACH + 1, 3) for dy in range(-REACH, REACH + 1, 3)]
-    best = (-9., (0., 0., 0.))
-    for _, *start in sorted(grid, reverse=True)[:4]:
-        p, step = np.float64(start), np.float64([2.5, 1.5, 1.5])
-        v = worth(*p, P)
-        while step[1] > .1:
-            for j in range(3):
-                for way in (1, -1):
-                    q = p.copy()
-                    q[j] += way * step[j]
-                    if (u := worth(*q, P)) > v:
-                        p, v = q, u
-                        break
-            step *= .7
-        best = max(best, (v, tuple(p)))
-    return met(*best[1], P), *best[1]
-
-
-def _landed(m, turn, dx, dy) -> np.ndarray:
-    """m を、その姿勢に置いた所"""
-    ys, xs = np.nonzero(m)
-    c = float(xs.mean()), float(ys.mean())
-    M = cv2.getRotationMatrix2D(c, -turn, 1.)
-    M[:, 2] += dx, dy
-    return cv2.warpAffine(np.uint8(m), M, m.shape[::-1], flags=cv2.INTER_LINEAR) > 0
+def _unnamed(seen, line, rows, use) -> list[dict]:
+    """どれかの見方では良品に無い違いなのに、色の遠さが足りず、どの部品の答えにも入らなかった所。黙って落とさず「様子が違う」と言う"""
+    told = np.any([np.zeros(use.shape, bool), *(r["where"] for r in rows)], 0)
+    told = cv2.dilate(np.uint8(told), np.ones((9, 9), np.uint8)) > 0
+    loud = np.max([s["times"] / line[k][0] for k, s in seen.items()], 0)
+    n, lab, box, _ = cv2.connectedComponentsWithStats(np.uint8(loud >= HALF))
+    out = []
+    for k in range(1, n):
+        x, y, w, h, px = box[k]
+        cut = np.s_[y:y + h, x:x + w]
+        on = lab[cut] == k
+        if px < LEAST or loud[cut][on].max() < 1 or told[cut][on].any():
+            continue
+        where = np.zeros(use.shape, bool)
+        where[cut] = on
+        out.append({"what": "altered", "where": where, "times": {m: float(s["times"][where].max()) for m, s in seen.items()}, "px": int(px)})
+    return out
 
 
 def tell(now: np.ndarray, goods: np.ndarray, use: np.ndarray) -> list[dict]:
     """部品ごとの答え（はっきりした順）：what
-      動いた        あるべき所から無くなり、近くに同じ形で現れた（turn 度・move px）
-      無い          あるべき物が無い
-      ある          無いはずの物がある
-      様子が違う    物はあるが、色や形が違う（崩れ・焦げなど）
+      missing       あるべき物が無い（曲がった・外れた物は、元の所に missing、行った先に unexpected と出る）
+      unexpected    無いはずの物がある
+      altered       物はあるが、色や形が違う（崩れ・焦げなど）
     sure は、良品を一枚ずつ抜いた時の一番高い値を、どちらかの見方で超えたか。良品の真ん中の高さより低い物は、言わない"""
     seen = look(now, goods, use)
     if seen is None:
         return []
-    rows, line = places(now, goods, use, seen), {k: (s["heights"][0], float(np.median(s["heights"]))) for k, s in seen.items()}
-    new = np.any([np.zeros(use.shape, bool), *(r["where"] for r in rows if r["what"] != "無い")], 0)
-    lost = sorted((r for r in rows if r["what"] == "無い" and any(r["times"][k] >= line[k][1] for k in line)), key=lambda r: -r["px"])
-    for r, got in zip(lost, each(lambda r: _pose(r["where"], new), lost)):
-        if got[0] < MET or abs(got[1]) < 2 and np.hypot(*got[2:]) < 1.5:
-            continue
-        spot = cv2.dilate(np.uint8(_landed(r["where"], *got[1:])), np.ones((5, 5), np.uint8)) > 0
-        mates = [q for q in rows if q["what"] in ("ある", "様子が違う") and (q["where"] & spot).sum() > .5 * min(q["px"], r["px"])]
-        if not mates:
-            continue
-        r.update(what="動いた", turn=round(got[1], 1), move=[round(got[2], 1), round(got[3], 1)], was=r["where"], where=np.any([r["where"], *(q["where"] for q in mates)], 0),
-                 times={k: max(q["times"][k] for q in (r, *mates)) for k in line})
-        rows = [q for q in rows if not any(q is p for p in mates)]
+    line = {k: (max(1., float(s["heights"][0])), max(.5, float(np.median(s["heights"])))) for k, s in seen.items()}
+    rows = places(now, goods, use, seen)
+    rows += _unnamed(seen, line, rows, use)
     for r in rows:
         r["px"] = int(r["where"].sum())
         r["sure"] = any(r["times"][k] >= line[k][0] for k in line)
         r["seen_by"] = [k for k in line if r["times"][k] >= line[k][1]]
+        r["line"] = {k: line[k][0] for k in line}
         r["rank"] = max(r["times"][k] / line[k][0] for k in line)
     return sorted((r for r in rows if r["seen_by"]), key=lambda r: -r["rank"])

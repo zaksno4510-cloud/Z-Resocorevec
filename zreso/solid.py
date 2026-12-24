@@ -12,9 +12,9 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
-from . import compare as C, flex
+from . import compare as C, flex, noise as NO, seek as SE
 from .bulk import Bulks
-from .compare import Rules, _mad, _noise, _over
+from .compare import Rules
 from .volume import Volume
 from .say import phrase
 
@@ -63,7 +63,7 @@ def _refine(ref, test, off_ref, off_test, gr, gt, turn, slide, soft, turns=30):
         for _ in range(4):
             k = np.linalg.lstsq((A2 * w[:, None]).T @ A2, (A2 * w[:, None]).T @ d, rcond=None)[0]
             e = d - A2 @ k
-            s = _mad(e) + 1e-9 * (np.abs(d).max() + 1)
+            s = NO.mad(e) + 1e-9 * (np.abs(d).max() + 1)
             w = 1 / (1 + e * e / (9 * s * s + (3 * slack * float(gt.min()) * k[0]) ** 2 * (g ** 2).sum(1))) ** 2
         J = np.column_stack([J3 * k[0], A2])
         H = (J * w[:, None]).T @ J
@@ -226,11 +226,11 @@ def _light(A, B, use):
         w = np.ones(len(a))
         if start:
             e = b - a
-            w = (np.abs(e - np.median(e)) < 4.7 * _mad(e) + 1e-9).astype(float)
+            w = (np.abs(e - np.median(e)) < 4.7 * NO.mad(e) + 1e-9).astype(float)
         for _ in range(15):
             k = np.linalg.lstsq((X * w[:, None]).T @ X, (X * w[:, None]).T @ b, rcond=None)[0]
             e = b - X @ k
-            s = _mad(e) + 1e-9
+            s = NO.mad(e) + 1e-9
             w = np.where(np.abs(e) < 4.7 * s, (1 - (e / 4.7 / s) ** 2) ** 2, 0)
         if best is None or s < best[0]:
             best = (s, k)
@@ -294,7 +294,7 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     steep = ndimage.maximum_filter(s, 3) - ndimage.minimum_filter(s, 3)
     del s
     whole = np.abs(b - np.rint(b)).max() == 0
-    sig, k = _noise(R, level, steep, use, max(.41 if whole else 0., 1e-7 * float(np.abs(A).max() + 1e-30)))
+    sig, k = NO.measure(R, level, steep, use, max(.41 if whole else 0., 1e-7 * float(np.abs(A).max() + 1e-30)))
     Z = np.where(use, R / sig, 0).astype(np.float32)
     rough = [np.where(use, k * steep / sig, 0).astype(np.float32)]
     del level, steep
@@ -314,10 +314,10 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
         unit, more = [], []
         for n, (f, t) in enumerate(zip(F, total)):
             v = f.ravel()[at]
-            m = max(_mad(v), .3)
+            m = max(NO.mad(v), .3)
             m *= float(np.clip(np.quantile(np.abs(v), .99) / m / 2.576, 1, 1.4))
             unit.append(m)
-            more.append([_over(v[:, None], q[n].ravel()[at], m, t) for q in soft])
+            more.append([NO.over(v[:, None], q[n].ravel()[at], m, t) for q in soft])
         return unit, more
     unit, more = yardsticks()
     score = lambda n, box=np.s_[:, :, :]: np.abs(F[n][box]) / np.sqrt(unit[n] ** 2 + sum((m * q[n][box]) ** 2 for m, q in zip(more[n], soft)))      # noqa: E731
@@ -337,7 +337,7 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     taken, rows, maybe, small = np.zeros(b.shape, bool), [], [], 0
     reach = [int(np.ceil(3 * max(w[k] for w in widths))) for k in range(3)]
     line, fresh = K, True
-    while len(rows) + len(maybe) + small < C.MOST:
+    while len(rows) + len(maybe) + small < SE.MOST:
         at = tuple(int(v) for v in np.unravel_index(int(best.argmax()), best.shape))
         top = float(best[at])
         if top <= line:

@@ -6,7 +6,9 @@ import pytest
 from make import plate, strip
 from zreso import normal, shapes, size
 from zreso.cli import main, rules
-from zreso.compare import OUTSIDE, _bounded, compare
+from zreso.compare import compare
+from zreso.ends import bounded
+from zreso.places import OUTSIDE
 from zreso.read import Picture
 from zreso.report import changes_picture, colour_picture, say_changes
 
@@ -44,12 +46,12 @@ def test_blown_values_only_say_at_least():
     r = np.tile(np.float32([5, -5]), (20, 10))
     left, none = np.zeros((20, 20), np.float32), np.zeros((20, 20), np.int8)
     left[:, :10] = 1
-    got = _bounded(r, left, none)                                                              # 基準の左半分が、上に振り切れている：暗い時だけが違い
+    got = bounded(r, left, none)                                                              # 基準の左半分が、上に振り切れている：暗い時だけが違い
     assert got[:, :10].max() == 0 and got[:, :10].min() == -5 and (got[:, 10:] == r[:, 10:]).all()
-    got = _bounded(r, none.astype(np.float32), np.int8(left))                                  # 今の左半分が、上に振り切れている：明るい時だけが違い
+    got = bounded(r, none.astype(np.float32), np.int8(left))                                  # 今の左半分が、上に振り切れている：明るい時だけが違い
     assert got[:, :10].max() == 5 and got[:, :10].min() == 0 and (got[:, 10:] == r[:, 10:]).all()
     dots = np.float32(np.random.default_rng(1).random((20, 20)) < .2)                          # 雑音が、ところどころ端に付いただけの所は、そのまま。片方の向きだけを消すと、平均がかたよって違いに見える
-    assert (_bounded(r, dots, none) == r).all()
+    assert (bounded(r, dots, none) == r).all()
 
 
 def test_a_bubble_in_a_plate_and_its_size(plates):

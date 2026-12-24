@@ -15,7 +15,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from . import align as AL, compare as C, normal as N
+from . import align as AL, base as B0, compare as C, ends as EN, light as LI, normal as N, places as PC
 from .read import Picture
 from .say import phrase, phrases
 
@@ -31,7 +31,7 @@ def flip(p: Picture) -> Picture:
 
 def _axis(p: Picture, leave=None) -> AL.Laid:
     """返した絵を元の絵へ重ねる置き方。2 回返すと元に戻る（本当の「鏡」になる）ようにそろえる"""
-    (a, ma), (b, mb) = C._prepare(flip(p)), C._prepare(p)
+    (a, ma), (b, mb) = B0.prepare(flip(p)), B0.prepare(p)
     off = mb if leave is None else mb | leave
     laid = AL.align(a, b, ma | (False if leave is None else leave[:, ::-1]), off, loose=True)
     if laid.how in ("確かめられない", "動かさない") or laid.agree < LIKE:
@@ -62,11 +62,11 @@ def _gaps(p: Picture, rules) -> tuple[np.ndarray, np.ndarray]:
     """(左右差：この側 − 向かい側, 見えない所)"""
     laid = _axis(p)
     f = flip(p)
-    (a, ma), (b, mb) = C._prepare(f), C._prepare(p)
+    (a, ma), (b, mb) = B0.prepare(f), B0.prepare(p)
     laid = AL.bend(a, C._for_bend(a, b, ma, mb, laid, f, p, rules), ma, mb, laid, True)
     A, gone = AL.lay(a, ma, laid, mb.shape)
     A, gone = A.reshape(b.shape), gone | mb
-    out = [np.where(gone, 0, b[..., c] - C._match_light(np.where(gone, np.median(A[..., c][~gone]), A[..., c]), np.where(mb, 0, b[..., c]), ~gone)[0]) for c in range(b.shape[2])]
+    out = [np.where(gone, 0, b[..., c] - LI.match(np.where(gone, np.median(A[..., c][~gone]), A[..., c]), np.where(mb, 0, b[..., c]), ~gone)[0]) for c in range(b.shape[2])]
     return np.dstack(out).astype(np.float32), gone
 
 
@@ -74,10 +74,10 @@ def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> 
     """正常な人たちの台帳 book（normal.build の people=True が作る）に、一人ずつの左右差（この側 − 向かい側）を足す。左右がそろった絵でなければ、足さずに、わけを書く。
     laids：もう分かっている、一人ずつの重ね方"""
     rules = C.Rules(loose=True, tilt=False)
-    aim, off = C._prepare(book)
+    aim, off = B0.prepare(book)
     out, odd = [], []
     for k, p in enumerate(pictures):
-        v, m = C._prepare(p)
+        v, m = B0.prepare(p)
         try:
             d, gone = _gaps(p, rules)
         except C.CompareError:
@@ -103,9 +103,9 @@ def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> 
 def _times(v, m, aim, off, laid, one, goal) -> np.ndarray:
     """色ごとの、明るさの倍（絵 one の差を、絵 goal の差に直す）"""
     A, gone = AL.lay(v, m, laid, off.shape)
-    A, lost = A.reshape(aim.shape), C.blown(one, goal, laid, m, off.shape)
+    A, lost = A.reshape(aim.shape), EN.blown(one, goal, laid, m, off.shape)
     see = [q if (q := ~(gone | off | lost[..., c])).sum() >= 400 else ~(gone | off) for c in range(aim.shape[2])]
-    return np.float32([C._match_light(np.where(s, A[..., c], np.median(A[..., c][s])), np.where(off, 0, aim[..., c]), s)[1]["times"] for c, s in enumerate(see)])
+    return np.float32([LI.match(np.where(s, A[..., c], np.median(A[..., c][s])), np.where(off, 0, aim[..., c]), s)[1]["times"] for c, s in enumerate(see)])
 
 
 def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None = None, normals: Picture | None = None) -> dict:
@@ -120,7 +120,7 @@ def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None =
     if normals is not None:
         if normals.gaps is None:
             raise C.CompareError("この台帳には、正常な人の左右差が入っていません。normal --people で作った台帳を渡してください")
-        (v, m), (b, mb) = C._prepare(normals), C._prepare(p)
+        (v, m), (b, mb) = B0.prepare(normals), B0.prepare(p)
         if v.shape[2] != b.shape[2]:
             raise C.CompareError("正常な人たちの絵と、色の持ち方（灰・色）が違います")
         on = N.onto(v, m, b, mb, normals, p, rules)
@@ -165,7 +165,7 @@ def _pairs(got, h, w) -> None:
             c["_on"], c["_mates"] = on, mates
             c["side"] = "絵の右" if mid[on].mean() > .5 else "絵の左"
             ys, xs = np.nonzero(far)
-            c["mirror"] = {"at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": C._box(far)}
+            c["mirror"] = {"at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": PC.box(far)}
             c["kind"] = "左右で違う"
             for k in ("to", "came_from", "move"):
                 c.pop(k, None)

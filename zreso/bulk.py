@@ -300,7 +300,6 @@ class Bulks:
         return self._say(way, got, D, P, Q, m, skip, sd, b)
 
     def _say(self, way, got, D, P, Q, m, skip, sd, b) -> dict:
-        extra = max(1., float(np.sqrt(got["left"])))
         V, e = got["body"]
         r = float(np.cbrt(V * 3 / 4 / np.pi))
         soft = lambda v, q: float(np.hypot(q, .02 * v))                                        # noqa: E731
@@ -410,7 +409,6 @@ class Bulks:
         w = near - ring * (near.sum() / ring.sum())
         e = float(np.sqrt(max(0., _through((w * sd)[None], self.link)[0, 0]))) * one / abs(high)
         v = total * one / high
-        p = got["p"]
         swell = 1.
         if way != "増えた":                                                                # 差の合計は、前の物を今の形に合わせた後の体積で数えている
             at = got["lead"] if way == "変わった" else P[:, np.unravel_index(int(far.argmin()), far.shape)[0], np.unravel_index(int(far.argmin()), far.shape)[1], np.unravel_index(int(far.argmin()), far.shape)[2]]

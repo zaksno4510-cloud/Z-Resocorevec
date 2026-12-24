@@ -15,6 +15,7 @@ from scipy import ndimage
 from . import align as AL
 from . import strand as ST
 from .say import phrase
+from .work import each
 
 GRAY = .35                                # 明るさの違いは軽く、色あいの違いは重く見る（照り返しで動くのは、ほとんど明るさ）
 FINE = .8                                 # px：一画素ずつの雑音をならす
@@ -41,13 +42,20 @@ def look(now: np.ndarray, goods: np.ndarray, use: np.ndarray) -> np.ndarray:
     """now 今の絵・goods 良品（どちらも、同じ場所と明るさに置いた物。枚, 高さ, 幅, 3 色）→ 遠さが、良品の一番大きい値の何倍か"""
     x, book = _soft(now, FINE) @ TURN.T, [_soft(g, FINE) @ TURN.T for g in goods]
     far, own = np.full(use.shape, np.inf, np.float32), np.full((len(book), *use.shape), np.inf, np.float32)
-    for i, g in enumerate(book):
+
+    def beside(i):
+        """良品 i から見た、今の絵の遠さと、ほかの良品との遠さ。一枚ずつ抜いて、残りと比べる。i から j を見た遠さは、ずらす向きを逆にすれば、j から i を見た遠さ"""
+        g, near, rest = book[i], np.full(use.shape, np.inf, np.float32), np.full((i + 1, *use.shape), np.inf, np.float32)
         for dx, dy in REACH:
-            np.minimum(far, _apart(x, g, dx, dy), out=far)
-            for j in range(i):                                # 一枚ずつ抜いて、残りと比べる。i から j を見た遠さは、ずらす向きを逆にすれば、j から i を見た遠さ
+            np.minimum(near, _apart(x, g, dx, dy), out=near)
+            for j in range(i):
                 d = _apart(book[j], g, dx, dy)
-                np.minimum(own[j], d, out=own[j])
-                np.minimum(own[i], np.roll(d, (-dy, -dx), (0, 1)), out=own[i])
+                np.minimum(rest[j], d, out=rest[j])
+                np.minimum(rest[i], np.roll(d, (-dy, -dx), (0, 1)), out=rest[i])
+        return near, rest
+    for i, (near, rest) in enumerate(each(beside, range(len(book)))):
+        np.minimum(far, near, out=far)
+        np.minimum(own[:i + 1], rest, out=own[:i + 1])
     n = _soft(use, WIDE) + 1e-3
     wide = lambda d: _soft(np.where(use, np.sqrt(d), 0), WIDE) / n                                       # noqa: E731
     most = cv2.dilate(np.max([wide(d) for d in own], 0), np.ones((5, 5), np.uint8))
