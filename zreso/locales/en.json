@@ -717,5 +717,7 @@
 "同じ質の群は、離れていても同じ色。前の絵と今の絵で、同じ色の割り当てです。色が変わって見える所は、質や形が変わった所です。違う所の中は種類の色で塗り、ほかは沈めています。違う所を選ぶと、その中の群の色が見えます。": "Groups of the same kind share one colour, even when apart. Both pictures use the same colours, so a place that changes colour has changed in kind or shape. The places that differ are filled with the colour of their kind and the rest is dimmed. Select one to see the group colours inside it.",
 "台帳": "book",
 "同じ所を前に撮った絵。重ねて、同じ場所の線（血管・ひび・配線など）の太さを比べる": "An earlier picture of the same place. The two are laid over each other and the width of the same lines (vessels, cracks, traces) is compared",
-"大きさだけ合わせた": "matched in size only"
+"大きさだけ合わせた": "matched in size only",
+"弱い差（傷とも、ばらつきとも言えない）": "Weak difference (cannot say flaw or normal variation)",
+"弱い差。この絵の中では大きい方の差だが、傷とも、良品のばらつきとも言えない。人の目で確かめる所": "Weak difference. One of the larger differences in this picture, but it cannot be called a flaw or normal variation. A place for human eyes"
 }

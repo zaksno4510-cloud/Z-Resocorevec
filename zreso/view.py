@@ -13,7 +13,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import cause as CA, groups as GR, say as W
-from .report import DULL, EASED, MARK, SHADE, SORTS, USUAL, look, sort_of, tell_cells, tell_goods, tell_views, tell_volume, tell_when
+from .report import DULL, EASED, FAINT, MARK, SHADE, SORTS, USUAL, look, sort_of, tell_cells, tell_goods, tell_views, tell_volume, tell_when
 from .size import tell
 from .say import phrase
 
@@ -46,7 +46,7 @@ def _calm(why, picked, alike=None) -> tuple:
     """正常変動の範囲（色を付けなかったが、直す前なら違いに見えた所）を、ひとかたまりずつに。(並び, 全部の数)。
     picked：一度は取り出した差の強さ。並びは、強い順（無い物は後ろで、広い順）に MOST 個まで。
     alike：(似た違いのある良品の枚数の絵, 良品の枚数)"""
-    lab, n = ndimage.label((why > 0) & (why < CA.UNSEEN), np.ones((3, 3)))
+    lab, n = ndimage.label((why > 0) & (why < CA.FAINT), np.ones((3, 3)))
     if not n:
         return [], 0
     px, boxes = np.bincount(lab.ravel(), minlength=n + 1), ndimage.find_objects(lab)
@@ -67,7 +67,7 @@ def _calm(why, picked, alike=None) -> tuple:
     return out, len(many)
 
 
-def _write(got, names, size, slices, looks, path, calm=((), None), lang="ja") -> None:
+def _write(got, names, size, slices, looks, path, calm=((), None), lang="ja", faint=None) -> None:
     rows = []
     for sure, many in ((True, got["changes"]), (False, got["maybe"])):
         for c in many:
@@ -78,9 +78,9 @@ def _write(got, names, size, slices, looks, path, calm=((), None), lang="ja") ->
                 r.update(box=[x, y, w, h], deep=[z, d])
             rows.append({**r, "fine": [*(tell_cells(c) if c.get("cells") else []), *tell_when(c, got.get("times", []), got.get("dated", False), phrase(" {0}", got['unit']) if got.get("unit") else ""), *tell(c.get("size")), *tell_volume(c.get("volume")), *tell_goods(c, phrase(" {0}", got['unit']) if got.get("unit") else "")], "ratio": round(c["strength"] / got["threshold"], 3), "sure": sure, "group": GROUP[c["kind"]], "views": tell_views(c, got["threshold"])})
     words = ["左右を返した絵", "元の絵", "向かい側の値", "この側の値"] if got.get("axis") else ["正常の平均", "今", "正常の値", "今の値"] if got.get("normals") else ["過去", "今", "過去の値", "今の値"]
-    data = {"size": size, "rows": rows, "calm": list(calm[0]), "calm_all": calm[1], "sorts": {k: v[:3] for k, v in SORTS.items()}, "words": words, "unit": got.get("unit") or "", "place": got.get("place"), "light": got.get("light"), "limit": got.get("limit"), "seen": got.get("seen"), "focus": got.get("focus"), "why": ["", *(CA.WHY[k] for k in sorted(CA.WHY))],
+    data = {"size": size, "rows": rows, "calm": list(calm[0]), "calm_all": calm[1], "faint_all": faint, "sorts": {k: v[:3] for k, v in SORTS.items()}, "words": words, "unit": got.get("unit") or "", "place": got.get("place"), "light": got.get("light"), "limit": got.get("limit"), "seen": got.get("seen"), "focus": got.get("focus"), "why": ["", *(CA.WHY[k] for k in sorted(CA.WHY))],
             "clipped": got.get("clipped"), "notes": got["notes"], "names": names, "normals": got.get("normals"), "more": bool(got.get("more")),
-            "colours": {**{GROUP[k]: list(c[::-1]) for k, c in MARK.items()}, **{k: list(v[3][::-1]) for k, v in SORTS.items()}, "usual": list(USUAL[::-1]), "eased": list(EASED[::-1]), "shade": list(SHADE[::-1]), "dull": list(DULL[::-1])}, "looks": looks}
+            "colours": {**{GROUP[k]: list(c[::-1]) for k, c in MARK.items()}, **{k: list(v[3][::-1]) for k, v in SORTS.items()}, "usual": list(USUAL[::-1]), "faint": list(FAINT[::-1]), "eased": list(EASED[::-1]), "shade": list(SHADE[::-1]), "dull": list(DULL[::-1])}, "looks": looks}
     page = (Path(__file__).parent / "view.html").read_text(encoding="utf-8")
     whole = {"lang": lang, "say": {k: W.to(k, data) for k in W.languages()}, "page": {k: {a: b for a, b in W.words(k).items() if a in page} for k in W.languages()}, "slices": slices}
     Path(path).write_text(page.replace("/*DATA*/null", json.dumps(whole, ensure_ascii=False).replace("</", "<\\/")), encoding="utf-8")
@@ -103,7 +103,7 @@ def save(got: dict, ref, test, path, lang: str = "ja") -> None:
         raw = np.where(see, v.reshape(*see.shape, -1).mean(-1) - x["before"].mean(-1), 0)
         mid = float(np.median(raw[see])) if see.any() else 0.
         one.update(old0=_png(look(x["before"], lo, hi, test.inverted)), diff0=_png(look(np.where(see, raw, mid), mid - far, mid + far)))
-    _write(got, [ref.name, test.name], [marks.shape[1], marks.shape[0]], [one], ["ふつう"], path, _calm(x["why"], x["picked"], x.get("alike")), lang)
+    _write(got, [ref.name, test.name], [marks.shape[1], marks.shape[0]], [one], ["ふつう"], path, _calm(x["why"], x["picked"], x.get("alike")), lang, int(ndimage.label(x["why"] == CA.FAINT, np.ones((3, 3)))[1]))
 
 
 def save_solid(got: dict, ref, test, path, lang: str = "ja") -> None:

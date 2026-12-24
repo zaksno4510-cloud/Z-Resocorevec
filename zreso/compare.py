@@ -59,7 +59,8 @@ class CompareError(ValueError):
     pass
 
 
-ALIKE = .7                   # 良品のその所の違いが、傷らしい所の違いのこの割合より大きければ「似た違いがある」と数える
+WEAK, ABOVE, SPECK, SOFT = .1, 3., 4, (1., 2.5)      # 弱い差：差が大きい方から何割か・雑音の何倍より上か・何 px 以上か
+SHARED = .7                  # 良品のその所の違いが、傷らしい所の違いのこの割合より大きければ「似た違いがある」と数える
 
 @dataclass
 class Rules:
@@ -611,6 +612,7 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
             sigma, k = _noise(raw, level, steep, firm, floor)
             habits.append((habit, float(np.median((was / sigma)[use]))))
         R[..., c], sig[..., c], tilt[..., c] = r, sigma, k * steep if shaky is None else np.maximum(k * steep, np.maximum(shaky[..., c], 0))
+    noise = sig.copy()                                        # 絵の雑音だけの物差し（良品のばらつきを足す前）
     base["light"] = light if rules.light == "fit" else None
     if ref.uneven is not None and base["light"] and (most := max(light, key=lambda t: t["uneven"]))["uneven"] > UNEVEN * max(1., float(ref.uneven.max())):
         base["notes"].append(phrase("広くゆるい濃さの違いが、良品どうしの違い（{0:.1f} % まで）より大きい：{1:g} %、({2}, {3}) あたり。照明のむらとみなして引いたが、広い範囲の厚み・濃さの違いかもしれない", float(ref.uneven.max()), most['uneven'], most['uneven_at'][0], most['uneven_at'][1]))
@@ -881,9 +883,25 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
                       "form": True if "form" in r or "shape" in r else None, "tint": True if "tint" in r else None, "taking": r["cause"]["all"] < CA.HALF if r["cause"] else None}
         r["trust"] = CA.trust(r["views"], r["no"] <= len(out))
     why[(picked > 0) & (marks == 0) & (why == 0)] = CA.LEFT
+    if ref.count > 1 or not rules.loose:
+        why[_faint(R / sig if ref.loose or rules.loose else R, R / noise, use) & (marks == 0) & np.isin(why, (0, CA.SHADE, CA.BLUR, CA.BEND))] = CA.FAINT          # 「直したら合った」と言う理由は、直した後もこれだけ残っているなら当たらない
     eased_at = _eased(eased & (marks == 0), laid.bend)
     return {"eased": eased_at, "verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": more, "threshold": round(K, 2),
             "_": {"picked": np.float32(picked), "alike": None if goods is None else (alike, len(goods)), "ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased & (marks == 0), "bend": laid.bend, "diff": R, "laid": laid, "base": ma.shape, "dull": _dull(sig, use, usual_down, down, K, goods, firm), "why": np.where(marks > 0, 0, np.where(blind, CA.BLOWN, np.where(~see, CA.UNSEEN, why))).astype(np.uint8), "before": before}}
+
+
+def _faint(R, z, use) -> np.ndarray:
+    """印も理由も付かないまま黙って落ちる差を無くすための、最後の見方：見える所の中で、差が大きい方から WEAK の割合に入り、雑音より大きい所。
+    傷とは言わない。R：順を付ける差（別の物・別の人との比較では、その場所の、ふだんの違いの何倍か）・z：雑音の何倍か。値は絵ごとに決まるので、明るさや階調が違う絵でも、付く広さが変わり過ぎない"""
+    out = np.zeros(use.shape, bool)
+    if not use.any():
+        return out
+    for s in SOFT:                                            # 小さい物と、少し広い物
+        wide = lambda v: np.dstack([cv2.GaussianBlur(np.where(use, v[..., c], 0).astype(np.float32), (0, 0), s) for c in range(R.shape[-1])])      # noqa: B023, E731
+        size, clear = np.sqrt((wide(R) ** 2).mean(-1)), np.abs(wide(z)).max(-1) * 2 * np.sqrt(np.pi) * s > ABOVE
+        lab, n = ndimage.label(use & clear & (size > np.quantile(size[use], 1 - WEAK)), np.ones((3, 3)))
+        out |= np.isin(lab, np.flatnonzero(np.bincount(lab.ravel(), minlength=n + 1) >= SPECK * s * s)) & (lab > 0)
+    return out
 
 
 def _odd(z, goods, use) -> np.ndarray:
@@ -1097,7 +1115,7 @@ def _beyond(m, R, goods, roam=WANDER, strip=None) -> float:
 
 
 def _alike(m, R, goods, roam=WANDER) -> int:
-    """良品のうち何枚に、同じ所（±roam px）で、同じ向きの、同じくらい（ALIKE 倍以上）の違いがあるか"""
+    """良品のうち何枚に、同じ所（±roam px）で、同じ向きの、同じくらい（SHARED 倍以上）の違いがあるか"""
     ys, xs = np.nonzero(m)
     d = np.median(R[ys, xs], 0) if len(ys) > 4 else R[ys, xs].mean(0)
     way = np.float32(d / (np.linalg.norm(d) + 1e-30))
@@ -1106,7 +1124,7 @@ def _alike(m, R, goods, roam=WANDER) -> int:
     here, h, w = float((R[ys, xs] @ way).mean()), *R.shape[:2]
     steps = np.unique(np.linspace(-roam, roam, 5).astype(int))
     most = np.max([(goods[:, np.clip(ys + dy, 0, h - 1), np.clip(xs + dx, 0, w - 1)] @ way).mean(1) for dy in steps for dx in steps], 0)
-    return int((most >= ALIKE * here).sum())
+    return int((most >= SHARED * here).sum())
 
 
 def _box(m) -> list:
