@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL, base as B0, ends as EN, focus as FO, light as LI, tilt as TL
+from . import align as AL, base as B0, closer as CL, ends as EN, focus as FO, light as LI, tilt as TL
 from .compare import CompareError, Rules, _for_bend
 from .read import Picture, ReadError
 from .say import phrase
@@ -115,6 +115,9 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
         clear = ~off & (cv2.dilate(np.uint8((np.abs(np.stack(ends)) > .02).any((0, -1))), np.ones((9, 9), np.uint8)) == 0)                # 振り切れた縁は、ぼけの手がかりにならない
         sharp = [q[0] for v in stack if (q := FO.read(aim, np.where(np.isfinite(v), v, aim), clear & np.isfinite(v).all(-1)))]
         out.sharp = float(np.median(sharp)) if len(sharp) > len(raw) / 2 else 0.
+    if not people and len(raw) >= CL.FEW and all(p.whole is not None and p.ratio == first.ratio for p in pictures):
+        CL.learn(out, np.where(off[..., None], 0, aim).astype(np.float32), off, [(v, m, p.whole) for (v, m), p in zip(raw, pictures)], first.ratio)
+        out.ratio = first.ratio
     if people and not (laids and laids[0].strip):             # 帯（溶接など）には、左右が無い
         from .mirror import learn                             # 左右の比較は、この台帳を使う側なので、ここで読む
         learn(out, pictures, laids)
@@ -192,7 +195,8 @@ def save(p: Picture, path) -> None:
     (goods, most), (gaps, most_gap) = _pack(p.goods), _pack(p.gaps)
     with open(path, "wb") as f:
         np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, sharp=np.float64(p.sharp), uneven=np.zeros(0, np.float32) if p.uneven is None else p.uneven, mean=p.stored, spread=p.spread, count=p.count, ends=p.ends.astype(np.float16), missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
-                            spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str))
+                            spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str),
+                            **({} if p.fine is None else {"fine": p.fine, "fine_gone": p.fine_gone, "fine_most": p.fine_most, "ratio": p.ratio}))
 
 
 def load(path) -> Picture:
@@ -210,6 +214,8 @@ def load(path) -> Picture:
             p.sharp = float(z["sharp"]) if "sharp" in z.files else 0.
             p.uneven = z["uneven"] if "uneven" in z.files and z["uneven"].size else None
             p.edges = z["ends"].astype(np.float32) if "ends" in z.files else None
+            if "fine" in z.files:
+                p.fine, p.fine_gone, p.fine_most, p.ratio = z["fine"], z["fine_gone"], z["fine_most"], float(z["ratio"])
             return p
     except (OSError, ValueError, KeyError, EOFError) as error:
         raise ReadError(phrase("{0}：正常の台帳として読めません", path.name)) from error

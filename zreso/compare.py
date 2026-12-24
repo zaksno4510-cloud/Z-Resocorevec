@@ -16,9 +16,9 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import align as AL, base as B0, cause as CA, ends as EN, focus as FO, goods as GO, habit as HB, light as LI, noise as NO, palette as PL, parts as PA, places as PC, rarity as RA, seek as SE, size as Z0, tilt as TL, trait as TR, waver as WV, windows as WI
+from . import align as AL, base as B0, cause as CA, closer as CL, ends as EN, focus as FO, goods as GO, habit as HB, light as LI, noise as NO, palette as PL, parts as PA, places as PC, rarity as RA, seek as SE, size as Z0, tilt as TL, trait as TR, waver as WV, windows as WI
 from .base import CompareError, Rules
-from .read import Picture
+from .read import Picture, shrink
 from .say import phrase
 from .work import each
 
@@ -39,6 +39,9 @@ def compare(ref: Picture, test: Picture, rules: Rules | None = None, leave: np.n
     rules = rules or Rules()
     if ref.loose and not rules.loose:
         rules = replace(rules, loose=True, tilt=False)        # 人ごとに形の違う台帳
+    if ref.fine is not None and test.whole is None and test.ratio == 1:          # 縮めて作った台帳：今の絵も同じだけ縮めて比べ、怪しい所だけ元の大きさで見る
+        test = shrink(test, ref.ratio)
+        leave = leave if leave is None else cv2.resize(np.float32(leave), test.stored.shape[1::-1], interpolation=cv2.INTER_AREA) > .01
     got = _compare(ref, test, rules, leave, False, laid, goods)
     if rules.turned and laid is None and not rules.loose and got.get("place", {}).get("agree", 1.) < DOUBT and not got.get("place_matters"):
         got = _turned(ref, test, rules, leave, goods, got)
@@ -204,21 +207,25 @@ def _apart(Z, use) -> tuple[np.ndarray, np.ndarray]:
     return Z, turn
 
 
-def _parts(a, ma, b, mb, ref, test, laid, use) -> list:
-    """部品ごとの答え。良品の台帳の場所と明るさに、今の絵を置いて見る。逆に良品を今の絵へ置くと、良品だけが二度写し直されてぼけ、境目が消えたように見える。
+def _parts(a, ma, b, mb, ref, test, laid, use) -> tuple[list, dict | None]:
+    """(部品ごとの答え, 絵全体の、良品からの外れ)。良品の台帳の場所と明るさに、今の絵を置いて見る。逆に良品を今の絵へ置くと、良品だけが二度写し直されてぼけ、境目が消えたように見える。
     なだらかなずれは直さない（直すと、曲がった部品がまっすぐに戻る）"""
     home = AL.back(laid)
     v, gone = AL.lay(b, mb, home, ma.shape)
     see, lost = ~(gone | ma), EN.blown(test, ref, home, mb, ma.shape)
     if see.sum() < 400:
-        return []
+        return [], None
     fit = lambda c: LI.match(np.where(gone, 0, v[..., c]), np.where(ma, 0, a[..., c]), q if (q := see & ~lost[..., c]).sum() >= 400 else see)[0]     # noqa: E731
     v = np.where(lost & see[..., None], a, np.dstack([fit(c) for c in range(a.shape[2])]))
     plain = np.where(ma[..., None], 0, np.nan_to_num(a)).astype(np.float32)
-    found = PA.tell(np.where(see[..., None], v, plain).astype(np.float32), plain + ref.goods, ~ma)
+    now, goods = np.where(see[..., None], v, plain).astype(np.float32), plain + ref.goods
+    seen = PA.look(now, goods, ~ma)
+    if seen is None:
+        return [], None
+    found = PA.tell(now, goods, ~ma, seen)
     for r in found:
         r["where"] = (AL.lay(r["where"].astype(np.float32), np.zeros(ma.shape, bool), laid, use.shape, cv2.INTER_LINEAR)[0] > .5) & use
-    return [r for r in found if r["where"].any()]
+    return [r for r in found if r["where"].any()], PA.whole(seen)
 
 
 def _sift(rows, maybe, d, use, why, usual, laid, ma, ref, goods, rules, base, K):
@@ -305,7 +312,7 @@ def _told(rows, maybe, shapes, A, first, d, use, see, numbers, laid, ref, test, 
         line = TR.of(r["where"], first, b0, r["diff"], ref.loose)
         guess.append({"no": no, "kind": kind, **({"trait": line} if line else {}), "at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": PC.box(r["where"]), "px": len(ys),
                       "strength": r["strength"], **({"times_goods": round(r["beyond"], 1)} if "beyond" in r else {}), **({"times_near": round(r["near"], 1)} if r.get("near") else {}), **({"rarity": float(phrase("{0:.2g}", r['rate']))} if "rate" in r else {}), **({k: r[k] for k in ("form", "tint") if k in r}), "difference": round(float(r["diff"][0]), 4) if C == 1 else [round(float(v), 4) for v in r["diff"]],
-                      **({"part": r["part"]} if "part" in r else {}), **PC.levels(r["where"], A, b0), **({"mm2": round(len(ys) * test.spacing[0] * test.spacing[1], 4)} if test.spacing else {})})
+                      **({k: r[k] for k in ("part", "close") if k in r}), **PC.levels(r["where"], A, b0), **({"mm2": round(len(ys) * test.spacing[0] * test.spacing[1], 4)} if test.spacing else {})})
     for s in faint:
         guess.append(PC.shape_row(s, len(out) + len(guess) + 1, K, test.spacing))
         marks[s["where"] & (marks == 0)], own[guess[-1]["no"]] = guess[-1]["no"], s["where"]
@@ -407,7 +414,14 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
     above = np.any([r["where"] for r in rows], 0) if rows else np.zeros((h, w), bool)             # 雑音の線を超えた所
     rows, maybe, shapes, goods, alike = _sift(rows, maybe, d, use, why, usual, laid, ma, ref, goods, rules, base, K)
     if ref.goods is not None and C == 3 and not ref.loose and not rules.loose and len(goods) >= PA.FEW:
-        rows, maybe = GO.parted(rows, maybe, _parts(a, ma, b if keen is None else keen[1], mb | leave, ref, test, stiff, use), R, goods, K)
+        found, unlike = _parts(a, ma, b if keen is None else keen[1], mb | leave, ref, test, stiff, use)
+        rows, maybe = GO.parted(rows, maybe, found, R, goods, K)
+        if unlike:
+            base["unlike_goods"] = unlike
+    if ref.fine is not None and test.whole is not None:
+        rows, maybe = GO.closer(rows, maybe, CL.look(ref, ma, test.whole, stiff, [r["where"] for r in rows + maybe], ref.ratio))
+        base["shrunk"] = ref.ratio
+        base["notes"].append(phrase("{0:g} 倍に縮めて比べ、見つけた所だけを元の大きさで見直した。場所と大きさの px は、縮めた絵での値", ref.ratio))
     usual_down = [float(np.median(d[use])) if np.ndim(d) else float(d) for d in seeker.down]         # ふつうの所の物差し（縁の上・隠した所は、これより大きい）
     base["limit"] = PC.limits(sig, use, usual_down, K, test, [v for v, _ in habits])
     numbers = np.zeros((h, w), np.int32)
@@ -420,7 +434,7 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None) -> dict:
         r["cause"] = {} if slipped else causes.of(on)
         r["views"] = {"noise": bool((above & on).any()) or "tint" in r or "part" in r or slipped, "goods": None if firm is None or "times_goods" not in r else r["times_goods"] >= round(firm, 1),
                       "rarity": None if not rare or "rarity" not in r and GO.brink(r["box"], use) else r.get("rarity", 9.) <= rules.false_per_picture,
-                      "form": True if "form" in r or "shape" in r else None, "tint": True if "tint" in r else None, "taking": r["cause"]["all"] < CA.HALF if r["cause"] else None}
+                      "form": True if "form" in r or "shape" in r else None, "tint": True if "tint" in r else None, "close": r["close"]["times"] >= 1 or (None if r["close"]["times"] else False) if "close" in r else None, "taking": r["cause"]["all"] < CA.HALF if r["cause"] else None}
         r["trust"] = CA.trust(r["views"], r["no"] <= len(out))
     why[(picked > 0) & (marks == 0) & (why == 0)] = CA.LEFT
     if ref.count > 1 or not rules.loose:

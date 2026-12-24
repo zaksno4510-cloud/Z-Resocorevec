@@ -15,7 +15,7 @@ import numpy as np
 
 from . import __version__, compare as C, gap as G, ledger as L, look as LO, mirror as I, motion as M, normal as N, palette as PL, past as P, report as R, sheet as H, solid as S, tree as E, view as V, say as W
 from .shots import pile
-from .read import ReadError, read
+from .read import ReadError, read, shrink
 from .volume import Volume, read as read_volume
 from .say import phrase, phrases
 
@@ -145,6 +145,7 @@ def main(argv=None) -> int:
     n.add_argument("pictures", nargs="+", help="同じ物を、同じ撮り方で撮った正常な絵（5 枚以上がおすすめ）")
     n.add_argument("-o", "--out", type=Path, required=True, help="書き出す台帳（名前.npz）")
     n.add_argument("--people", action="store_true", help="同じ物の撮り直しでなく、別の人たち（形が一つずつ違う物）の時。形のなだらかな違いを直して重ね、左右差も覚える（8 人以上がおすすめ）")
+    n.add_argument("--shrink", type=float, metavar="RATIO", help="この倍に縮めて比べ、見つけた所だけを元の大きさで見直す（例 0.4。大きな色の写真に。良品 5 枚以上）。比べる絵は、自動で同じだけ縮む")
     n.add_argument("--thing", action="store_true", help="物の上だけを見る。台や布（良品どうしで模様がそろわず、絵の縁につながる所）は比べない。何割を見ていないかは、答えに必ず書く")
     i = sub.add_parser("mirror", help="左右の比較：一枚の絵を左右に返して重ね、左右で違う所を見つける（過去の絵が無くても使える）")
     i.add_argument("test", help="左右がそろった物（体の正面など）の絵")
@@ -309,7 +310,7 @@ def main(argv=None) -> int:
             _out(a, "間隔の答え", got, [("間隔の図.png", R.gaps_picture(got, test or ref))])
             return int(any(q["history"] in ("広がった", "狭くなった") for q in got["gaps"]))
         if a.what == "normal":
-            got = N.build([load(p) for p in a.pictures], people=a.people, thing=a.thing)
+            got = N.build([shrink(load(p), a.shrink) if a.shrink else load(p) for p in a.pictures], people=a.people, thing=a.thing)
             N.save(got, a.out)
             _tell(phrase("正常 {0} {1}を覚えました", got.count, '人' if a.people else '枚') + (phrase("（左右差は {0} 人分）", len(got.gaps)) if got.gaps is not None else "") + phrase(" → {0}", a.out))
             for note in got.notes:

@@ -29,8 +29,10 @@ def sort_of(c: dict, sure: bool, line: float) -> str:
     if not sure:                                             # 強いのに「確か」に入らなかった物（良品でも大きく違う所）は、弱い物と混ぜない
         return "split" if c["strength"] >= line else "faint"
     v = c.get("views") or {}
-    if any(v.get(k) is False for k in ("noise", "goods", "taking")) or v.get("rarity") is False and c["strength"] < STRONG * line:
+    if any(v.get(k) is False for k in ("noise", "goods", "taking", "close")) or v.get("rarity") is False and c["strength"] < STRONG * line:
         return "split"
+    if c.get("close", {}).get("what") == "spread":
+        return "place"
     return "place" if c["kind"] in ("動いた（元の所）", "動いた（来た所）", "形が変わった") or (c.get("trait") or {}).get("what") == "shift" else "clear"
 
 
@@ -181,6 +183,9 @@ def _lines(got: dict) -> list:
         out.append(phrase("位置：{0}", p['how']) + (phrase("（ずれ {0:g}, {1:g} px・回り {2:g} 度・大きさ {3:g} 倍・誤差 {4} px）", p['shift'][0], p['shift'][1], p['turn'], p['size'], p['error_px']) if p["how"] == "重ねた" else ""))
         if "tilt_deg" in p:
             out.append(phrase("撮った向き：前の絵と {0:g} 度違う（端で {1:g} px 動く）。前の絵を、今の絵の向きに直してから比べた。平らな面では合うが、高さのある物の側面は、違いに見える事がある", p['tilt_deg'], p['tilt_px']))
+    if got.get("unlike_goods"):
+        u = got["unlike_goods"]
+        out.append(phrase("絵全体の、良品からの外れ：ふつうの良品の {0:.2f} 倍（良品どうしでも {1:.2f} 倍までは出る）", u["times"], u["goods_most"]))
     if p and p.get("bend_px"):
         far = [e for e in got.get("eased", []) if e["px"] >= 30]
         out.append(phrase("なだらかなずれ（呼吸・置き方など）：最大 {0:g} px を直して比べた", p['bend_px']) + (phrase("。直したら合った所 {0} か所は「ずれを直したら合った所」（薄い灰）として残してある", len(far)) if far else ""))
@@ -267,12 +272,17 @@ PART = {"missing": "あるべき物が無い", "unexpected": "無いはずの物
 SEEN = {"view": "良品のどれとも眺めが違う", "texture": "画素の段差が良品と違う", "split": "一つだった画素の群が割れている", "outline": "あるはずの境目が無い"}
 
 
+CLOSE = {"spread": "元の群とつながったまま、外へ広がっている", "buzz": "表面の並びが乱れている（ざわつき）", "stuck": "何ともつながらず、上に乗っている（ゴミかもしれない）", "new": "良品のどれにも無い色の所", "same": "良品のどれかと同じに見える"}
+CLOSER = {"spread": "広がっている", "buzz": "表面がざわついている", "stuck": "上に乗っている", "new": "良品に無い色", "same": ""}
 SHORT = {"missing": "あるべき物が無い", "unexpected": "無いはずの物がある", "altered": "様子が違う", "shift": "元の位置からずれている", "streak": "元の絵に無い筋", "line_gone": "あった筋が無い"}
 
 
 def heading(c: dict, short: bool = False) -> str:
     """見出し：変わり方と、分かる時は、それを言葉で。short：言葉だけ（狭い一覧のため）"""
     what = (c.get("part") or c.get("trait") or {}).get("what")
+    if not what and c.get("close", {}).get("times"):
+        what = CLOSER[c["close"]["what"]]
+        return what if short else phrase("{0}：{1}", c["kind"], what)
     return c["kind"] if not what else SHORT[what] if short else phrase("{0}：{1}", c["kind"], SHORT[what])
 
 
@@ -296,6 +306,10 @@ def tell_goods(c: dict, unit: str = "") -> list:
         p = c["part"]
         out.append(("部品", PART[p["what"]]))
         out.append(("見えた見方", phrases("・", (SEEN[k] for k in p["seen_by"]))))
+    if "close" in c:
+        q = c["close"]
+        out.append(("近くで見ると", CLOSE["same"] if not q["times"] else phrases("。", [CLOSE[q["what"]], phrase("長さ {0:g} px・幅 {1:g} px（元の大きさ）", q["length"], q["width"]), *([phrase("元の群から外へ {0:g} px", q["spread"])] if q["what"] == "spread" else []),
+                                            phrase("ふつうの良品で一番大きい所の、{0:g} 倍", q["times"])])))
     if "tint" in c:
         out.append(("下地の色 → 乗った色", phrase("{0} → {1}", c["tint"]["base"], c["tint"]["over"])))
     if "times_goods" in c:
@@ -316,7 +330,7 @@ def tell_views(c: dict, line: float) -> list:
     goods = phrase("良品どうしの違いの、一番大きい所の {0:g} 倍", c['times_goods']) if "times_goods" in c else ""
     told = phrases("・", (phrase("{0} {1:.0%}", name, why[k]) for k, name in (("light", "明るさ"), ("move", "ずれ"), ("blur", "ぼけ"), ("all", "合わせて")) if k in why)) + " まで説明できる"
     return [said("noise", phrase("見つけた線の {0:.1f} 倍", c['strength'] / line) if c["strength"] >= line else "", "雑音だけでも、たまに出る強さ", ""), said("goods", goods, goods, "正常（良品）の台帳が無い" if "form" not in c and "shape" not in c else "形で見つけた所"),
-            said("rarity", rare, rare, "同じ設計の良品の台帳が無いか、見えない所のすぐそば"), *([said("tint", phrase("{0}の上に{1}。良品の色のばらつきの {2:g} 倍", c['tint']['base'], c['tint']['over'], c['tint']['times_goods']), "", "")] if v.get("tint") else []), *([said("form", "細長い・丸い・かたまりの形が、良品より強い", "", "")] if v["form"] else []), said("taking", told, told, "測れない")]
+            said("rarity", rare, rare, "同じ設計の良品の台帳が無いか、見えない所のすぐそば"), *([said("tint", phrase("{0}の上に{1}。良品の色のばらつきの {2:g} 倍", c['tint']['base'], c['tint']['over'], c['tint']['times_goods']), "", "")] if v.get("tint") else []), *([said("form", "細長い・丸い・かたまりの形が、良品より強い", "", "")] if v["form"] else []), *([said("close", *[phrase("ふつうの良品で一番大きい所の、{0:g} 倍", c["close"]["times"])] * 3)] if "close" in c else []), said("taking", told, told, "測れない")]
 
 
 def tell_cells(c: dict) -> list:

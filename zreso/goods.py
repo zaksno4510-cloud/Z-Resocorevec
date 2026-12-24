@@ -141,6 +141,15 @@ def parted(rows, maybe, found, R, goods, K) -> tuple[list, list]:
     return rows, maybe
 
 
+def closer(rows, maybe, found) -> tuple[list, list]:
+    """近くで見た答え（closer）を、見つけた物に書き足す。候補のうち、近くで見ても良品の線を越えた物は、二つの見方がそろったので「確か」へ上げる"""
+    for r, q in zip(rows + maybe, found):
+        if q != {}:
+            r["close"] = q or {"times": 0., "what": "same"}
+    up = [r for r in maybe if r.get("close", {}).get("times", 0) >= 1]
+    return rows + up, [r for r in maybe if not any(r is s for s in up)]
+
+
 def _tint(times, base, now, on) -> dict:
     was, over = np.median(base[on], 0), np.median(now[on], 0)
     return {"times_goods": round(times, 1), **dict(zip(("base", "over"), PL.pair(was, over)))}

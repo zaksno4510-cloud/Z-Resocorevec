@@ -114,6 +114,7 @@ def levels(m, A, B) -> dict:
 SLID = .7                                # px：まわりよりこれだけ多く動いていれば、「元の位置からずれている」と言う
 STILL = .15                              # 一番動いた所の、この割合より動いていない境目は、「動いていない」
 NOISE = .25                              # px：ずれの見積もりの、ふだんの誤差
+BETWEEN = .2                             # 部品のずれには段があり、動いた所はどこも同じ量。呼吸は、中心から外へなだらかに減る。中間の量だけ動いた境目が、しっかり動いた境目の何割まで（部品 0、呼吸 .64〜15）
 MOST_STILL = .6                          # 境目の何割が動いていなければ、「一か所だけ」と言うか。レンズのゆがみは、真ん中の 5 割弱が動かない
 
 
@@ -134,6 +135,9 @@ def slid(eased, bend, A, sig, use, numbers, K, error) -> list:
     across = np.abs(sum(away[..., k] * np.take_along_axis(g, c, -1)[..., 0] for k, g in enumerate((gx, gy)))) / (slope.max(-1) + 1e-9)
     top = float(far[eased].max())
     if top < SLID or (across[edge] <= max(STILL * top, NOISE)).mean() < MOST_STILL:
+        return []
+    part = far[edge] / top
+    if ((part > .25) & (part < .7)).sum() > BETWEEN * (part >= .7).sum():
         return []
     lab, n = ndimage.label(far > .4 * top)                    # いっしょに動いた広がりごとに、一件（板の右の縁と左の縁を、別々に言わない）
     lab[~eased] = 0
@@ -203,6 +207,8 @@ def places(rows, A, first, B, R, sig, see, test, numbers, loose=False) -> list:
             row["tint"] = {**max((r["tint"] for r in g if "tint" in r), key=lambda q: q["times_goods"]), "alone": all(r.get("tint", {}).get("alone", False) for r in g)}
         if "part" in g[0]:
             row["part"] = g[0]["part"]
+        if near := [r["close"] for r in g if "close" in r]:
+            row["close"] = max(near, key=lambda q: q["times"])
         line = TR.of(m, first, B, d, loose)
         if line:
             row["trait"] = line

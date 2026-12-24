@@ -156,7 +156,7 @@ def one(job):
     a, b = read(str(folder / r["ref"])), read(str(folder / r["test"]))
     seen = []
     keep = AL.lay
-    AL.lay = lambda v, m, laid, size: (seen.append(laid), keep(v, m, laid, size))[1]          # 重ねた場所を知るために、のぞくだけ
+    AL.lay = lambda v, m, laid, size, *how: (seen.append(laid), keep(v, m, laid, size, *how))[1]          # 重ねた場所を知るために、のぞくだけ
     got = C.compare(a, b)
     AL.lay = keep
     u, v = where(r)

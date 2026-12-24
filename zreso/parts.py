@@ -255,13 +255,23 @@ def _unnamed(seen, line, rows, use) -> list[dict]:
     return out
 
 
-def tell(now: np.ndarray, goods: np.ndarray, use: np.ndarray) -> list[dict]:
+def whole(seen: dict) -> dict:
+    """絵全体で、良品からどれだけ外れているか。times：一番外れた所が、ふつうの良品（一枚抜いて残りと比べた時の、真ん中の一枚）の何倍か。
+    goods_most：良品どうしでも、一番外れた一枚はここまで行く。by：見方ごと。
+
+    times は眺めと段差の強い方だけ。割れ・形まで入れて強い方を取ると、見分けは悪くなった（場所の答えには使う）"""
+    base = {k: max(.5, float(np.median(s["heights"]))) for k, s in seen.items()}
+    by = {k: round(float(s["times"].max()) / base[k], 3) for k, s in seen.items()}
+    return {"times": max(by["view"], by["texture"]), "goods_most": round(max(float(seen[k]["heights"][0]) / base[k] for k in ("view", "texture")), 3), "by": by}
+
+
+def tell(now: np.ndarray, goods: np.ndarray, use: np.ndarray, seen: dict | None = None) -> list[dict]:
     """部品ごとの答え（はっきりした順）：what
       missing       あるべき物が無い（曲がった・外れた物は、元の所に missing、行った先に unexpected と出る）
       unexpected    無いはずの物がある
       altered       物はあるが、色や形が違う（崩れ・焦げなど）
     sure は、良品を一枚ずつ抜いた時の一番高い値を、どちらかの見方で超えたか。良品の真ん中の高さより低い物は、言わない"""
-    seen = look(now, goods, use)
+    seen = seen or look(now, goods, use)
     if seen is None:
         return []
     line = {k: (max(1., float(s["heights"][0])), max(.5, float(np.median(s["heights"])))) for k, s in seen.items()}

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -44,6 +44,12 @@ class Picture:
     sharp: float = 0.                        # 良品の台帳の時だけ：平均の絵と一枚ずつの絵との、いつもの細かさの違い（px²。focus.read）
     uneven: np.ndarray | None = None         # 良品の台帳の時だけ：1 枚ごとの、照明のむらとみなして引いた、広くゆるい濃さの違い（%）
     edges: np.ndarray | None = None          # 何枚かをまとめた絵の時だけ：振り切れていた所（ends と同じ形）。台帳では、何割の絵で振り切れていたか
+
+    whole: np.ndarray | None = None          # 縮めた絵の時だけ：元の大きさの写真（0〜255 の色）
+    ratio: float = 1.                        # 縮めた絵の時だけ：元の大きさの何倍か
+    fine: np.ndarray | None = None           # 良品の台帳の時だけ：元の大きさの良品を、台帳の場所へ置いた物（枚, 高さ, 幅, 色）
+    fine_gone: np.ndarray | None = None      # 同：どれかの良品が写っていない所
+    fine_most: np.ndarray | None = None      # 同：良品を一枚ずつ抜いて近くで見た時の、質問ごとの一番大きい値（枚, 質問）
 
     @property
     def values(self) -> np.ndarray:
@@ -83,6 +89,18 @@ class Picture:
         """どれかの色が振り切れている所"""
         e = self.ends != 0
         return e if e.ndim == 2 else e.any(-1)
+
+
+def shrink(p: Picture, ratio: float) -> Picture:
+    """縮めた絵。色の写真（0〜255）なら、元の大きさの写真も持たせておき、怪しい所を後で近くから見られるようにする。値は小数のまま持つ"""
+    if not .1 <= ratio < 1:
+        raise ReadError("縮める大きさは、0.1 以上 1 未満です")
+    small = replace(p, stored=cv2.resize(p.stored.astype(np.float32), None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA), limits=p.limits, notes=list(p.notes),
+                    spacing=tuple(v / ratio for v in p.spacing) if p.spacing else None, missing=None)
+    if p.missing is not None and p.missing.any():
+        small.missing = cv2.resize(np.float32(p.missing), small.stored.shape[1::-1], interpolation=cv2.INTER_AREA) > .01
+    small.ratio, small.whole = ratio, p.stored if p.stored.dtype == np.uint8 and p.stored.ndim == 3 and p.stored.shape[2] == 3 else None
+    return small
 
 
 def _tiff_pages(raw: bytes) -> int:
