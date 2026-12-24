@@ -31,6 +31,7 @@ FADE = .05                               # 倍がこれより小さい答えは�
 EVEN = 1.                                # px：明るさを合わせる時の、ならし
 TILES = 12                               # 明るさを合わせる時、見える所の一辺を、いくつの升目に分けて見るか
 NARROW = .15                             # 見える所のこれだけの広さだけが支える「照明の傾き」は、照明でなく、そこの物が変わったとみなす
+SPOILT = .1                              # その狭い所に合わせたせいで、残りの所の合い方が、これだけ（雑音の 2 乗を 1 として）悪くなっていれば、狭い所を外して合わせ直す
 PLAIN = 5.                               # 雑音の何倍までを、雑音を測るのに使うか
 BINS = 24                                # 雑音を測る、明るさの段
 ENOUGH = 60000                           # 画素：ばらつきを測るのに使う数
@@ -199,11 +200,11 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
     tile = np.unique(at // ref.shape[1] // side * ref.shape[1] + at % ref.shape[1] // side, return_inverse=True)[1]
     px, every = np.bincount(tile), np.arange(9)
 
-    def broad(a, b):
-        """a が b より良くなった所のうち、いちばん良くなった NARROW の広さを除いても、まだ a の方が良いか"""
+    def rest(a, b):
+        """a が b より良くなった所のうち、いちばん良くなった NARROW の広さを除いた残りで、まだ a の方がどれだけ良いか（雑音だけの時の合い方を 1 として、画素あたり）"""
         more = np.bincount(tile, cost(b) - cost(a))
         order = np.argsort(-more / px)
-        return more[order][np.cumsum(px[order]) > NARROW * len(at)].sum() > 0
+        return more[order][np.cumsum(px[order]) > NARROW * len(at)].sum() / len(at)
 
     def refit(w, use, tiles):
         """倍・足し・場所の傾きのうち、use の分だけを合わせる。tiles：升目の真ん中の値が大きく外れた所は、升目ごと外す（広く一様に変わった所は、画素で見ると裾に紛れる）"""
@@ -223,12 +224,16 @@ def _match_light(ref: np.ndarray, test: np.ndarray, see: np.ndarray, count: int 
     q = T - new[0] * X[:, 0]                                  # 倍はそのままで、場所の傾きだけを消した答え
     level = float(np.median(q[w > 0])) if (w > 0).any() else float(np.median(q))
     same = np.array([new[0], 0, 0, level, 0, 0, 0, 0, 0]), tukey(q - level, max(_mad(q - level), tiny)), q - level
-    lead = min((a for a in (same, refit(w, every[[0, 3]], False)) if a[0][0] > FADE * wide), key=lambda a: float(cost(a).sum()))
-    slant = refit(lead[1], every, True)
-    if slant[0][0] > FADE * wide and broad(slant, lead):
-        lead = slant
-    if not broad(ways[best], lead):
-        (new, w, e), shrunk = lead, lead is not same or shrunk
+    flat = min((a for a in (same, refit(w, every[[0, 3]], False)) if a[0][0] > FADE * wide), key=lambda a: float(cost(a).sum()))
+    slant, over = refit(flat[1], every, True), ways[best]
+    if slant[0][0] <= FADE * wide:
+        slant = flat
+    if rest(over, flat) <= 0:                                 # 傾きが、狭い所のためだけにある
+        over = slant if rest(slant, flat) > 0 else flat
+    elif rest(over, slant) < -SPOILT:                         # 傾きは本物だが、狭い所に引っぱられて、ほかの所の合い方を悪くしている
+        over = slant
+    if over is not ways[best]:
+        (new, w, e), shrunk = over, over is not same or shrunk
     # 雑音の乗った値どうしで線を引くと、倍がいつも小さく出て、暗い所・明るい所に偽の差が残る。基準の側の雑音の分を差し引く
     e = T - X @ new
     mean = (w * R).sum() / w.sum()
