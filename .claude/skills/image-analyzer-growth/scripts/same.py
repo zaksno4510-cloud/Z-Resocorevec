@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENCV_FOR_THREADS_NUM"):
     os.environ.setdefault(_k, "1")
+os.environ.setdefault("ZRESO_LANG", "ja")                     # 答えの言葉（ZRESO_LANG=en で動かせば、英語の答えも見られる）
 
 import argparse
 import contextlib
