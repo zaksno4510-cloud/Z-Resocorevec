@@ -26,7 +26,7 @@ WANT = {                                  # 名前 → sha256
     "opencv_python_headless-5.1.0.95-cp37-abi3-win_amd64.whl": "2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa",
 }
 DROP_PYTHON = re.compile(r"^(include|libs|Tools)/|^Lib/(site-packages|ensurepip|idlelib|tkinter|turtledemo|test|venv|pydoc_data|lib2to3)/|\.pdb$|^DLLs/(_?tkinter|tcl|tk|_test)")
-DROP_WHEEL = re.compile(r"(^|/)tests/|\.pyi$|\.lib$|\.a$|^cv2/opencv_videoio_ffmpeg|^numpy/_core/include/|^numpy/f2py/|\.dist-info/RECORD$")
+DROP_WHEEL = re.compile(r"(^|/)tests/|\.pyi$|\.lib$|\.a$|^cv2/opencv_videoio_ffmpeg|^numpy/_core/include/|\.dist-info/RECORD$")
 
 
 def fetch(name: str, cache: Path) -> Path:
