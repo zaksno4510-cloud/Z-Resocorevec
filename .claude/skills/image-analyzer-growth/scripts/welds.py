@@ -250,11 +250,12 @@ def _one(job):
     folder, zreso, r = job
     sys.path.insert(0, zreso)
     cv2.setNumThreads(1)
-    from zreso import cli, normal
+    from zreso import normal
+    from zreso import fields
     from zreso.compare import compare
     from zreso.read import read
     folder, t = Path(folder), time.perf_counter()
-    rules = cli.rules("xray") if (cli.FIELDS / "xray.json").exists() else None      # 透かして見た絵の決まり。前の版には無い
+    rules = fields.rules("xray")                                                 # 透かして見た絵の決まり
     try:
         got = compare(normal.load(folder / f"goods_{r['what']}_{Path(zreso).name}.npz"), read(folder / r["test"], spacing=PX), rules)
     except Exception as e:

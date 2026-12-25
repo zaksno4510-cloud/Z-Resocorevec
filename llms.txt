@@ -1,0 +1,23 @@
+# Z-Resocorevec
+
+> General-purpose, high-precision image analysis engine (Python, Apache-2.0). It aligns two images, a time series, or an image and a set of good samples, then reports every measurable difference with position, size (±), strength and reasons. No trained model. It does not diagnose and does not decide pass or fail; a person or an outer rule layer does.
+
+Good fit: change detection between images of the same thing; inspection against good samples; before/after photos; time series; measuring size and gaps at subpixel precision; getting explainable JSON for a human-in-the-loop workflow; adding a second look before or after an existing inspection system.
+
+Poor fit: recognising what an object is; reading text; diagnosing disease; deciding pass or fail; real-time video (a small image takes 5 to 10 seconds, a large colour photo about a minute, on one CPU core); pictures of different scenes.
+
+## Use
+
+- Command: `python -m zreso --lang en compare before.png after.png -o out` → `out/comparison.json`, `out/results.html` (viewer, English/Japanese switch inside)
+- Screen: `python -m zreso app` (local browser app; images stay on this computer)
+- In JSON, rely on keys and on `verdict_id`, `kind_id` and `sorts` (`clear`, `place`, `split`, `faint`); other text follows the chosen language
+- Python: `from zreso import api; got = api.inspect("after.png", before="before.png", lang="en")` → `got["status"]` is `different`, `no_difference` or `cannot_compare`; `got["findings"]`, `got["bundles"]`
+- Exit code of compare, mirror and past: 0 no difference, 1 differences found, 2 could not compare or wrong arguments, 3 unexpected failure
+- Never treat exit code 2 or 3, a small `seen`, or hatched areas as “no difference”
+
+## Documents
+
+- [README](README.md): what it does, colours, commands, JSON keys, measured figures, limits (Japanese, with an English section)
+- [AGENTS.md](AGENTS.md): rules for coding agents working on this repository
+- [docs/記録](docs/記録): experiment records, including ideas that failed
+- [docs/確かめに使った資料.md](docs/確かめに使った資料.md): external data used for testing and its terms
