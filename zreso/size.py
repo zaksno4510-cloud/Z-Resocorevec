@@ -14,17 +14,22 @@ import numpy as np
 from scipy import ndimage, sparse
 from scipy.special import ndtr
 from scipy.sparse.csgraph import dijkstra
+from .base import BROAD
+from .kit import disc, grow
 from .say import phrase
+from .work import median
 
 LAG = 4                                  # px：雑音のつながりを見る広さ
 BLUR = (.35, 3.)                         # px：ぼけの強さとして信じる範囲
 MODEL = .015                             # 当てはめる形そのもののあいまいさ（高さに対する割合）。これより細かい食い違いは、信じない
 BENDS = .03                              # 線の曲がり方の普通の大きさ（1 px 進む間に変わる向き。ラジアン）
 TURN = 1.                                # 道を 7.5 度曲げる時の減点
+FRESH = 9                                # 道の印：前からつながず、ここから始まる
 VAGUE = .08                              # ぼけの強さのあいまいさ（割合）
 MANY = 60                                # 一つに 0.1〜0.4 秒かかるので、測るのはここまで
 EASY = .3                                # 横切り 1 本の合計の雑音が、線の濃さのこの割合より小さければ「はっきりした線」
 CLEAR_LINE = .2                          # 線の幅は、これより粗い答えなら言わない（弱い線は、たどった道のぶれで太く見えやすい）
+CLEAN, APART = 5., .2                   # 差が雑音のこの倍より強いのに、面積が、切った広さとこの割合より食い違う時は、当てはめを信じず、切った広さで言う
 CLEAR = .4                               # 誤差が答えのこの割合を超えたら、幅は「これ以下」とだけ言う
 
 
@@ -42,7 +47,7 @@ def blur_of(v: np.ndarray, use: np.ndarray, sigma: float) -> tuple[float, float]
     s2 = s2[(s2 > BLUR[0] ** 2) & (s2 < BLUR[1] ** 2)]
     if len(s2) < 30:
         return 1., .5
-    s = float(np.sqrt(np.median(s2)))
+    s = float(np.sqrt(median(s2)))
     return s, max(VAGUE * s, .05)
 
 
@@ -161,8 +166,8 @@ def lump(D, m, noise: Noise, use, blur, others=None, through=False) -> dict:
     away = int(np.ceil(3 * s + 3))
     box = _room(m, away, m.shape)
     d, on, ok = D[box], m[box], use[box]
-    near = cv2.dilate(on.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(np.ceil(2.5 * s + .5)) + 1,) * 2)) > 0
-    away_from = np.zeros(on.shape, bool) if others is None else cv2.dilate((others[box] & ~on).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(np.ceil(1.5 * s)) + 1,) * 2)) > 0
+    near = grow(on, 2.5 * s + .5)
+    away_from = np.zeros(on.shape, bool) if others is None else grow(others[box] & ~on, 1.5 * s)
     mixed = bool((near & away_from).any())
     if not mixed:
         ok = ok & ~away_from
@@ -173,7 +178,7 @@ def lump(D, m, noise: Noise, use, blur, others=None, through=False) -> dict:
         return {"why": "まわりが見えない"}
     if (near & ~use[box]).any():
         return {"why": "見えない所にかかっている"}
-    ground = float(np.median(d[ring]))
+    ground = float(median(d[ring]))
     soft = cv2.GaussianBlur(np.where(ok, d - ground, 0).astype(np.float32), (0, 0), .7)
     body = near & (soft > .5 * float(np.quantile(soft[on], .8)))                         # 半分の高さで切った形。拾った範囲 on は、ぼけの裾まで入っていて広い
     deep = ndimage.distance_transform_edt(body) > 1.8 * s + .5
@@ -210,6 +215,10 @@ def lump(D, m, noise: Noise, use, blur, others=None, through=False) -> dict:
             return {"product": [total, None], "most": round(max(float(np.pi * (2 * s) ** 2), min(area + 2 * sd, float(near.sum()))), 3), "why": "ぼけと同じくらい小さいので、大きさと濃さを分けられない"}
     if area <= 0:
         return {"why": "差が弱い"}
+    cut = float(body.sum())                                                           # 半分の高さで切った広さ。中に文字や縁取りがあると、上の二つの測り方は大きく外れる
+    if deep.sum() >= 9 and not through and abs(high) > CLEAN * float(noise.sigma[box].mean()) and abs(area - cut) > max(3 * sd, APART * cut):
+        around = float((body & ~ndimage.binary_erosion(body)).sum())
+        area, sd = cut, float(np.hypot(.3 * around, .1 * cut))
     return {"area": [area, sd], "diameter": [2 * np.sqrt(area / np.pi), sd / np.sqrt(np.pi * area)], "high": high}
 
 
@@ -226,7 +235,7 @@ def _spine(m, D):
     q = cv2.dilate(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
     lab, n = ndimage.label(q, np.ones((3, 3)))
     if n > 1:                                                                         # 途切れた線は、すき間をつなぐ
-        q = cv2.morphologyEx(np.pad(q.astype(np.uint8), 12), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))[12:-12, 12:-12] > 0
+        q = cv2.morphologyEx(np.pad(q.astype(np.uint8), 12), cv2.MORPH_CLOSE, disc(10))[12:-12, 12:-12] > 0
         lab, n = ndimage.label(q, np.ones((3, 3)))
         q = lab == 1 + int(np.argmax(np.bincount(lab.ravel())[1:]))
     at = np.stack(np.nonzero(q), 1)
@@ -290,19 +299,24 @@ def _road(d, m, p, window, t, full, rough):
             best = top, no, np.unravel_index(int(score.argmax()), score.shape)
         elif top < best[0] - 40 / min(1., rough ** 2) or no > best[1] + 12:
             break
-        moved = np.stack([cv2.warpAffine(score[k], np.float32([[1, 0, step * np.cos(angle[k])], [0, 1, step * np.sin(angle[k])]]), d.shape[::-1], flags=cv2.INTER_LINEAR, borderValue=-1e3) for k in range(ways)])
-        choice = np.stack([np.roll(moved, k, axis=0) - TURN * abs(k) for k in turns])
-        pick = choice.argmax(0).astype(np.int8)
-        up = np.take_along_axis(choice, pick[None].astype(np.int64), 0)[0]
-        fresh = up <= 0                                                                # 前からつなぐより、ここから始める方が良い
-        from_.append(np.where(fresh, np.int8(9), pick))
-        score = gain + np.where(fresh, 0, up)
+        moved = [cv2.warpAffine(score[k], np.float32([[1, 0, step * np.cos(angle[k])], [0, 1, step * np.sin(angle[k])]]), d.shape[::-1], flags=cv2.INTER_LINEAR, borderValue=-1e3) for k in range(ways)]
+        way = np.empty(score.shape, np.int8)
+        for k in range(ways):                                                          # 向きごとに、左へ曲がる・まっすぐ・右へ曲がる、のどれから来るのが一番良いか
+            up = moved[(k + 1) % ways] - TURN
+            way[k] = moved[k] > up
+            np.maximum(up, moved[k], out=up)
+            right = moved[k - 1] - TURN
+            np.copyto(way[k], 2, where=right > up)
+            np.maximum(up, right, out=up)
+            np.copyto(way[k], FRESH, where=up <= 0)                                    # 前からつなぐより、ここから始める方が良い
+            np.add(gain[k], np.maximum(up, 0, out=up), out=score[k])
+        from_.append(way)
     k, yy, xx = best[2]
     yy, xx, road = float(yy), float(xx), []
     road.append((yy, xx))
     for no in range(best[1] - 1, -1, -1):
         c = from_[no][k, int(np.clip(round(yy), 0, d.shape[0] - 1)), int(np.clip(round(xx), 0, d.shape[1] - 1))]
-        if c == 9:
+        if c == FRESH:
             break
         k = (k - turns[c]) % ways
         yy, xx = yy - step * np.sin(angle[k]), xx - step * np.cos(angle[k])
@@ -312,168 +326,183 @@ def _road(d, m, p, window, t, full, rough):
     return road if len(road) >= .5 * len(p) and (gap < 5).mean() > .5 else p           # 別の線へ乗り移っていたら、元の道に戻す
 
 
-def line(D, m, noise: Noise, use, blur) -> dict | None:
-    """差 D（正の向き）の、線 m の幅と長さ。線と呼べる形でなければ None"""
-    s, vague = blur
-    away = int(np.ceil(6 * s + 16))
-    box = _room(m, away, m.shape)
-    d, on, ok = np.where(use[box], D[box], 0).astype(float), m[box], use[box]
-    p = _spine(on, d)
-    if p is None:
-        return None
-    thick = on.sum() / max(1., len(p))
-    p = _even(p)
-    if len(p) < max(12, 3.5 * thick):
-        return None
-    poly = ndimage.spline_filter(d, order=3)
-    look = lambda v, y, x, k: ndimage.map_coordinates(v, [y, x], order=k, prefilter=False, mode="constant")               # noqa: E731
-    T = thick / 2 + 3.5 * s + 2
-    t = np.arange(-T, T + .01, .5)
-    p = _even(_smooth(p, 4.))
-    more = int(np.ceil(4 * s + 6))
-    window = np.exp(-(t / (thick / 2 + 1.5 * s)) ** 2 / 2)
-    back = 1 + (s * s + thick * thick / 12) / (1.5 * s + thick / 2) ** 2                 # 窓を掛けた重心は、真ん中へ縮む。その分を戻す
-    sig = float(np.median(noise.sigma[box][on]))
-    link = float(noise.link.sum())
-    rough_run = sig * np.sqrt(link * (window ** 2).sum() * .5) / .5                        # 横切り 1 本の合計の、雑音
-    rough_mid = sig * np.sqrt(link * ((window * t) ** 2).sum() * .5) / .5 * back           # 重心 × 合計 の、雑音
+class _Line:
+    """線 m の、幅と長さを測る道具：線に沿った道 p と、道を横切る細い窓"""
 
-    def cross(p, k):
+    def __init__(self, D, m, noise: Noise, use, blur, p, box):
+        (self.s, self.vague), self.noise = blur, noise
+        self.d, self.on, self.ok = np.where(use[box], D[box], 0).astype(float), m[box], use[box]
+        self.thick = thick = self.on.sum() / max(1., len(p))
+        self.p = _even(p)
+        self.poly = ndimage.spline_filter(self.d, order=3)
+        T = thick / 2 + 3.5 * self.s + 2
+        self.t = t = np.arange(-T, T + .01, .5)                                             # 横切る向きの場所
+        self.more = int(np.ceil(4 * self.s + 6))                                            # 両端の外を、どこまで見るか
+        self.window = np.exp(-(t / (thick / 2 + 1.5 * self.s)) ** 2 / 2)
+        self.back = 1 + (self.s ** 2 + thick * thick / 12) / (1.5 * self.s + thick / 2) ** 2      # 窓を掛けた重心は、真ん中へ縮む。その分を戻す
+        self.sig = float(median(noise.sigma[box][self.on]))
+
+    def cross(self, p, k):
+        """道 p の各点での (横切る向き, 点と点の間, 横切りの値)。k：3 なら差の値、1 なら見えているか"""
         n = np.gradient(p, axis=0)
         long = np.hypot(*n.T)
         n = np.stack([-n[:, 1], n[:, 0]], 1) / np.maximum(long, 1e-9)[:, None]
-        return n, long, look(poly if k == 3 else ok.astype(float), *(p[:, j, None] + n[:, j, None] * t for j in (0, 1)), k)
+        at = [p[:, j, None] + n[:, j, None] * self.t for j in (0, 1)]
+        return n, long, ndimage.map_coordinates(self.poly if k == 3 else self.ok.astype(float), at, order=k, prefilter=False, mode="constant")
 
-    def longer(p, n):
+    def settle(self) -> bool:
+        """道を、線の真ん中へ寄せて、両端の外まで延ばす。線が見えなければ False"""
+        s, t, window = self.s, self.t, self.window
+        p, link = _even(_smooth(self.p, 4.)), float(self.noise.link.sum())
+        rough_run = self.sig * np.sqrt(link * (window ** 2).sum() * .5) / .5                        # 横切り 1 本の合計の、雑音
+        rough_mid = self.sig * np.sqrt(link * ((window * t) ** 2).sum() * .5) / .5 * self.back      # 重心 × 合計 の、雑音
+        full = float(median((self.cross(p, 3)[2] * window).sum(1)))
+        if full <= 0:
+            return False
+        if rough_run > EASY * full:                                                        # はっきりした線は、背骨がもう道の上にある。全体から選び直すのは、弱い線だけ
+            p = _road(np.where(self.ok, self.d, 0), self.on, p, window, t, full, max(rough_run / full, .15))
+        self.shake = 0.
+        for _ in range(6):                                                                 # 横切りの重心と「線は急に曲がらない」を両方満たす道へ、寄せる
+            n, _, P = self.cross(p, 3)
+            off = np.clip((P * window * t).sum(1) / full * self.back, -3, 3)
+            off = np.where(self.cross(p, 1)[2].min(1) > .99, off, 0)
+            slack = max(rough_mid / full, .05)
+            bend = np.zeros(len(p))
+            bend[1:-1] = ((p[2:] - 2 * p[1:-1] + p[:-2]) * n[1:-1]).sum(1)
+            W = np.diff(np.eye(len(p)), 2, axis=0) / BENDS
+            inv = np.linalg.inv(np.eye(len(p)) / slack ** 2 + W.T @ W)
+            u = inv @ (off / slack ** 2 - W.T @ (bend[1:-1] / BENDS))
+            self.shake = float(np.sqrt(median(np.diag(inv))))                              # それでも残る、道のぶれ
+            p = _even(p + n * np.clip(u, -1.5, 1.5)[:, None])
+            if np.abs(u).max() < .02:
+                break
         a, b = (q / np.hypot(*q) for q in (p[0] - p[min(6, len(p) - 1)], p[-1] - p[-min(7, len(p))]))
-        k = np.arange(1, n + 1)[:, None]
-        return np.concatenate([(p[0] + a * k)[::-1], p, p[-1] + b * k])
-    full = float(np.median((cross(p, 3)[2] * window).sum(1)))
-    if full <= 0:
-        return None
-    if rough_run > EASY * full:                                                        # はっきりした線は、背骨がもう道の上にある。全体から選び直すのは、弱い線だけ
-        p = _road(np.where(ok, d, 0), on, p, window, t, full, max(rough_run / full, .15))
-    shake = 0.
-    for _ in range(6):                                                                 # 横切りの重心と「線は急に曲がらない」を両方満たす道へ、寄せる
-        n, _, P = cross(p, 3)
-        P = P * window
-        off = np.clip((P * t).sum(1) / full * back, -3, 3)
-        off = np.where(cross(p, 1)[2].min(1) > .99, off, 0)
-        slack = max(rough_mid / full, .05)
-        bend = np.zeros(len(p))
-        bend[1:-1] = ((p[2:] - 2 * p[1:-1] + p[:-2]) * n[1:-1]).sum(1)
-        W = np.diff(np.eye(len(p)), 2, axis=0) / BENDS
-        back2 = np.linalg.inv(np.eye(len(p)) / slack ** 2 + W.T @ W)
-        u = back2 @ (off / slack ** 2 - W.T @ (bend[1:-1] / BENDS))
-        shake = float(np.sqrt(np.median(np.diag(back2))))                              # それでも残る、道のぶれ
-        p = _even(p + n * np.clip(u, -1.5, 1.5)[:, None])
-        if np.abs(u).max() < .02:
-            break
-    p = longer(p, more)
-    n, long, P = cross(p, 3)
-    sees = cross(p, 1)[2] > .99
-    mid = np.arange(len(p))
-    mid = (mid > more + 2 * s + 1) & (mid < len(p) - more - 2 * s - 2) & sees.all(1)
-    if mid.sum() < 6:
-        return None
-    # 雑音：同じ形の横切りの平均を、つながった雑音で見る
-    lag = lambda a: look(noise.link, LAG + a[0], LAG + a[1], 1)                           # noqa: E731
-    n0 = n[len(p) // 2]
-    u0 = np.float64([-n0[1], n0[0]])
-    sums = lambda tau: sum(lag((np.atleast_1d(tau) * n0[0] + q * u0[0], np.atleast_1d(tau) * n0[1] + q * u0[1])) for q in np.arange(-LAG, LAG + 1))      # noqa: E731
-    cov = np.maximum(sums((t[:, None] - t[None]).ravel()).reshape(len(t), len(t)), 0) * sig * sig / mid.sum()
-    cov += (MODEL * float(P[mid].mean(0).max())) ** 2 * np.exp(-(t[:, None] - t[None]) ** 2 / 2 / (.7 * s) ** 2)
-    w, U = np.linalg.eigh(cov + np.eye(len(t)) * .05 * cov[0, 0])                         # くせのある雑音では、つながりの表が、ありえない表（負の分散）になる事がある
-    L = (U / np.sqrt(np.maximum(w, .01 * w.max()))).T
-    prof = P[mid].mean(0)
-    def band(q):
-        g = np.hypot(q[3], shake)
-        return q[0] * (ndtr((t - q[1] + np.exp(q[2]) / 2) / g) - ndtr((t - q[1] - np.exp(q[2]) / 2) / g)) + q[4]
-    high = float(prof.max())
-    if high <= 0:
-        return None
-    best = None
-    for w0 in (.6 * s, 2 * s, max(thick, 3 * s)):
-        first = [high * (1 + s / w0), 0., np.log(w0), s, 0.]
-        q, J, e = _solve(lambda v: L @ band(v), first, L @ prof, {3: (s, vague), 2: (np.log(2 * s), 2.5)}, 1.)
-        if best is None or e @ e < best[2] @ best[2]:
-            best = q, J, e
-    q, J, e = best
-    C = np.linalg.pinv(J.T @ J) * max(1., float((e[:len(t)] ** 2).mean()))
-    width, wsd = float(np.exp(q[2])), float(np.exp(q[2]) * np.sqrt(C[2, 2]))
-    out = {"amount": float(q[0] * np.exp(q[2]))}                                        # 幅 × 濃さ（こちらは、細くても確か）
-    if wsd > CLEAR_LINE * width:
-        vals = np.linspace(.05, max(6 * s, 3 * width), 60)                              # 当てはまりが、いちばん良い所から 4（2 標準偏差）悪くなるまで
-        cost = []
-        for v in vals:
-            r = _solve(lambda z: L @ band([z[0], z[1], np.log(v), z[2], z[3]]), [out["amount"] / v, q[1], q[3], q[4]], L @ prof, {2: (s, vague)}, 1., 8)
-            cost.append(float(r[2] @ r[2]))
-        fine = vals[np.array(cost) < min(cost) + 4]
-        out["width_most"] = round(float(fine.max()), 3)
-    else:
-        out["width"] = [width, wsd]
-        out["high"] = float(q[0])
-    # 長さ：横切りの合計が、半分に落ちる所から所まで
-    core = np.abs(t - q[1]) < max(width, thick / 2) / 2 + 1.2 * s
-    run = np.where(sees[:, core].all(1), (P[:, core] - q[4]).mean(1), np.nan)
-    l = np.concatenate([[0], np.cumsum(.5 * (long[1:] + long[:-1]))])
-    seen = np.isfinite(run)
-    if not seen[:3].all() or not seen[-3:].all() or seen.mean() < .95:
-        out["why"] = "端が見えない"
+        k = np.arange(1, self.more + 1)[:, None]
+        self.p = p = np.concatenate([(p[0] + a * k)[::-1], p, p[-1] + b * k])
+        self.n, self.long, self.P = self.cross(p, 3)
+        self.sees = self.cross(p, 1)[2] > .99
+        mid, away = np.arange(len(p)), self.more + 2 * s
+        self.mid = (mid > away + 1) & (mid < len(p) - away - 2) & self.sees.all(1)          # 端の丸みの入らない所
+        return self.mid.sum() >= 6
+
+    def _whiten(self):
+        """横切りの平均の、つながった雑音を外す行列（同じ形の横切りの平均を、つながった雑音で見る）"""
+        t, n = self.t, self.n[len(self.p) // 2]
+        u = np.float64([-n[1], n[0]])
+        lag = lambda a: ndimage.map_coordinates(self.noise.link, [LAG + a[0], LAG + a[1]], order=1, prefilter=False, mode="constant")               # noqa: E731
+        sums = lambda tau: sum(lag((np.atleast_1d(tau) * n[0] + q * u[0], np.atleast_1d(tau) * n[1] + q * u[1])) for q in np.arange(-LAG, LAG + 1))      # noqa: E731
+        cov = np.maximum(sums((t[:, None] - t[None]).ravel()).reshape(len(t), len(t)), 0) * self.sig * self.sig / self.mid.sum()
+        cov += (MODEL * float(self.P[self.mid].mean(0).max())) ** 2 * np.exp(-(t[:, None] - t[None]) ** 2 / 2 / (.7 * self.s) ** 2)
+        w, U = np.linalg.eigh(cov + np.eye(len(t)) * .05 * cov[0, 0])                         # くせのある雑音では、つながりの表が、ありえない表（負の分散）になる事がある
+        return (U / np.sqrt(np.maximum(w, .01 * w.max()))).T
+
+    def width(self) -> dict | None:
+        """横切りの平均に「ぼけた帯」を当てはめた、幅と濃さ"""
+        s, t, L, prof = self.s, self.t, self._whiten(), self.P[self.mid].mean(0)
+
+        def band(q):
+            g = np.hypot(q[3], self.shake)
+            return q[0] * (ndtr((t - q[1] + np.exp(q[2]) / 2) / g) - ndtr((t - q[1] - np.exp(q[2]) / 2) / g)) + q[4]
+        high = float(prof.max())
+        if high <= 0:
+            return None
+        best = None
+        for w0 in (.6 * s, 2 * s, max(self.thick, 3 * s)):
+            first = [high * (1 + s / w0), 0., np.log(w0), s, 0.]
+            got = _solve(lambda v: L @ band(v), first, L @ prof, {3: (s, self.vague), 2: (np.log(2 * s), 2.5)}, 1.)
+            if best is None or got[2] @ got[2] < best[2] @ best[2]:
+                best = got
+        q, J, e = best
+        C = np.linalg.pinv(J.T @ J) * max(1., float((e[:len(t)] ** 2).mean()))
+        width, wsd = float(np.exp(q[2])), float(np.exp(q[2]) * np.sqrt(C[2, 2]))
+        out = {"amount": float(q[0] * np.exp(q[2]))}                                        # 幅 × 濃さ（こちらは、細くても確か）
+        if wsd > CLEAR_LINE * width:
+            vals = np.linspace(.05, max(6 * s, 3 * width), 60)                              # 当てはまりが、いちばん良い所から 4（2 標準偏差）悪くなるまで
+            cost = []
+            for v in vals:
+                r = _solve(lambda z: L @ band([z[0], z[1], np.log(v), z[2], z[3]]), [out["amount"] / v, q[1], q[3], q[4]], L @ prof, {2: (s, self.vague)}, 1., 8)
+                cost.append(float(r[2] @ r[2]))
+            fine = vals[np.array(cost) < min(cost) + 4]
+            out["width_most"] = round(float(fine.max()), 3)
+        else:
+            out["width"] = [width, wsd]
+            out["high"] = float(q[0])
+        self.core, self.level = np.abs(t - q[1]) < max(width, self.thick / 2) / 2 + 1.2 * s, q[4]
         return out
-    calm = np.concatenate([run[:max(4, more // 2)], run[-max(4, more // 2):]])
-    dev = max(float(np.nanstd(calm)), .3 * sig * np.sqrt(noise.link.sum() / max(1, core.sum() / 2)))
-    top = float(np.nanmedian(run[mid]))
-    ends = lambda q: q[0] * (ndtr((l - q[1]) / s) - ndtr((l - q[2]) / s))                  # noqa: E731
-    q, J, e = _solve(lambda v: ends(v)[seen], [top, l[more], l[-more - 1]], run[seen], {}, dev)
-    loud = max(1., float((e ** 2).mean())) * max(1., float(noise.link[LAG].sum()))
-    if q[0] <= 0 or q[2] - q[1] < 2 * s or q[1] < 0 or q[2] > l[-1]:
-        out["why"] = "端が見えない"
-        return out
-    marks, wide = [], 0.
-    for k, sign in ((1, 1), (2, -1)):                                                  # 端は「ここまで続く」の確からしさで重みを付けた平均。弱い線では、幅が広く出る
-        far = np.arange(0., l[-1], .25)
-        far = far[np.abs(far - q[k]) < l[-1] / 2]
-        cost = [((run[seen] - q[0] * ndtr(sign * (l[seen] - v) / s)) ** 2)[np.abs(l[seen] - q[k]) < l[-1] / 2].sum() / dev ** 2 / loud for v in far]
-        w = np.exp(-(np.array(cost) - min(cost)) / 2)
-        w /= w.sum()
-        marks.append(float(w @ far))
-        wide += float(w @ (far - marks[-1]) ** 2)
-    if marks[1] - marks[0] < 2 * s:
-        out["why"] = "端が見えない"
-        return out
-    far, sd = marks[1] - marks[0], float(np.sqrt(wide + (.004 * (marks[1] - marks[0])) ** 2))
-    y, x = (np.clip(np.rint(p[:, k]).astype(int), 0, on.shape[k] - 1) for k in (0, 1))
-    on_way = np.nonzero(cv2.dilate(on.astype(np.uint8), np.ones((3, 3), np.uint8))[y, x])[0]
-    rim = cv2.convexHull(np.stack(np.nonzero(on), 1).astype(np.int32))[:, 0].astype(float)
-    shown = max(float(l[on_way[-1]] - l[on_way[0]]) if len(on_way) else 0., float(np.sqrt(((rim[:, None] - rim[None]) ** 2).sum(-1).max())))
-    if shown > far + 2 * sd + 4 * s:                                                   # 濃さにむらがあり、濃い一部だけに当てはまっている。見えている端から端までを言い、誤差を広く取る
-        far, sd = shown, float(np.hypot(sd, min((shown - far) / 2, .15 * shown)))
-    out["length"] = [far, sd]
+
+    def length(self) -> list | None:
+        """横切りの合計が、半分に落ちる所から所までの (長さ, 誤差)。端が見えなければ None"""
+        s, more, core = self.s, self.more, self.core
+        if not core.any():
+            return None
+        run = np.where(self.sees[:, core].all(1), (self.P[:, core] - self.level).mean(1), np.nan)
+        l = np.concatenate([[0], np.cumsum(.5 * (self.long[1:] + self.long[:-1]))])
+        seen = np.isfinite(run)
+        if not seen[:3].all() or not seen[-3:].all() or seen.mean() < .95:
+            return None
+        link = self.noise.link
+        calm = np.concatenate([run[:max(4, more // 2)], run[-max(4, more // 2):]])
+        dev = max(float(np.nanstd(calm)), .3 * self.sig * np.sqrt(link.sum() / max(1, core.sum() / 2)))
+        ends = lambda q: q[0] * (ndtr((l - q[1]) / s) - ndtr((l - q[2]) / s))                  # noqa: E731
+        q, J, e = _solve(lambda v: ends(v)[seen], [float(np.nanmedian(run[self.mid])), l[more], l[-more - 1]], run[seen], {}, dev)
+        loud = max(1., float((e ** 2).mean())) * max(1., float(link[LAG].sum()))
+        if q[0] <= 0 or q[2] - q[1] < 2 * s or q[1] < 0 or q[2] > l[-1]:
+            return None
+        marks, wide = [], 0.
+        for k, sign in ((1, 1), (2, -1)):                                                  # 端は「ここまで続く」の確からしさで重みを付けた平均。弱い線では、幅が広く出る
+            far = np.arange(0., l[-1], .25)
+            far = far[np.abs(far - q[k]) < l[-1] / 2]
+            cost = [((run[seen] - q[0] * ndtr(sign * (l[seen] - v) / s)) ** 2)[np.abs(l[seen] - q[k]) < l[-1] / 2].sum() / dev ** 2 / loud for v in far]
+            w = np.exp(-(np.array(cost) - min(cost)) / 2)
+            w /= w.sum()
+            marks.append(float(w @ far))
+            wide += float(w @ (far - marks[-1]) ** 2)
+        if marks[1] - marks[0] < 2 * s:
+            return None
+        far, sd = marks[1] - marks[0], float(np.sqrt(wide + (.004 * (marks[1] - marks[0])) ** 2))
+        on = self.on
+        y, x = (np.clip(np.rint(self.p[:, k]).astype(int), 0, on.shape[k] - 1) for k in (0, 1))
+        on_way = np.nonzero(cv2.dilate(on.astype(np.uint8), np.ones((3, 3), np.uint8))[y, x])[0]
+        rim = cv2.convexHull(np.stack(np.nonzero(on), 1).astype(np.int32))[:, 0].astype(float)
+        shown = max(float(l[on_way[-1]] - l[on_way[0]]) if len(on_way) else 0., float(np.sqrt(((rim[:, None] - rim[None]) ** 2).sum(-1).max())))
+        if shown > far + 2 * sd + 4 * s:                                                   # 濃さにむらがあり、濃い一部だけに当てはまっている。見えている端から端までを言い、誤差を広く取る
+            far, sd = shown, float(np.hypot(sd, min((shown - far) / 2, .15 * shown)))
+        return [far, sd]
+
+
+def line(D, m, noise: Noise, use, blur) -> dict | None:
+    """差 D（正の向き）の、線 m の幅と長さ。線と呼べる形でなければ None"""
+    box = _room(m, int(np.ceil(6 * blur[0] + 16)), m.shape)
+    p = _spine(m[box], np.where(use[box], D[box], 0).astype(float))
+    if p is None:
+        return None
+    one = _Line(D, m, noise, use, blur, p, box)
+    if len(one.p) < max(12, 3.5 * one.thick) or not one.settle():
+        return None
+    out = one.width()
+    if out is not None:
+        long = one.length()
+        out.update({"length": long} if long else {"why": "端が見えない"})
     return out
 
 
 # ── 動き・成長 ─────────────────────────────────
 
-def whole(A, B, m, noise: Noise, use, blur, away=None) -> dict:
-    """前にも今にもある物：m（違う所。両側に分かれていてよい）を含む物を、前と今の絵で丸ごと囲み、動いた量と、面積の変化。
-    どちらかの絵に物が見えなければ {"why": …}"""
-    s, _ = blur
-    big = _room(m, away or int(np.ceil(6 * s + 12 + .6 * np.sqrt(m.sum()))), m.shape)
-    a, b, on, ok = A[big], B[big], m[big], use[big]
-    r = b - a
+NOT_BOTH = "前か今の、どちらかにしか無い"
+
+
+def _bodies(a, b, on, ok, s) -> dict:
+    """違う所 on を含む物の、前と今の形（まわりの地との差が、半分より大きい所）。囲めない時・地のむらに埋もれる時は {"why": …}"""
     y, x = np.nonzero(on)
     region = np.zeros(on.shape, np.uint8)
     cv2.fillConvexPoly(region, cv2.convexHull(np.int32(np.stack([x, y], 1))), 1)
-    disc = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(n) + 1,) * 2)      # noqa: E731
-    grow = lambda q, n: cv2.dilate(q.astype(np.uint8), disc(np.ceil(n))) > 0                 # noqa: E731
     region = region > 0
     fine = [cv2.GaussianBlur(v.astype(np.float32), (0, 0), 1.) for v in (a, b)]
-    for turn in range(4):                                                             # まわりの地との差が半分より大きい所を、物とする
+    for _ in range(4):
         zone = grow(region, 2.5 * s + .5)
         ring = ok & ~zone & grow(zone, 4)
         if ring.sum() < 20 or zone[0].any() or zone[-1].any() or zone[:, 0].any() or zone[:, -1].any() or (zone & ~ok).any():
-            return {"why": "物の形を、丸ごと囲めない"} if away else whole(A, B, m, noise, use, blur, 60)
+            return {"why": "物の形を、丸ごと囲めない"}
         ground = _fill_in((a + b) / 2, ring)
         soft = [v - ground for v in fine]
         most = np.where(np.abs(soft[0]) > np.abs(soft[1]), soft[0], soft[1])[on | (ndimage.binary_erosion(region, iterations=2))]
@@ -482,86 +511,108 @@ def whole(A, B, m, noise: Noise, use, blur, away=None) -> dict:
         rough = float(np.std(((a + b) / 2 - ground)[ring]))
         if high < 3 * rough:                                              # 地のむらに埋もれて、物の輪郭が決まらない
             return {"why": "物が、地のむらに埋もれている"}
-        bodies = []
+        shapes = []
         for v in soft:
             lab, _ = ndimage.label((v * sign > .5 * high) & ok)
             hit = np.bincount(lab[grow(on, 1)], minlength=lab.max() + 1)
             hit[0] = 0
-            bodies.append(np.isin(lab, np.flatnonzero(hit >= max(3, .3 * hit.max()))) & (lab > 0))
-        now = region | bodies[0] | bodies[1]
+            shapes.append(np.isin(lab, np.flatnonzero(hit >= max(3, .3 * hit.max()))) & (lab > 0))
+        now = region | shapes[0] | shapes[1]
         if (now == region).all():
             break
         region = now
-    if min(q.sum() for q in bodies) < 6:
-        return {"why": "前か今の、どちらかにしか無い"}
-    # 本物の物なら、縁がぼけの分だけで落ちる。背景のゆるいむらは、縁がなだらか。
-    # 物の濃さも、縁のすぐ内と外の段差で測る（中身全体で測ると、下の地のむらが混ざる）
-    cores, slack, k = [], [], max(1.5, 1.6 * s)
-    for v, q in zip((a, b), bodies):
-        near_in, near_out = ndimage.distance_transform_edt(q), ndimage.distance_transform_edt(~q)
-        inner, outer = q & (near_in > k - 1) & (near_in <= k + .5), ~q & (near_out > k) & (near_out <= k + 1.5) & ok
-        inner = inner if inner.sum() >= 4 else q & (near_in >= .8 * near_in.max())
-        if outer.sum() < 8:
-            return {"why": "前か今の、どちらかにしか無い"}
-        full = cv2.GaussianBlur(q.astype(float), (0, 0), s)
-        lift = float(full[inner].mean() - full[outer].mean())                            # ぼけで縮んだ段差
-        yy, xx = np.nonzero(q)
-        way = np.arctan2(*(np.mgrid[:q.shape[0], :q.shape[1]] - np.float64([yy.mean(), xx.mean()])[:, None, None]))
-        part = np.int32((way + np.pi) / (2 * np.pi) * 8) % 8                              # 8 方向に分けて、段差のばらつきを見る
-        steps = [(v[inner & (part == n)].mean() - v[outer & (part == n)].mean()) * sign / lift for n in range(8) if (inner & (part == n)).any() and (outer & (part == n)).any()]
-        cores.append(float(np.mean(steps)))
-        slack.append(float(np.std(steps)) / np.sqrt(max(1, len(steps) - 1)))
-    if min(cores) < .5 * high:
-        return {"why": "前か今の、どちらかにしか無い"}
-    r = r - float(np.median(r[ring]))
-    out: dict = {}
-    # 動き：前の物だけを取り出し、ずらして今の物に重ねる
-    cut = [(v - ground) * cv2.GaussianBlur(grow(q, 2.2 * s + .5).astype(np.float32), (0, 0), .7) for v, q in zip(fine, bodies)]
+    if min(q.sum() for q in shapes) < 6:
+        return {"why": NOT_BOTH}
+    return {"shapes": shapes, "zone": zone, "ground": ground, "fine": fine, "sign": sign, "high": high, "rough": rough}
+
+
+def _step(v, q, ok, s, sign) -> tuple[float, float] | None:
+    """(物 q の縁のすぐ内と外の段差, その ±)。中身全体で測ると、下の地のむらが混ざる。測れる縁が無ければ None"""
+    k = max(1.5, 1.6 * s)
+    near_in, near_out = ndimage.distance_transform_edt(q), ndimage.distance_transform_edt(~q)
+    inner, outer = q & (near_in > k - 1) & (near_in <= k + .5), ~q & (near_out > k) & (near_out <= k + 1.5) & ok
+    inner = inner if inner.sum() >= 4 else q & (near_in >= .8 * near_in.max())
+    if outer.sum() < 8:
+        return None
+    full = cv2.GaussianBlur(q.astype(float), (0, 0), s)
+    lift = float(full[inner].mean() - full[outer].mean())                            # ぼけで縮んだ段差
+    yy, xx = np.nonzero(q)
+    way = np.arctan2(*(np.mgrid[:q.shape[0], :q.shape[1]] - np.float64([yy.mean(), xx.mean()])[:, None, None]))
+    part = np.int32((way + np.pi) / (2 * np.pi) * 8) % 8                              # 8 方向に分けて、段差のばらつきを見る
+    steps = [(v[inner & (part == n)].mean() - v[outer & (part == n)].mean()) * sign / lift for n in range(8) if (inner & (part == n)).any() and (outer & (part == n)).any()]
+    return float(np.mean(steps)), float(np.std(steps)) / np.sqrt(max(1, len(steps) - 1))
+
+
+def _moved(got, sd, wide, s, core) -> dict:
+    """動き：前の物だけを取り出し、ずらして今の物に重ねる。合わなければ {"why": …}"""
+    shapes, zone = got["shapes"], got["zone"]
+    cut = [(v - got["ground"]) * cv2.GaussianBlur(grow(q, 2.2 * s + .5).astype(np.float32), (0, 0), .7) for v, q in zip(got["fine"], shapes)]
     look = ndimage.spline_filter(cut[0], order=3)
-    yy, xx = np.mgrid[:on.shape[0], :on.shape[1]].astype(float)
-    mid = [np.float64([(xx * c * q).sum() / (c * q).sum(), (yy * c * q).sum() / (c * q).sum()]) for c, q in zip(cut, bodies)]
-    sd = np.sqrt(noise.sigma[big].mean() ** 2)
+    yy, xx = np.mgrid[:zone.shape[0], :zone.shape[1]].astype(float)
+    mid = [np.float64([(xx * c * q).sum() / (c * q).sum(), (yy * c * q).sum() / (c * q).sum()]) for c, q in zip(cut, shapes)]
     shifted = lambda q: q[2] * ndimage.map_coordinates(look, [mid[0][1] + (yy - mid[0][1] - q[1]) / q[3], mid[0][0] + (xx - mid[0][0] - q[0]) / q[3]], order=3, prefilter=False)      # noqa: E731
-    size0 = float(np.sqrt(bodies[1].sum() / bodies[0].sum()))
-    p, J, e = _solve(shifted, [*(mid[1] - mid[0]), 1., size0], cut[1], {2: (1., .1)}, sd, 15)
-    if float(np.sqrt((e[:on.size].reshape(on.shape)[zone] ** 2).mean())) * sd > .2 * float(np.mean(cores)):      # 重ねても合わない。別の物どうしか、一部しか見えていない
+    p, J, e = _solve(shifted, [*(mid[1] - mid[0]), 1., float(np.sqrt(shapes[1].sum() / shapes[0].sum()))], cut[1], {2: (1., .1)}, sd, 15)
+    n = zone.size
+    e = e[:n].reshape(zone.shape)
+    if float(np.sqrt((e[zone] ** 2).mean())) * sd > .2 * core:      # 重ねても合わない。別の物どうしか、一部しか見えていない
         return {"why": "前と今の形が合わず、動きとも成長とも言えない"}
-    n = on.size
-    J, back = J[:n].reshape(*on.shape, -1), np.linalg.pinv(J.T @ J)
-    wide = _soften(noise.link)
+    J, back = J[:n].reshape(*zone.shape, -1), np.linalg.pinv(J.T @ J)
     C = back @ noise_through(J, wide) @ back
-    left = np.abs(e[:n].reshape(on.shape))[zone].mean() * sd                              # 合わせた後に残る分（地のむら・形の違い）
+    left = np.abs(e)[zone].mean() * sd                                                # 合わせた後に残る分（地のむら・形の違い）
     want = .8 * sd * np.sqrt(max(wide[LAG, LAG], 1e-3))
     err = np.sqrt(np.maximum(np.diag(C)[:2], 0)) * max(1., left / want)
-    far = min(float(np.hypot(*p[:2])), float(np.sqrt(bodies[0].sum())) / 2)                 # 動くほど、下の地が変わる。その分だけ、物の形が違って見える
-    err = np.hypot(err, .8 * rough / float(np.mean(cores)) * far)
-    out["move"], out["move_error"] = [float(v) for v in p[:2]], [float(v) for v in err]
-    # 面積の変化：前と今の輪郭を、同じ高さで切って比べる。地の起伏は前にも今にも同じだけ入るので、打ち消し合う
-    if min(ndimage.distance_transform_edt(q).max() for q in bodies) > 1.6 * s:
-        core, spread = float(np.mean(cores)), float(np.hypot(*slack)) / np.sqrt(2) / float(np.mean(cores))
-        fold, level, areas = 4, ground + sign * core / 2, []
-        for v, q in zip(fine, bodies):
-            up = cv2.resize(((v - level) * sign).astype(np.float32), None, fx=fold, fy=fold, interpolation=cv2.INTER_CUBIC) > 0
-            up &= cv2.resize(grow(q, 2).astype(np.uint8), None, fx=fold, fy=fold, interpolation=cv2.INTER_NEAREST) > 0
-            lab, _ = ndimage.label(up)
-            areas.append(float((lab == 1 + np.argmax(np.bincount(lab.ravel())[1:])).sum()) / fold ** 2)
-        around = np.sqrt(4 * np.pi * np.mean(areas))                                  # 周の長さ
-        wobble = float(sd * np.sqrt(max(wide.sum(), 1e-3)) / core * np.hypot(s, 1.) * 2.5)        # 縁 1 px ぶんの位置の、雑音によるぶれ
-        change = areas[1] - areas[0]
-        shift = (rough / core + spread) * 2.5 * np.hypot(s, 1.) / 2                    # 切る高さのあいまいさで動く縁の位置。前と今の周の差にだけ効く
-        out["area_change"] = [change, float(np.sqrt(2 * around * wobble ** 2 + (shift * change / max(np.sqrt(areas[0] / np.pi), 1.)) ** 2 + (.02 * change) ** 2))]
-        out["area_before"] = [areas[0], float(np.hypot(shift * around, .1 * around))]
+    far = min(float(np.hypot(*p[:2])), float(np.sqrt(shapes[0].sum())) / 2)                 # 動くほど、下の地が変わる。その分だけ、物の形が違って見える
+    err = np.hypot(err, .8 * got["rough"] / core * far)
+    return {"move": [float(v) for v in p[:2]], "move_error": [float(v) for v in err]}
+
+
+def _grown(got, sd, wide, s, core, spread) -> dict:
+    """面積の変化：前と今の輪郭を、同じ高さで切って比べる。地の起伏は前にも今にも同じだけ入るので、打ち消し合う"""
+    fold, level, areas = 4, got["ground"] + got["sign"] * core / 2, []
+    for v, q in zip(got["fine"], got["shapes"]):
+        up = cv2.resize(((v - level) * got["sign"]).astype(np.float32), None, fx=fold, fy=fold, interpolation=cv2.INTER_CUBIC) > 0
+        up &= cv2.resize(grow(q, 2).astype(np.uint8), None, fx=fold, fy=fold, interpolation=cv2.INTER_NEAREST) > 0
+        lab, _ = ndimage.label(up)
+        areas.append(float((lab == 1 + np.argmax(np.bincount(lab.ravel())[1:])).sum()) / fold ** 2)
+    around = np.sqrt(4 * np.pi * np.mean(areas))                                  # 周の長さ
+    wobble = float(sd * np.sqrt(max(wide.sum(), 1e-3)) / core * np.hypot(s, 1.) * 2.5)        # 縁 1 px ぶんの位置の、雑音によるぶれ
+    change = areas[1] - areas[0]
+    shift = (got["rough"] / core + spread) * 2.5 * np.hypot(s, 1.) / 2                    # 切る高さのあいまいさで動く縁の位置。前と今の周の差にだけ効く
+    return {"area_change": [change, float(np.sqrt(2 * around * wobble ** 2 + (shift * change / max(np.sqrt(areas[0] / np.pi), 1.)) ** 2 + (.02 * change) ** 2))],
+            "area_before": [areas[0], float(np.hypot(shift * around, .1 * around))]}
+
+
+def whole(A, B, m, noise: Noise, use, blur) -> dict:
+    """前にも今にもある物：m（違う所。両側に分かれていてよい）を含む物を、前と今の絵で丸ごと囲み、動いた量と、面積の変化。
+    どちらかの絵に物が見えなければ {"why": …}"""
+    s, _ = blur
+    for away in (int(np.ceil(6 * s + 12 + .6 * np.sqrt(m.sum()))), 60):                    # 囲めなければ、一度だけ広く取り直す
+        big = _room(m, away, m.shape)
+        a, b, ok = A[big], B[big], use[big]
+        got = _bodies(a, b, m[big], ok, s)
+        if got.get("why") != "物の形を、丸ごと囲めない":
+            break
+    if "why" in got:
+        return got
+    # 本物の物なら、縁がぼけの分だけで落ちる。背景のゆるいむらは、縁がなだらか
+    steps = [_step(v, q, ok, s, got["sign"]) for v, q in zip((a, b), got["shapes"])]
+    if None in steps or min(v for v, _ in steps) < .5 * got["high"]:
+        return {"why": NOT_BOTH}
+    core, spread = float(np.mean([v for v, _ in steps])), float(np.hypot(*(e for _, e in steps))) / np.sqrt(2)
+    sd, wide = np.sqrt(noise.sigma[big].mean() ** 2), _soften(noise.link)
+    out = _moved(got, sd, wide, s, core)
+    if "why" not in out and min(ndimage.distance_transform_edt(q).max() for q in got["shapes"]) > 1.6 * s:
+        out.update(_grown(got, sd, wide, s, core, spread / core))
     return out
 
 
 def apart(A, R, old, new, noise: Noise, use, blur) -> dict | None:
     """離れて動いた物（元の所と来た所が重ならない）：差の絵だけで、元の形（逆向きの差）をずらして、来た所に重ねる。地のむらは入らない"""
     s, _ = blur
-    disc = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(np.ceil(n)) + 1,) * 2)      # noqa: E731
     zones = []
     for m in (old, new):
         box = _room(m, int(np.ceil(4 * s + 8)), m.shape)
-        z = cv2.dilate(m[box].astype(np.uint8), disc(2.2 * s + .5)) > 0
+        z = grow(m[box], 2.2 * s + .5)
         if (z & ~use[box]).any():
             return None
         zones.append((box, z))
@@ -576,9 +627,9 @@ def apart(A, R, old, new, noise: Noise, use, blur) -> dict | None:
     if min(r.sum() for _, r in around) < 12:
         return None
     calm = cv2.GaussianBlur(A.astype(np.float32), (0, 0), 1.5)
-    ground = np.mean([np.median(calm[box][r]) for box, r in around])
+    ground = np.mean([median(calm[box][r]) for box, r in around])
     y, x = np.int32(np.rint(np.mean(ends, 0)))
-    if abs(calm[y, x] - ground) > .4 * abs(np.median(R[old])):
+    if abs(calm[y, x] - ground) > .4 * abs(median(R[old])):
         return None
     soft = cv2.GaussianBlur(R.astype(np.float32), (0, 0), 1.)
     cut = []
@@ -586,7 +637,7 @@ def apart(A, R, old, new, noise: Noise, use, blur) -> dict | None:
         ring = use[box] & ~z & ~(whole_old | whole_new)[box]
         if ring.sum() < 12:
             return None
-        cut.append(sign * (soft[box] - float(np.median(soft[box][ring]))) * cv2.GaussianBlur(z.astype(np.float32), (0, 0), .7))
+        cut.append(sign * (soft[box] - float(median(soft[box][ring]))) * cv2.GaussianBlur(z.astype(np.float32), (0, 0), .7))
     if min(c.sum() for c in cut) <= 0:
         return None
     mids = []
@@ -651,8 +702,8 @@ class Sizes:
             a, b, r = ((v @ way).astype(float) for v in (self.A, self.B, self.R))
             z = np.sqrt(((self.sig * way) ** 2).sum(-1))
             q = np.where(self.use, r / z, 0)
-            k = max(.3, 1.4826 * float(np.median(np.abs(q[self.calm]))))
-            sd = float(np.median(z[self.calm])) * k
+            k = max(.3, 1.4826 * float(median(np.abs(q[self.calm]))))
+            sd = float(median(z[self.calm])) * k
             self.kit[key] = a, b, r, Noise(z * k, link_of(q / k, self.calm)), [blur_of(v, self.use, sd) for v in (a, b)]
         return self.kit[key]
 
@@ -664,7 +715,7 @@ class Sizes:
             try:
                 got = self._one(c)
                 if not np.isfinite(np.concatenate([np.ravel(np.float64(q)) for k, v in got.items() if k != "why" for q in (v if isinstance(v, (list, tuple)) else [v])] or [[0.]])).all():
-                    got = {"why": "雑音のくせが強く、誤差を言えないので、大きさも言わない"}
+                    got = {"why": "ノイズのくせが強く、誤差を言えないので、大きさも言わない"}
             except Exception as e:                                                       # 測る部品がどう転んでも、見つけた違いは必ず残す。理由は答えに書く
                 got = {"why": phrase("測れなかった（{0}：{1}）", type(e).__name__, e)}
             if self.px:
@@ -683,6 +734,8 @@ class Sizes:
             return {"why": "差が弱い"}
         if not (self.numbers == c["no"]).any():
             return {"why": "ほかの違いに、すっかり重なっている"}
+        if c.get("px", 0) > BROAD * self.numbers.size:
+            return {"why": "画像の半分より広いので、大きさは測らない"}
         way = d / np.linalg.norm(d)                                                   # 差は、いつも正の向きに見る
         a, b, r, noise, blurs = self.tools(way)
         mates = [q for q in (c["no"], c.get("to"), c.get("came_from")) if q]
@@ -732,5 +785,5 @@ def tell(size: dict | None) -> list:
     if "width_most" in size:
         out.append(["幅", phrase("{0:.1f} px", size['width_most']) + (phrase("（{0:.3g} mm）", size['width_most_mm']) if "width_most_mm" in size else "") + " 以下（細いか弱いため、これ以上は言えない）"])
     if "most" in size:
-        out.append(["面積", phrase("{0:.0f} px² 以下（絵のぼけと同じくらい小さく、これ以上は言えない）", size['most'])])
+        out.append(["面積", phrase("{0:.0f} px² 以下（画像のぼけと同じくらい小さく、これ以上は言えない）", size['most'])])
     return out

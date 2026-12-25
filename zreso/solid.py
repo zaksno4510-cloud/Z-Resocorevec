@@ -13,10 +13,13 @@ from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from . import compare as C, flex, noise as NO, seek as SE
+from .base import digits
 from .bulk import Bulks
 from .compare import Rules
+from .kit import tukey
 from .volume import Volume
 from .say import phrase
+from .work import median
 
 SCALES = (.7, 1.4, 2.8, 5.6)             # px：窓の広さ（標準偏差、よこの画素で）
 POINTS = 200000                          # 位置合わせに使う点の数
@@ -82,7 +85,7 @@ def _refine(ref, test, off_ref, off_test, gr, gt, turn, slide, soft, turns=30):
 def _coarse(v, off, gap, step, box):
     """間隔 step mm の、粗い立体（まん中をそろえ、大きさ box に）"""
     c, g = _grid(v.shape, gap)
-    fill = float(np.median(v[~off])) if not off.all() else 0.
+    fill = float(median(v[~off])) if not off.all() else 0.
     soft = ndimage.gaussian_filter(np.where(off, fill, v).astype(np.float32), .5 * step / g)
     return ndimage.affine_transform(soft, step / g, c - (np.float64(box) - 1) / 2 * step / g, tuple(box), order=1, mode="nearest")
 
@@ -137,7 +140,7 @@ def lay(v, off, laid, shape):
     flex = laid.get("flex")
     if laid["how"] == "そのまま" and v.shape == shape and flex is None:
         return v, off
-    fill = np.where(off, np.median(v[~off]), v) if off.any() else v
+    fill = np.where(off, median(v[~off]), v) if off.any() else v
     if flex is None:
         put = lambda q, order, **k: ndimage.affine_transform(q, laid["M"], laid["plus"], shape, order=order, output=np.float32, **k)      # noqa: E731
     else:
@@ -221,26 +224,154 @@ def _light(A, B, use):
     at = np.flatnonzero(use)
     at = at[:: max(1, len(at) // 100000)]
     a, b = (ndimage.gaussian_filter(v, 1.).ravel()[at].astype(np.float64) for v in (A, B))
-    X, best = np.column_stack([a - np.median(a), np.ones(len(a))]), None
+    X, best = np.column_stack([a - median(a), np.ones(len(a))]), None
     for start in (None, 1.):
         w = np.ones(len(a))
         if start:
             e = b - a
-            w = (np.abs(e - np.median(e)) < 4.7 * NO.mad(e) + 1e-9).astype(float)
+            w = (np.abs(e - median(e)) < 4.7 * NO.mad(e) + 1e-9).astype(float)
         for _ in range(15):
             k = np.linalg.lstsq((X * w[:, None]).T @ X, (X * w[:, None]).T @ b, rcond=None)[0]
             e = b - X @ k
             s = NO.mad(e) + 1e-9
-            w = np.where(np.abs(e) < 4.7 * s, (1 - (e / 4.7 / s) ** 2) ** 2, 0)
+            w = tukey(e, s)
         if best is None or s < best[0]:
             best = (s, k)
-    k, mid = best[1], np.median(a)
+    k, mid = best[1], median(a)
     tone = lambda v: (k[0] * (v - mid) + k[1]).astype(np.float32)                                    # noqa: E731
     out = tone(A)
-    return out, {"times": round(float(k[0]), 4), "plus": round(float(np.median((out - A)[use])), 4)}, tone
+    return out, {"times": round(float(k[0]), 4), "plus": digits(median((out - A)[use]))}, tone
 
 
 # ───────── 比べる
+
+def _place(a, b, ma, mb, gr, gt, fit: bool, rules, base) -> dict:
+    """重ね方。呼吸などのなだらかな伸び縮みは、明るさを合わせてから見る"""
+    laid = align(a, b, ma, mb, gr, gt)
+    laid["gap"], base["place"] = gr, laid["told"]
+    if rules.bend and laid["how"] != "確かめられない":
+        near = a
+        if fit:
+            A, gone = lay(a, ma, laid, b.shape)
+            if (~(gone | mb)).sum() > 2000:
+                near = _light(A, b, ~(gone | mb))[2](a)
+        bent, told = flex.bend(near, b, ma, mb, laid["M"], laid["plus"], gr, gt)
+        if bent is not None:
+            laid["flex"] = bent
+            base["place"] = {**laid["told"], "flex_mm": told["most_mm"], "flex_middle_mm": told["middle_mm"]}
+    return laid
+
+
+def _yardstick(A, b, R, use, laid, gr, gt) -> tuple[np.ndarray, list]:
+    """(画素ごとの雑音, 縁の重ね残り・厚い断面の間を埋めた分の、見込み（雑音の何倍か）)"""
+    flat = float(np.mean(gt[1:]))
+    near = tuple(flat / g for g in gt)
+    level = ndimage.gaussian_filter((A + np.where(use, b, A)) / 2, near)
+    s = ndimage.gaussian_filter(A, .7)
+    steep = ndimage.maximum_filter(s, 3) - ndimage.minimum_filter(s, 3)
+    del s
+    whole = np.abs(b - np.rint(b)).max() == 0
+    sig, k = NO.measure(R, level, steep, use, max(.41 if whole else 0., 1e-7 * float(np.abs(A).max() + 1e-30)))
+    rough = [np.where(use, k * steep / sig, 0).astype(np.float32)]
+    if laid["how"] == "重ねた" and max(gr[0], gt[0]) > THICK * flat:
+        rough.append(np.where(use, _between(A, laid) / sig, 0).astype(np.float32))
+    return sig, rough
+
+
+class _Seeker:
+    """立体の取り出し（平面の seek.Seeker と同じ考え方）：いちばん確かな所から一つずつ取り出し、その分を差し引いて、次を探す"""
+
+    def __init__(self, Z, rough, use, widths):
+        self.Z, self.use, self.widths = Z, use, widths
+        self.F = [_filter(Z, w) for w in widths]
+        self.soft = [[ndimage.gaussian_filter(r, w) for w in widths] for r in rough]
+        self.total = [_area(w)[0] for w in widths]
+        self.clean = use.copy()                               # まだ何も取り出していない所。雑音は、ここだけで測り直す
+        self.measure()
+
+    def measure(self) -> None:
+        """unit 窓ごとの雑音・more 縁などで足す分"""
+        at = np.flatnonzero(self.clean)
+        at = at[np.random.default_rng(0).integers(0, len(at), 200000)] if len(at) > 200000 else at
+        self.unit, self.more = [], []
+        for n, (f, t) in enumerate(zip(self.F, self.total)):
+            v = f.ravel()[at]
+            m = max(NO.mad(v), .3)
+            m *= float(np.clip(np.quantile(np.abs(v), .99) / m / 2.576, 1, 1.4))
+            self.unit.append(m)
+            self.more.append([NO.over(v[:, None], q[n].ravel()[at], m, t) for q in self.soft])
+
+    def score(self, n, box=np.s_[:, :, :]):
+        return np.abs(self.F[n][box]) / np.sqrt(self.unit[n] ** 2 + sum((m * q[n][box]) ** 2 for m, q in zip(self.more[n], self.soft)))
+
+    def peaks(self, box=np.s_[:, :, :]):
+        out = self.score(0, box)
+        for n in range(1, len(self.widths)):
+            np.maximum(out, self.score(n, box), out=out)
+        return out
+
+    def _shape(self, at, taken) -> tuple:
+        """山 at の (窓の番号, 囲み, 広がり)。広がりは、足りる強さの中で一番細かい窓の、その場の山の半分で決める（広い窓の高さは、物より広い分だけ薄まっている）"""
+        F, total, widths = self.F, self.total, self.widths
+        one = tuple(slice(v, v + 1) for v in at)
+        n = int(np.argmax([float(self.score(j, one).ravel()[0]) for j in range(len(widths))]))
+        high = float(F[n][at]) / total[n]
+        fine, side = n, np.sign(high)
+        loc = tuple(slice(max(0, v - q), v + q + 1) for v, q in zip(at, (int(np.ceil(2 * w)) for w in widths[n])))
+        for j in range(n):
+            f = np.where(self.use[loc] & ~taken[loc], F[j][loc] * side, 0)
+            if f.max() / 2 > 3 * self.unit[j]:
+                fine, high = j, side * float(f.max()) / total[j]
+                at = tuple(int(q) + s.start for q, s in zip(np.unravel_index(int(f.argmax()), f.shape), loc))
+                break
+        return n, at, *_spread(F[fine], high * total[fine] / 2, at, self.use & ~taken)
+
+    def _take(self, n, box, where, best, taken) -> None:
+        """見つけた分を、全部の窓から差し引く"""
+        away = [max(1, int(np.ceil(1.5 * w))) for w in self.widths[n]]
+        reach = [int(np.ceil(3 * max(w[k] for w in self.widths))) for k in range(3)]
+        big = tuple(slice(max(0, s.start - r - g), min(m, s.stop + r + g)) for s, r, g, m in zip(box, reach, away, self.use.shape))
+        area = np.zeros([s.stop - s.start for s in big], bool)
+        area[tuple(slice(s.start - t.start, s.stop - t.start) for s, t in zip(box, big))] = where
+        d = ndimage.distance_transform_edt(~area, sampling=[1 / v for v in away]) <= 1
+        cut = np.where(d, self.Z[big], 0).astype(np.float32)
+        self.Z[big] -= cut
+        for j, w in enumerate(self.widths):
+            self.F[j][big] -= _filter(cut, w)
+        taken[big] |= d
+        best[big] = np.where(self.use[big] & ~taken[big], self.peaks(big), 0)
+
+    def run(self, R, K, weak, rules) -> tuple[list, list, int, bool, np.ndarray]:
+        """(確か, 候補, 小さ過ぎて数えなかった数, 途中で止めたか, 取り出した所)。先に「確か」（高さ K）を全部、その後で「候補」（weak）まで下げる"""
+        use = self.use
+        best, taken = np.where(use, self.peaks(), 0), np.zeros(use.shape, bool)
+        rows, maybe, small, line, fresh = [], [], 0, K, True
+        while len(rows) + len(maybe) + small < SE.MOST:
+            at = tuple(int(v) for v in np.unravel_index(int(best.argmax()), best.shape))
+            top = float(best[at])
+            if top <= line:
+                if fresh and line == K and weak < K:
+                    line = weak
+                    continue
+                if fresh:
+                    break
+                self.clean = use & ~taken
+                if self.clean.sum() < 2000:
+                    break
+                self.measure()
+                best, fresh = np.where(use & ~taken, self.peaks(), 0), True
+                continue
+            fresh = False
+            n, at, box, where = self._shape(at, taken)
+            inside = R[box][where]
+            diff = float(median(inside)) if len(inside) > 4 else float(inside.mean())
+            if (rules.least is None or abs(diff) >= rules.least) and where.sum() >= rules.least_px:
+                (rows if line == K else maybe).append({"box": box, "where": where, "strength": round(top, 2), "diff": diff, "at": at})
+            else:
+                small += 1
+            self._take(n, box, where, best, taken)
+        return rows, maybe, small, float(best.max()) > line, taken
+
 
 def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     rules = rules or Rules()
@@ -260,19 +391,8 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
     if ma.all() or mb.all():
         return cannot("値のある画素がありません")
     gr, gt = (np.float64(p.spacing or (1, 1, 1)) for p in (ref, test))
-    laid = align(a, b, ma, mb, gr, gt)
-    laid["gap"], fit = gr, rules.light == "fit" and not test.unit       # HU のように単位のある値は、そのものに意味があるので合わせない
-    base["place"] = laid["told"]
-    if rules.bend and laid["how"] != "確かめられない":
-        near = a
-        if fit:
-            A, gone = lay(a, ma, laid, b.shape)
-            if (~(gone | mb)).sum() > 2000:
-                near = _light(A, b, ~(gone | mb))[2](a)
-        bent, told = flex.bend(near, b, ma, mb, laid["M"], laid["plus"], gr, gt)
-        if bent is not None:
-            laid["flex"] = bent
-            base["place"] = {**laid["told"], "flex_mm": told["most_mm"], "flex_middle_mm": told["middle_mm"]}
+    fit = rules.light == "fit" and not test.unit              # HU のように単位のある値は、そのものに意味があるので合わせない
+    laid = _place(a, b, ma, mb, gr, gt, fit, rules, base)
     A, gone = lay(a, ma, laid, b.shape)
     use = ~(gone | mb)
     base["seen"] = round(float(use.mean()), 4)
@@ -287,122 +407,32 @@ def compare(ref: Volume, test: Volume, rules: Rules | None = None) -> dict:
         A, told, tone = _light(A, b, use)
     base["light"] = [told] if told else None
     R = np.where(use, b - A, 0).astype(np.float32)
-    flat = float(np.mean(gt[1:]))
-    near = tuple(flat / g for g in gt)
-    level = ndimage.gaussian_filter((A + np.where(use, b, A)) / 2, near)
-    s = ndimage.gaussian_filter(A, .7)
-    steep = ndimage.maximum_filter(s, 3) - ndimage.minimum_filter(s, 3)
-    del s
-    whole = np.abs(b - np.rint(b)).max() == 0
-    sig, k = NO.measure(R, level, steep, use, max(.41 if whole else 0., 1e-7 * float(np.abs(A).max() + 1e-30)))
-    Z = np.where(use, R / sig, 0).astype(np.float32)
-    rough = [np.where(use, k * steep / sig, 0).astype(np.float32)]
-    del level, steep
-    if laid["how"] == "重ねた" and max(gr[0], gt[0]) > THICK * flat:
-        rough.append(np.where(use, _between(A, laid) / sig, 0).astype(np.float32))
-
+    sig, rough = _yardstick(A, b, R, use, laid, gr, gt)
     widths = _widths(gt)
     K, weak = (threshold(t, int(use.sum()), widths) for t in (rules.false_per_picture, rules.false_per_picture + rules.maybe_per_picture))
-    F = [_filter(Z, w) for w in widths]
-    soft = [[ndimage.gaussian_filter(r, w) for w in widths] for r in rough]
-    total = [_area(w)[0] for w in widths]
-    clean = use.copy()
-
-    def yardsticks():
-        at = np.flatnonzero(clean)
-        at = at[np.random.default_rng(0).integers(0, len(at), 200000)] if len(at) > 200000 else at
-        unit, more = [], []
-        for n, (f, t) in enumerate(zip(F, total)):
-            v = f.ravel()[at]
-            m = max(NO.mad(v), .3)
-            m *= float(np.clip(np.quantile(np.abs(v), .99) / m / 2.576, 1, 1.4))
-            unit.append(m)
-            more.append([NO.over(v[:, None], q[n].ravel()[at], m, t) for q in soft])
-        return unit, more
-    unit, more = yardsticks()
-    score = lambda n, box=np.s_[:, :, :]: np.abs(F[n][box]) / np.sqrt(unit[n] ** 2 + sum((m * q[n][box]) ** 2 for m, q in zip(more[n], soft)))      # noqa: E731
-
-    def peaks(box=np.s_[:, :, :]):
-        out = score(0, box)
-        for n in range(1, len(widths)):
-            np.maximum(out, score(n, box), out=out)
-        return out
-    best = np.where(use, peaks(), 0)
-    hot = float((np.maximum(score(0), score(1)) > K)[use].mean())
+    seeker = _Seeker(np.where(use, R / sig, 0).astype(np.float32), rough, use, widths)
+    hot = float((np.maximum(seeker.score(0), seeker.score(1)) > K)[use].mean())
     base["differs"] = round(hot, 5)
     if hot > C.WIDE:
         return cannot(phrase("見える所の {0:.0%} が違います。別の物か、位置が合っていません", hot))
-    usual = use & (np.maximum(np.abs(F[0]) / unit[0], np.abs(F[1]) / unit[1]) > K)
-
-    taken, rows, maybe, small = np.zeros(b.shape, bool), [], [], 0
-    reach = [int(np.ceil(3 * max(w[k] for w in widths))) for k in range(3)]
-    line, fresh = K, True
-    while len(rows) + len(maybe) + small < SE.MOST:
-        at = tuple(int(v) for v in np.unravel_index(int(best.argmax()), best.shape))
-        top = float(best[at])
-        if top <= line:
-            if fresh and line == K and weak < K:
-                line = weak
-                continue
-            if fresh:
-                break
-            clean = use & ~taken
-            if clean.sum() < 2000:
-                break
-            unit, more = yardsticks()
-            best = np.where(use & ~taken, peaks(), 0)
-            fresh = True
-            continue
-        fresh = False
-        one = tuple(slice(v, v + 1) for v in at)
-        n = int(np.argmax([float(score(j, one).ravel()[0]) for j in range(len(widths))]))
-        high = float(F[n][at]) / total[n]
-        # 広がりは、足りる強さの中で一番細かい窓の、その場の山の半分で決める（広い窓の高さは、物より広い分だけ薄まっている）
-        fine, side = n, np.sign(high)
-        loc = tuple(slice(max(0, v - q), v + q + 1) for v, q in zip(at, (int(np.ceil(2 * w)) for w in widths[n])))
-        for j in range(n):
-            f = np.where(use[loc] & ~taken[loc], F[j][loc] * side, 0)
-            if f.max() / 2 > 3 * unit[j]:
-                fine, high = j, side * float(f.max()) / total[j]
-                at = tuple(int(q) + s.start for q, s in zip(np.unravel_index(int(f.argmax()), f.shape), loc))
-                break
-        box, where = _spread(F[fine], high * total[fine] / 2, at, use & ~taken)
-        inside = R[box][where]
-        diff = float(np.median(inside)) if len(inside) > 4 else float(inside.mean())
-        row = {"box": box, "where": where, "strength": round(top, 2), "diff": diff, "at": at}
-        if (rules.least is None or abs(diff) >= rules.least) and where.sum() >= rules.least_px:
-            (rows if line == K else maybe).append(row)
-        else:
-            small += 1
-        # 見つけた分を、全部の窓から差し引く
-        away = [max(1, int(np.ceil(1.5 * w))) for w in widths[n]]
-        big = tuple(slice(max(0, s.start - r - g), min(m, s.stop + r + g)) for s, r, g, m in zip(box, reach, away, b.shape))
-        area = np.zeros([s.stop - s.start for s in big], bool)
-        area[tuple(slice(s.start - t.start, s.stop - t.start) for s, t in zip(box, big))] = where
-        d = ndimage.distance_transform_edt(~area, sampling=[1 / v for v in away]) <= 1
-        cut = np.where(d, Z[big], 0).astype(np.float32)
-        Z[big] -= cut
-        for j, w in enumerate(widths):
-            F[j][big] -= _filter(cut, w)
-        taken[big] |= d
-        best[big] = np.where(use[big] & ~taken[big], peaks(big), 0)
-    base["limit"] = _limits(sig, use, unit, K, widths, gt, bool(test.spacing))
+    usual = use & (np.maximum(np.abs(seeker.F[0]) / seeker.unit[0], np.abs(seeker.F[1]) / seeker.unit[1]) > K)
+    rows, maybe, small, more, taken = seeker.run(R, K, weak, rules)
+    base["limit"] = _limits(sig, use, seeker.unit, K, widths, gt, bool(test.spacing))
     marks = np.zeros(b.shape, np.int32)
     out, guess = (_places(q, marks, A, b, R, sig, use, gt, test, taken) for q in (rows, maybe))
     if test.spacing and (out or guess):
         there = lambda p: origin(laid, np.asarray(p) / gt[:, None]) * gr[:, None]                         # noqa: E731
         Bulks(tone(a), b, ma, mb, R, sig, use, marks, gr, gt, there).put(out + guess)
-        if laid.get("flex") is not None:
-            push = [c for c in out + guess if _pushed(c)]
-            for c in push:
-                m = marks == c["no"]
-                usual |= m
-                marks[m] = 0
-            out, guess = ([c for c in q if c not in push] for q in (out, guess))
-            if push:
-                base["pushed"] = push
-                notes.append(phrase("{0} か所は、前と今の体積が誤差の中で同じ。まわりが伸び縮みして押されただけと見て、違いに数えず、灰色で見せた", len(push)))
-    return {"verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": float(best.max()) > line, "threshold": round(K, 2),
+        push = [c for c in out + guess if _pushed(c)] if laid.get("flex") is not None else []
+        for c in push:
+            m = marks == c["no"]
+            usual |= m
+            marks[m] = 0
+        out, guess = ([c for c in q if c not in push] for q in (out, guess))
+        if push:
+            base["pushed"] = push
+            notes.append(phrase("{0} か所は、前と今の体積が誤差の中で同じ。まわりが伸び縮みして押されただけと見て、違いに数えず、灰色で見せた", len(push)))
+    return {"verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": more, "threshold": round(K, 2),
             "_": {"ref": A, "see": use, "marks": marks, "usual": usual & (marks == 0), "diff": R, "where": lambda c: _mm(laid, c, a.shape, b.shape, gr, gt)}}
 
 
@@ -464,8 +494,8 @@ def _places(rows, marks, A, B, R, sig, use, gap, test, taken) -> list:
         marks[s][m] = no
         mid = [float(q.mean()) + t.start for q, t in zip(np.nonzero(m), s)]
         count = int(m.sum())
-        row = {"no": no, "kind": _kind(s, m, A, B, use, gap, taken, float(np.median(sig[s]))), "at": [round(q, 1) for q in mid[::-1]], "box": [t.start for t in s[::-1]] + [t.stop - t.start for t in s[::-1]], "px": count,
-               "strength": heard[n], "difference": round(float(np.median(R[s][m])), 3), "was": round(float(np.median(A[s][m])), 3), "now": round(float(np.median(B[s][m])), 3)}
+        row = {"no": no, "kind": _kind(s, m, A, B, use, gap, taken, float(median(sig[s]))), "at": [round(q, 1) for q in mid[::-1]], "box": [t.start for t in s[::-1]] + [t.stop - t.start for t in s[::-1]], "px": count,
+               "strength": heard[n], "difference": round(float(median(R[s][m])), 3), "was": round(float(median(A[s][m])), 3), "now": round(float(median(B[s][m])), 3)}
         if test.spacing:
             row["mm3"] = round(count * float(np.prod(gap)), 3)
             if row["kind"] in ("増えた", "消えた"):           # 物まるごとの時だけ。太った分（殻）を球に直しても、意味が無い
@@ -487,7 +517,7 @@ def _kind(s, m, A, B, use, gap, busy, noise) -> str:
         ring = (far > 2) & (far <= 5) & use[big]
         if ring.sum() < 8:
             return "変わった"
-    old, new = float(np.median(A[big][on])), float(np.median(B[big][on]))
+    old, new = float(median(A[big][on])), float(median(B[big][on]))
     d = new - old or 1e-9
     soft = float(np.clip(3 * noise / abs(d), .8, 2.))         # 薄い差ほど、雑音に惑わされないよう、ならしてから見る
     a, b = (ndimage.gaussian_filter(v[big], [soft * flat / g for g in gap]) for v in (A, B))
@@ -501,13 +531,13 @@ def _kind(s, m, A, B, use, gap, busy, noise) -> str:
         least = .14 if abs(d) > 2 * noise else .25 if abs(d) > noise else .35            # 雑音と同じくらい薄い差では、面の値が揺れるので、控えめに言う
         if least < share < 1 - least:
             return "形が変わった"
-    was, now = (old - float(np.median(a[ring]))) / d, (new - float(np.median(b[ring]))) / d
+    was, now = (old - float(median(a[ring]))) / d, (new - float(median(b[ring]))) / d
     return "増えた" if abs(was) < .35 and now > .65 else "消えた" if abs(now) < .35 and was < -.65 else "変わった"
 
 
 def _limits(sig, use, unit, K, widths, gap, mm) -> list:
     """9 割見つかる見こみの、一番弱い差（丸い球・真ん中の雑音の所）"""
-    s, flat, out = float(np.median(sig[use])), float(np.mean(gap[1:])), []
+    s, flat, out = float(median(sig[use])), float(np.mean(gap[1:])), []
     for d in TELL:
         r = [int(np.ceil(d * flat / g / 2)) + 1 for g in gap]
         z, y, x = np.meshgrid(*(np.arange(-q, q + 1) * g / flat for q, g in zip(r, gap)), indexing="ij")
@@ -517,10 +547,10 @@ def _limits(sig, use, unit, K, widths, gap, mm) -> list:
             v = ball
             for k, q in enumerate(w):
                 t = np.arange(-r[k], r[k] + 1)
-                e = np.exp(-t ** 2 / 2 / q ** 2) / np.sqrt((_line(q) ** 0 * np.exp(-np.arange(-int(np.ceil(3 * q)), int(np.ceil(3 * q)) + 1) ** 2 / q ** 2)).sum()) if q else (t == 0).astype(float)
+                e = np.exp(-t ** 2 / 2 / q ** 2) / np.sqrt((np.exp(-np.arange(-int(np.ceil(3 * q)), int(np.ceil(3 * q)) + 1) ** 2 / q ** 2)).sum()) if q else (t == 0).astype(float)
                 v = np.tensordot(e, v, (0, 0))
             gain = max(gain, float(v) / u)
-        row = {"diameter_px": d, "least_difference": float(phrase("{0:.3g}", (K + 1.28) / gain * s))}
+        row = {"diameter_px": d, "least_difference": float(f"{(K + 1.28) / gain * s:.3g}")}
         if mm:
             row["diameter_mm"] = round(d * flat, 2)
         out.append(row)

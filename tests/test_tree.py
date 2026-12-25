@@ -105,9 +105,17 @@ def test_from_the_command(tmp_path, capsys):
     assert main(["tree", str(tmp_path / "a.png"), str(tmp_path / "b.png"), "-o", str(tmp_path / "out")]) == 1
     said = capsys.readouterr().out
     assert "太った" in said and "消えた" in said and "人が決める" in said
-    got = json.loads((tmp_path / "out" / "階層の答え.json").read_text(encoding="utf-8"))
+    got = json.loads((tmp_path / "out" / "構造の結果データ.json").read_text(encoding="utf-8"))
     keys = {"id", "level", "parent", "was", "now", "share", "own", "usual", "history", "sure", "children"}
-    assert all(keys <= set(n) for n in got["nodes"]) and (tmp_path / "out" / "階層の図.png").exists()      # どの階も同じ形
+    assert all(keys <= set(n) for n in got["nodes"]) and (tmp_path / "out" / "構造の図.png").exists()      # どの階も同じ形
     assert main(["tree", str(tmp_path / "a.png"), str(tmp_path / "a.png")]) == 0
     (tmp_path / "cut").mkdir()
-    assert main(["tree", str(tmp_path / "cut"), str(tmp_path / "cut")]) == 2 and "平面の絵だけ" in capsys.readouterr().err
+    assert main(["tree", str(tmp_path / "cut"), str(tmp_path / "cut")]) == 2 and "平面の画像だけ" in capsys.readouterr().err
+
+
+def test_pairs_hold_when_one_of_a_row_is_gone():
+    """横に並んだ四つの三つ目が消えた：残りは、ずれて組にならない"""
+    from zreso.tree import _pair
+    row = lambda *xs: [{"sign": 1, "r": {"at": [x, 50.], "diameter": 40., "size": 1200.}} for x in xs]      # noqa: E731
+    assert _pair(row(0, 60, 120, 180), row(0, 60, 180)) == {0: 0, 1: 1, 2: 3}
+    assert _pair(row(0, 110, 220, 330, 440), row(10, 120, 450)) == {0: 0, 1: 1, 2: 4}

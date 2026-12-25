@@ -13,6 +13,8 @@ import numpy as np
 from scipy import ndimage, optimize
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from .base import digits
+from .work import median
 
 SURE = 3.0                   # 誤差の何倍違えば、変わったと言うか
 NEAR = 2                     # 画素：境の、この幅の中の違いは、物の出入りに数えない
@@ -48,7 +50,7 @@ def noise_of(v: np.ndarray, see: np.ndarray | None = None) -> float:
         if see is not None:
             s = np.moveaxis(see, k, 0)
             d = d[s[:-2] & s[1:-1] & s[2:]]
-        out.append(1.4826 * float(np.median(np.abs(d))) / np.sqrt(6) if d.size else 0.)
+        out.append(1.4826 * float(median(np.abs(d))) / np.sqrt(6) if d.size else 0.)
     return min(out)
 
 
@@ -79,7 +81,7 @@ def split(v: np.ndarray, miss: np.ndarray | None = None, sigma: float | None = N
     if span == 0:
         return see.astype(np.int32)
     sigma = max(sigma, 1e-4 * span)
-    c = calm(np.where(see, v, np.median(v[see])), sigma)
+    c = calm(np.where(see, v, median(v[see])), sigma)
     # 芯：まわりとの差が小さい所。境のぼけを通って、別の物へつながらないように、境は後で分ける
     size = 3
     rough = ndimage.maximum_filter(c, size) - ndimage.minimum_filter(c, size)
@@ -169,16 +171,16 @@ def measure(v: np.ndarray, lab: np.ndarray, no: int, sigma: float, spacing=None,
     row = {"no": int(no), "px": int(m.sum()), "edge": edge, "notes": []}
     if ring.sum() < 8 or edge:
         size, err, frac = float(m.sum()), float(np.sqrt((m & ~core).sum()) + 1), m.astype(float)
-        row["notes"].append("絵の端にかかっている。大きさは見えている分だけ" if edge else "まわりが見えない")
+        row["notes"].append("画像の端にかかっている。大きさは見えている分だけ" if edge else "まわりが見えない")
         out = np.nan
     else:
-        out = float(np.median(x[ring]))
+        out = float(median(x[ring]))
         near = np.abs(x[ring] - out) < 5 * sigma + .1 * abs(inside - out)
         even = float(near.mean())
         contrast = inside - out
         if tiny and sigma > 0:
             row["notes"].append("小さくて、中の値が確かでない")
-        if even < .7 or abs(contrast) < 2 * sigma:
+        if even < .7 or abs(contrast) <= 2 * sigma:
             size, err, frac = float(m.sum()), float(np.sqrt((m & ~core).sum()) + .1 * (m & ~core).sum()), m.astype(float)
             row["notes"].append("まわりが一様でないので、画素の数で測った")
         else:
@@ -204,7 +206,7 @@ def measure(v: np.ndarray, lab: np.ndarray, no: int, sigma: float, spacing=None,
     lean = abs(float(x[deep].mean()) - inside) if deep.sum() >= 8 else .25 * float(x[core].std()) if not tiny else .5 * float(x[m].std())
     value_error = float(np.hypot(sigma / np.sqrt(max(core.sum(), 1)), lean)) + (0. if np.isnan(out) else .001 * abs(inside - out))
     row.update(size=round(size, 3), size_error=round(err, 3), at=[round(float(c + s.start), 3) for c, s in zip(mid, box)],
-               value=round(float(inside), 4), value_error=round(float(value_error), 5), around=None if np.isnan(out) else round(out, 4))
+               value=digits(inside), value_error=digits(value_error, 5), around=None if np.isnan(out) else digits(out))
     if spacing is not None:
         unit = float(np.prod(gap))
         row["mm2" if dim == 2 else "mm3"] = [round(size * unit, 4), round(err * unit, 4)]
@@ -267,7 +269,7 @@ def match(A: np.ndarray, B: np.ndarray, rows_a: list, rows_b: list, values: tupl
             cost[i, j] = (1 - lap) + .5 * way + .5 * grown + .5 * min(tone, 2) if lap > 0 or way < 2 else 99
     pairs = {}
     if cost.size:
-        for i, j in zip(*optimize.linear_sum_assignment(cost)):
+        for i, j in zip(*optimize.linear_sum_assignment(np.minimum(cost, 2.5))):          # 組にできない相手は、どれも同じ重さ（tree の _pair と同じ）
             if cost[i, j] < 2.5:
                 pairs[ib[j]] = ia[i]
     taken = set(pairs.values())

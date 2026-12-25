@@ -14,6 +14,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy import fft, ndimage
+from .base import digits
+from .work import median
 
 SMALL, STEP, LARGE = 2.5, 1.55, 25       # px：一番小さい大きさ、次の大きさへの倍、一番大きい物は絵の長い辺の 1/25
 ROAM = 6., 2.                            # px：「近く」の広さ ＝ 6 ＋ 2 × 大きさ（3+2s・6+1.5s・6+2.5s でも、ほぼ同じ成績）
@@ -183,7 +185,7 @@ def beyond(v: np.ndarray, goods: np.ndarray, off: np.ndarray, kinds=("丸",), su
         v, goods = v[near], goods[(slice(None), *near)]
     fine = v - cv2.GaussianBlur(v, (0, 0), 1.)
     rough = np.sqrt(cv2.GaussianBlur(fine * fine, (0, 0), 12.))
-    rough = np.maximum(rough, max(.2 * float(np.median(rough[~off])), 1e-6 * (float(np.abs(v).max()) + 1)))
+    rough = np.maximum(rough, max(.2 * float(median(rough[~off])), 1e-6 * (float(np.abs(v).max()) + 1)))
     share, out = 1 / len(kinds), []                           # 偶然の数は、見る形の種類で分け合う
     for kind in kinds:
         rows, more = (_find_round if kind == "丸" else _find_lines)(v, goods, off, rough, sure * share, maybe * share, along)
@@ -251,12 +253,12 @@ def _find_lines(v, goods, off, rough, sure, maybe, along) -> tuple[list, dict]:
         part = np.s_[max(0, box[0].start - 12):box[0].stop + 12, max(0, box[1].start - 12):box[1].stop + 12]
         far = ndimage.distance_transform_edt(~where[part])
         ring, core = (far > 3) & (far <= 9) & ~off[part], where[part] & (each[i][side][part] > .6 * high)
-        now = float(np.median(v[part][core])) if core.any() else float(v[y, x])
-        was = float(np.median(v[part][ring])) if ring.any() else now
+        now = float(median(v[part][core])) if core.any() else float(v[y, x])
+        was = float(median(v[part][ring])) if ring.any() else now
         thick = 2 * float(ndimage.distance_transform_edt(np.pad(where[part], 1)).max())
         ys, xs = np.nonzero(where)
         out.append({"shape": "線" if len(ys) > SLIM * thick * thick else "かたまり", "side": "高い" if side == 0 else "低い", "at": [x, y], "box": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1],
-                    "px": len(ys), "strength": round(high / line, 2), "difference": round(now - was, 4), "was": round(was, 4), "now": round(now, 4),
+                    "px": len(ys), "strength": round(high / line, 2), "difference": digits(now - was), "was": digits(was), "now": digits(now),
                     "times_people": round(1 + high * units[i] * float(rough[y, x]) / top, 2) if top > 0 else None, "where": where})
     return out, {"widths_px": list(THIN), "_line_l": line, "_units_l": units}
 
@@ -283,8 +285,8 @@ def _describe(v, goods, off, x, y, strength, side, s) -> dict:
     far = ndimage.distance_transform_edt(~on)
     grown = far <= .55 * best                                                              # 反応の山の半分は、丸い影そのものより少し狭い
     ring = (far > 1.6 * best + 1) & (far <= 2.8 * best + 3) & ~off[part]
-    now = float(np.median(a[on]))
-    was = float(np.median(a[ring])) if ring.any() else now
+    now = float(median(a[on]))
+    was = float(median(a[ring])) if ring.any() else now
     roam = int(round(ROAM[0] + ROAM[1] * s))
     pad = roam + int(4 * s)
     wide = np.s_[max(0, cy - pad):cy + pad + 1, max(0, cx - pad):cx + pad + 1]
@@ -296,5 +298,5 @@ def _describe(v, goods, off, x, y, strength, side, s) -> dict:
     where[cy, cx] = True
     ys, xs = np.nonzero(where)
     return {"shape": "丸", "side": "高い" if side == 0 else "低い", "at": [round(float(x), 1), round(float(y), 1)], "box": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1], "px": int(where.sum()),
-            "strength": round(float(strength), 2), "difference": round(now - was, 4), "was": round(was, 4), "now": round(now, 4), "diameter_px": round(ROUND * float(best), 1),
+            "strength": round(float(strength), 2), "difference": digits(now - was), "was": digits(was), "now": digits(now), "diameter_px": round(ROUND * float(best), 1),
             "times_people": round(float(tall[3]) / most, 2) if most > 0 else None, "where": where}

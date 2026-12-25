@@ -66,7 +66,7 @@ def eye(narrow=1., cut=False, seed=0):
 
 def shot(a, turn=0., size=1.):
     m = cv2.getRotationMatrix2D((250, 200), turn, size)
-    return Picture(np.uint8(np.clip(cv2.warpAffine(a, m, (500, 400), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT), 0, 255)), colours="色", name="絵")
+    return Picture(np.uint8(np.clip(cv2.warpAffine(a, m, (500, 400), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT), 0, 255)), colours="色", name="画像")
 
 
 def test_a_width_change_is_found_at_its_place_and_nothing_else():

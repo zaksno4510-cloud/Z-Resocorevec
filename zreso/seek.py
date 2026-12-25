@@ -6,7 +6,8 @@ import numpy as np
 from scipy import ndimage
 
 from . import noise as NO, places as PC, windows as WI
-from .work import each
+from .kit import grow
+from .work import each, median
 
 TRACE = 3.                               # 線をたどる時、雑音の何倍までを「続いている」とみなすか
 LINES = .01                              # 傷の無い絵 1 枚あたり、偶然の線を何回まで許すか
@@ -46,17 +47,70 @@ class Seeker:
         self.unit, self.down = (list(v) for v in zip(*each(one, range(len(WI.KERNELS)))))
 
     def score(self, n, box=np.s_[:, :]):
-        return np.sqrt((self.F[n][box] ** 2).sum(-1)) / self.down[n][box]
+        return np.sqrt(np.einsum("ijk,ijk->ij", self.F[n][box], self.F[n][box])) / self.down[n][box]
+
+    def _all(self, off) -> np.ndarray:
+        """どの窓かで一番高い所の、高さの地図。見ない所 off は 0"""
+        best = np.max([self.score(n) for n in range(len(WI.KERNELS))], 0)
+        best[off] = 0
+        return best
+
+    def _peak(self, n, y, x) -> np.ndarray:
+        """山の差の大きさ（雑音の何倍か）。窓の重みで割って直す"""
+        return self.F[n][y, x] / WI.KERNELS[n].sum()
+
+    def _summit(self, y, x, line, use, taken) -> tuple:
+        """(窓の番号, 山の場所 y, x, 山の高さ)。物が一回り太る・やせると差は輪になり、広い窓の山は「何も変わっていない真ん中」に立つ。
+        窓の中に、細かい窓でも確かで、倍より濃い所があるなら、そちらが本当の山"""
+        n = int(np.argmax([float(self.score(n, np.s_[y:y + 1, x:x + 1])[0, 0]) for n in range(len(WI.KERNELS))]))
+        peak = self._peak(n, y, x)
+        for j in range(n if n < len(WI.ROUND) else 0):
+            near = _around(y, x, int(np.ceil(2 * WI.ROUND[n])))
+            v = np.where((self.score(j, near) > line) & use[near] & ~taken[near], self.F[j][near] @ peak, 0) / WI.KERNELS[j].sum()
+            if v.max() > 2 * float(peak @ peak):
+                y, x = _top(v, near)
+                return j, y, x, self._peak(j, y, x)
+        return n, y, x, peak
+
+    def _shape(self, n, y, x, peak, use, taken) -> tuple:
+        """広がり：山の半分より強く、つながっている所。窓のぼけを減らすため、細かい窓で足りる強さなら細かい窓で見る。→ (広がり, 山の何倍か（画素ごと）, 山の場所 y, x)"""
+        fine = next((j for j in range(len(WI.ROUND)) if np.linalg.norm(peak) / 2 * WI.KERNELS[j].sum() > 2.5 * self.unit[j]), None)
+        fine = n if fine is None or (n < len(WI.ROUND) and fine > n) else fine
+        shape = (self.F[fine] @ peak) / WI.KERNELS[fine].sum()
+        if fine < n and shape[y, x] <= .5 * float(peak @ peak):
+            # 小さな差が散らばっていたり、細長い窓の端に強い点がかかったりすると、山は「何も無い所」に立つ。窓の中で一番濃い所へ移す
+            near = _around(y, x, WI.KERNELS[n].shape[0] // 2)
+            v = np.where(use[near] & ~taken[near], shape[near], -np.inf)
+            if v.max() > .5 * float(peak @ peak):
+                y, x = _top(v, near)
+                peak = self._peak(fine, y, x)                 # 広がりも、そこの濃さで決める。薄く広い山のまま決めると、強い所が、まわりの薄い所と一つにまとめられる
+                shape = (self.F[fine] @ peak) / WI.KERNELS[fine].sum()
+        lab, _ = ndimage.label((shape > .5 * float(peak @ peak)) & use, np.ones((3, 3)))
+        where = lab == lab[y, x] if lab[y, x] else np.zeros(use.shape, bool)
+        where[y, x] = True
+        return where, shape / float(peak @ peak), y, x
+
+    def _take(self, box, area, best, taken) -> None:
+        """見つけた分（囲み box の中の area）を、全部の窓から差し引き、まわりの高さ best を直す"""
+        (h, w), reach, (ys, xs) = taken.shape, max(k.shape[0] for k in WI.KERNELS) // 2, box
+        Y0, Y1, X0, X1 = max(0, ys.start - reach), min(h, ys.stop + reach), max(0, xs.start - reach), min(w, xs.stop + reach)
+        cut, wide = np.zeros((Y1 - Y0, X1 - X0, self.C), np.float32), np.s_[Y0:Y1, X0:X1]
+        cut[ys.start - Y0:ys.stop - Y0, xs.start - X0:xs.stop - X0] = self.Z[box] * area[..., None]
+        self.Z[box] *= ~area[..., None]
+        now = np.zeros(cut.shape[:2], np.float32)
+        for j, k in enumerate(WI.KERNELS):
+            for c in range(self.C):
+                self.F[j][Y0:Y1, X0:X1, c] -= WI.apply(cut[..., c], k)
+            now = np.maximum(now, self.score(j, wide))
+        taken[box] |= area
+        now[taken[wide] | ~self.calm[wide]] = 0               # 取り出した所は、二度数えない
+        best[wide] = now
 
     def run(self, R, use, K, weak, least, least_px) -> tuple[list, list, int, bool, np.ndarray]:
         """(確か, 候補, 小さ過ぎて数えなかった数, 途中で止めたか, 取り出した所の強さ)。先に「確か」（高さ K）を全部、その後で「候補」（weak）まで下げる"""
-        Z, (h, w) = self.Z, use.shape
-        best = np.max([self.score(n) for n in range(len(WI.KERNELS))], 0)
-        best[~self.calm] = 0
-        rows, maybe, small, taken = [], [], 0, np.zeros((h, w), bool)
-        picked = np.zeros((h, w), np.float32)                      # 一度でも取り出した所の強さ（線の何倍か）。後の決まりで外れても、黙って消さない
-        reach = max(k.shape[0] for k in WI.KERNELS) // 2
-        fresh, line = True, K
+        best, taken = self._all(~self.calm), np.zeros(use.shape, bool)
+        rows, maybe, small, fresh, line = [], [], 0, True, K
+        picked = np.zeros(use.shape, np.float32)              # 一度でも取り出した所の強さ（線の何倍か）。後の決まりで外れても、黙って消さない
         while len(rows) + len(maybe) + small < MOST:
             y, x = (int(v) for v in np.unravel_index(int(best.argmax()), best.shape))
             top = float(best[y, x])
@@ -70,74 +124,37 @@ class Seeker:
                 if self.clean.sum() < 400:
                     break
                 self.measure()
-                best = np.max([self.score(n) for n in range(len(WI.KERNELS))], 0)
-                best[~self.calm | taken] = 0
-                fresh = True
+                best, fresh = self._all(~self.calm | taken), True
                 continue
             fresh = False
-            here = [float(self.score(n, np.s_[y:y + 1, x:x + 1])[0, 0]) for n in range(len(WI.KERNELS))]
-            n = int(np.argmax(here))
-            peak = self.F[n][y, x] / WI.KERNELS[n].sum()                  # 窓の重みで割って、差の大きさ（雑音の何倍か）に直す
-            # 物が一回り太る・やせると差は輪になり、広い窓の山は「何も変わっていない真ん中」に立つ。
-            # 窓の中に、細かい窓でも確かで、倍より濃い所があるなら、そちらが本当の山
-            for j in range(n if n < len(WI.ROUND) else 0):
-                r = int(np.ceil(2 * WI.ROUND[n]))
-                near = np.s_[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
-                v = np.where((self.score(j, near) > line) & use[near] & ~taken[near], self.F[j][near] @ peak, 0) / WI.KERNELS[j].sum()
-                if v.max() > 2 * float(peak @ peak):
-                    dy, dx = np.unravel_index(int(v.argmax()), v.shape)
-                    y, x, n = near[0].start + int(dy), near[1].start + int(dx), j
-                    peak = self.F[n][y, x] / WI.KERNELS[n].sum()
-                    break
-            # 広がり：山の半分より強く、つながっている所。窓のぼけを減らすため、細かい窓で足りる強さなら細かい窓で見る
-            fine = next((j for j in range(len(WI.ROUND)) if np.linalg.norm(peak) / 2 * WI.KERNELS[j].sum() > 2.5 * self.unit[j]), None)
-            fine = n if fine is None or (n < len(WI.ROUND) and fine > n) else fine
-            shape = (self.F[fine] @ peak) / WI.KERNELS[fine].sum()
-            if fine < n and shape[y, x] <= .5 * float(peak @ peak):
-                # 小さな差が散らばっていたり、細長い窓の端に強い点がかかったりすると、山は「何も無い所」に立つ。窓の中で一番濃い所へ移す
-                r = WI.KERNELS[n].shape[0] // 2
-                near = np.s_[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
-                v = np.where(use[near] & ~taken[near], shape[near], -np.inf)
-                if v.max() > .5 * float(peak @ peak):
-                    dy, dx = np.unravel_index(int(v.argmax()), v.shape)
-                    y, x = near[0].start + int(dy), near[1].start + int(dx)
-                    peak = self.F[fine][y, x] / WI.KERNELS[fine].sum()    # 広がりも、そこの濃さで決める。薄く広い山のまま決めると、強い所が、まわりの薄い所と一つにまとめられる
-                    shape = (self.F[fine] @ peak) / WI.KERNELS[fine].sum()
-            lab, _ = ndimage.label((shape > .5 * float(peak @ peak)) & use, np.ones((3, 3)))
-            spread = WI.ROUND[n] if n < len(WI.ROUND) else 1.
-            where = lab == lab[y, x] if lab[y, x] else np.zeros((h, w), bool)
-            where[y, x] = True
+            n, y, x, peak = self._summit(y, x, line, use, taken)
+            where, share, y, x = self._shape(n, y, x, peak, use, taken)
+            away = max(1, int(np.ceil(1.5 * (WI.ROUND[n] if n < len(WI.ROUND) else 1.))))
             ys, xs = np.nonzero(where)
-            away = np.maximum(1, int(np.ceil(1.5 * spread)))
-            y0, y1, x0, x1 = max(0, ys.min() - away), min(h, ys.max() + away + 1), max(0, xs.min() - away), min(w, xs.max() + away + 1)
-            area = cv2.dilate(where[y0:y1, x0:x1].astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * away + 1,) * 2)) > 0
-            strong = shape[y0:y1, x0:x1] / float(peak @ peak)      # まわりを片付ける時、強い差を黙って消さない。同じ向きなら、この傷に入れる。逆向きなら、残して別に取り出す
-            where[y0:y1, x0:x1] |= area & (strong > .5) & use[y0:y1, x0:x1]
-            area &= (strong > -.5) | where[y0:y1, x0:x1]
+            box = np.s_[max(0, ys.min() - away):min(use.shape[0], ys.max() + away + 1), max(0, xs.min() - away):min(use.shape[1], xs.max() + away + 1)]
+            area, strong = grow(where[box], away), share[box]         # まわりを片付ける時、強い差を黙って消さない。同じ向きなら、この傷に入れる。逆向きなら、残して別に取り出す
+            where[box] |= area & (strong > .5) & use[box]
+            area &= (strong > -.5) | where[box]
             diff = np.median(R[where], 0) if where.sum() > 4 else R[where].mean(0)
-            loud = float(np.abs(diff).max())
             picked[where] = np.maximum(picked[where], top / K)
-            if (least is None or loud >= least) and where.sum() >= least_px:
+            if (least is None or float(np.abs(diff).max()) >= least) and where.sum() >= least_px:
                 (rows if line == K else maybe).append({"where": where, "strength": round(top, 2), "diff": diff, "at": (y, x)})
             else:
                 small += 1
-            # この傷の分を、全部の窓から差し引く
-            Y0, Y1, X0, X1 = max(0, y0 - reach), min(h, y1 + reach), max(0, x0 - reach), min(w, x1 + reach)
-            cut = np.zeros((Y1 - Y0, X1 - X0, self.C), np.float32)
-            cut[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = Z[y0:y1, x0:x1] * area[..., None]
-            Z[y0:y1, x0:x1] *= ~area[..., None]
-            box = np.s_[Y0:Y1, X0:X1]
-            now = np.zeros((Y1 - Y0, X1 - X0), np.float32)
-            for j, k in enumerate(WI.KERNELS):
-                for c in range(self.C):
-                    self.F[j][Y0:Y1, X0:X1, c] -= WI.apply(cut[..., c], k)
-                now = np.maximum(now, self.score(j, box))
-            taken[y0:y1, x0:x1] |= area
-            now[taken[box] | ~self.calm[box]] = 0                       # 取り出した所は、二度数えない
-            best[box] = now
-        more = float(best.max()) > line
+            self._take(box, area, best, taken)
         picked = np.where(best > line, np.maximum(picked, best / K), picked)                                 # 多過ぎて止めた時の、残り
-        return rows, maybe, small, more, picked
+        return rows, maybe, small, float(best.max()) > line, picked
+
+
+def _around(y, x, r) -> tuple:
+    """(y, x) のまわり r px の囲み"""
+    return np.s_[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
+
+
+def _top(v, box) -> tuple[int, int]:
+    """囲みの中で一番高い所の、絵の中の場所"""
+    dy, dx = np.unravel_index(int(v.argmax()), v.shape)
+    return box[0].start + int(dy), box[1].start + int(dx)
 
 
 def faint(R, z, use) -> np.ndarray:
@@ -217,7 +234,7 @@ def trace(z, R, use, soft, unit, down, rows, K, heavy) -> list:
             m = lab[s] == k
             f = fine[s] * sign
             seen = np.any([r["where"][s] for r in group], 0) & m if group else m
-            level = .5 * float(np.median(f[seen])) if group else .5 * float(np.quantile(f[m], .85))
+            level = .5 * float(median(f[seen])) if group else .5 * float(np.quantile(f[m], .85))
             ridge = m & (f > max(level, 1.5 * unit[0]))        # 線の窓は太くぼけるので、幅は細かい窓で決める
             if not group and (ridge.sum() < 8 or _round(m)):
                 continue

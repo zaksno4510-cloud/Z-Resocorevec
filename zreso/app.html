@@ -5,233 +5,353 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Z-Resocorevec</title>
 <style>
-:root{--ground:#16191c;--panel:#1f2428;--line:#363e45;--ink:#e8ebed;--soft:#a3adb5;--pick:#f3f5f6;--go:#3f8f68}
+:root{--ground:#0f1214;--panel:#1c2125;--line:#30373d;--edge:#465059;--ink:#e9edf0;--soft:#9aa6ae;--pick:#eef2f4;--go:#2f8a5b;--bad:#ff8a80}
 *{box-sizing:border-box}
-body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.6 system-ui,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif;display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}
-button,input,select{font:inherit;color:inherit}
-button{background:#2a3137;border:1px solid var(--line);border-radius:6px;padding:6px 14px;cursor:pointer}
-button:hover{border-color:#5a6670}button:disabled{color:#68727a;cursor:default;border-color:var(--line)}
-button:focus-visible,input:focus-visible,select:focus-visible,.drop:focus-within{outline:2px solid var(--pick);outline-offset:1px}
-input[type=text],input[type=number],input[type=date],select{background:var(--ground);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
-input[type=number]{width:110px}
-nav{background:var(--panel);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:4px}
-nav h1{font-size:17px;margin:0 6px 2px}nav p{margin:0 6px 14px;color:var(--soft);font-size:12px;line-height:1.5}
-nav button{text-align:left;background:none;border-color:transparent;padding:9px 10px}
-nav button[aria-current=true]{background:#33404a}
-nav .end{margin-top:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-nav .end button,nav .end select{padding:4px 10px;font-size:13px;border-color:var(--line)}
-main{padding:22px 28px;max-width:1180px;width:100%}
-h2{font-size:21px;margin:0 0 2px}h3{font-size:15px;margin:22px 0 8px}
-.about{color:var(--soft);margin:0 0 16px}
-.ways{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
-.ways button[aria-pressed=true]{background:var(--pick);color:#16191c;border-color:var(--pick)}
-.drops{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
-.drop{border:1.5px dashed #56636d;border-radius:10px;padding:14px;min-height:190px;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;text-align:center;background:var(--panel);cursor:pointer}
-.drop.over{border-color:var(--pick);background:#28323a}.drop.full{border-style:solid;border-color:var(--line)}
-.drop img{max-width:100%;max-height:230px;border-radius:4px}.drop b{font-size:15px}.drop small{color:var(--soft);overflow-wrap:anywhere}
-.drop input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
-.many{list-style:none;padding:0;margin:0;width:100%;text-align:left}
-.many li{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:13px}
-.many img{width:52px;height:40px;object-fit:cover;border-radius:3px}.many span{flex:1;min-width:0;overflow-wrap:anywhere}
-.many button{padding:1px 8px}
-.set{display:grid;grid-template-columns:fit-content(260px) minmax(0,1fr);gap:9px 16px;align-items:center;margin-top:16px}
-.set small,.note{color:var(--soft);font-size:13px}
-details{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer}
-#run{background:var(--go);border-color:var(--go);font-weight:600;padding:9px 30px;font-size:16px}
-#run:disabled{background:#2a3137;border-color:var(--line)}
-a{color:inherit}
-.act{display:flex;gap:10px;align-items:center;margin:20px 0;flex-wrap:wrap}
-#wrong{color:#ffb3a8;margin:0}
-#out{border-top:1px solid var(--line);margin-top:10px;padding-top:16px}
-#out pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font:13.5px/1.65 inherit;max-height:360px;overflow:auto}
-#out iframe{width:100%;height:78vh;border:1px solid var(--line);border-radius:8px;background:var(--ground)}
-.pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
-.pics a{color:var(--soft);font-size:13px;text-decoration:none}.pics img{width:100%;border-radius:6px;border:1px solid var(--line);display:block}
-.bar{height:4px;border-radius:2px;background:#2a3137;overflow:hidden;margin:8px 0}.bar i{display:block;width:30%;height:100%;background:var(--pick);animation:go 1.6s infinite ease-in-out}
-@keyframes go{0%{margin-left:-30%}100%{margin-left:100%}}
-@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
-dialog{width:min(1240px,96vw);max-height:95vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:18px 22px}
-dialog::backdrop{background:rgba(0,0,0,.65)}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two.one{grid-template-columns:1fr}
-canvas{width:100%;display:block;background:#0e1012;border-radius:6px;touch-action:none;cursor:crosshair}
 [hidden]{display:none!important}
-@media (max-width:820px){body{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line)}main{padding:16px}.two{grid-template-columns:1fr}.set{grid-template-columns:1fr;gap:4px}}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.55 system-ui,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif;display:grid;grid-template-columns:minmax(0,1fr) 320px;height:100vh;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0;text-align:left}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid #7cc4ff;outline-offset:1px}
+#stage{position:relative;overflow:hidden}
+.cap{position:absolute;top:12px;display:flex;gap:10px;align-items:baseline;white-space:nowrap;overflow:hidden;width:calc((100% - 44px)/2)}
+.cap b{font-size:15px;font-weight:600}.cap b::first-letter,h2:not(.asis)::first-letter,.row>span::first-letter,.list li::first-letter{text-transform:uppercase}.cap span{color:var(--soft);font-size:13px;overflow:hidden;text-overflow:ellipsis}
+#cap0{left:16px}#cap1{left:calc(50% + 6px);width:calc((100% - 44px)/2 - 110px)}
+#swap{position:absolute;right:16px;top:9px}
+.frame{position:absolute;top:44px;bottom:16px;width:calc((100% - 44px)/2);display:flex;align-items:center;justify-content:center;border-radius:8px}
+#stage.lock .x,#stage.lock .no{display:none}#stage.lock .frame{pointer-events:none}
+#frame0{left:16px}#frame1{left:calc(50% + 6px)}
+.frame.empty{border:1.5px dashed var(--edge);cursor:pointer;color:var(--soft);text-align:center;padding:20px}
+.frame.still{border:1.5px dashed #262d32;color:#68727a;text-align:center;padding:20px}
+.frame.want{border-color:#f3c93b;color:#f3c93b}.frame.over{border:1.5px dashed #7cc4ff;background:rgba(124,196,255,.08)}
+.frame>img{width:100%;height:100%;object-fit:contain;cursor:pointer}
+.frame input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.frame .x{position:absolute;right:8px;top:8px;background:rgba(15,18,20,.85);border:1px solid var(--edge);border-radius:7px;padding:1px 10px;font-size:13px}
+.frame .no{position:absolute;left:8px;top:8px;background:rgba(15,18,20,.85);border:1px solid var(--edge);border-radius:7px;padding:2px 8px;font-size:13px}
+.frame .no input{width:56px;background:none;border:0;border-bottom:1px solid var(--edge)}
+.many{display:block!important;overflow:auto;border:1px solid var(--line);text-align:left}
+.many ul{list-style:none;margin:0;padding:0}.many li{display:grid;grid-template-columns:22px 58px minmax(0,1fr) auto auto auto auto;gap:8px;align-items:center;padding:5px 8px;border-bottom:1px solid #262d32;font-size:13px}
+.many li[aria-current=true]{background:#2c3942}.many img{width:58px;height:42px;object-fit:contain;background:#000}.many .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.many li button{border:1px solid var(--edge);border-radius:6px;width:26px;text-align:center}.many .add{display:block;width:100%;padding:10px;text-align:center;color:#c4cdd3}
+input[type=date]{background:var(--ground);border:1px solid var(--edge);border-radius:6px;padding:0 4px;width:128px}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+.ends{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.quiet{color:var(--soft);font-size:13px}.quiet button,.foot button{color:#c4cdd3}.quiet button:hover,.foot button:hover{color:#fff;text-decoration:underline}
+h1{font-size:15px;margin:0;font-weight:650}h2{font-size:18px;margin:2px 0}h3{font-size:13px;color:var(--soft);font-weight:600;margin:4px 0 -4px}
+select,input[type=text],input[type=number]{background:var(--ground);border:1px solid var(--edge);border-radius:7px;padding:5px 8px;width:100%}
+.ways{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ways button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 8px;text-align:center;font-size:14px;color:#d3dade}
+.ways button[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}.seg button{border:1px solid var(--edge);border-radius:8px;padding:5px 4px;text-align:center;font-size:13px}
+.row{display:grid;gap:4px}.row>span{color:var(--soft);font-size:13px}.row label{font-size:14px;display:flex;gap:8px;align-items:baseline}
+.row .pair{display:flex;gap:6px;align-items:center}
+details>summary{cursor:pointer;color:#c4cdd3;font-size:14px}details .rows{display:grid;gap:10px;margin-top:8px}
+#run{background:var(--go);border-radius:9px;padding:11px;text-align:center;font-weight:700;font-size:16px;color:#fff}#run:disabled{background:#2a3137;opacity:1;color:#8c979f}
+.need{color:#f3c93b;font-size:13px;min-height:1.5em;margin:-2px 0 0}.need.bad{color:var(--bad)}
+.foot{margin-top:auto;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;border-top:1px solid var(--line);padding-top:10px}
+.note{color:var(--soft);font-size:13px;margin:2px 0}
+.bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;width:35%;background:#5fbf8f;animation:go 1.6s linear infinite}@keyframes go{from{margin-left:-35%}to{margin-left:100%}}
+@media(prefers-reduced-motion:reduce){.bar i{animation:none;width:100%;opacity:.5}}
+.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.list li{border-bottom:1px solid #262d32;padding:6px 2px;font-size:14px;overflow-wrap:anywhere}.list li small{display:block;color:var(--soft);font-size:13px}.list button{width:100%}
+.list li.sub{padding-left:18px;font-size:13px;color:#c4cdd3}
+.tag{font-size:11px;border:1px solid var(--edge);border-radius:5px;padding:0 6px;white-space:nowrap}.tag.some{border-color:#f3c93b;color:#f3c93b}
+.stack{display:grid;gap:6px}
+#pics{position:absolute;inset:0;padding:44px 16px 16px;background:var(--ground)}#pics img{width:100%;height:100%;object-fit:contain}
+#picbar{position:absolute;left:16px;top:8px;display:flex;gap:6px}#picbar button{border:1px solid var(--edge);border-radius:7px;padding:2px 10px;font-size:13px}#picbar button[aria-pressed=true]{background:var(--pick);color:#14181b}
+#seen{position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--ground);z-index:5}
+dialog{width:min(640px,94vw);max-height:90vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:12px;padding:18px 22px}dialog::backdrop{background:rgba(0,0,0,.65)}
+dialog h1{font-size:18px}dialog h3{margin:12px 0 0;color:var(--ink);font-size:14px}dialog p{margin:3px 0 6px}
+#pick{width:96vw;height:94vh;max-height:none;padding:0;overflow:hidden}#pick[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#pick header,#pick footer{padding:10px 16px;display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}#pick footer{border-top:1px solid var(--line)}#pick header p{margin:0}
+#two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:0 16px 10px;min-height:0}#two.one{grid-template-columns:minmax(0,1fr)}#two>div{display:flex;flex-direction:column;min-height:0}#two .fit{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#two canvas{touch-action:none;cursor:crosshair;display:block}
+#pick input{width:84px}footer button{border:1px solid var(--edge);border-radius:8px;padding:7px 16px}footer #ok{background:var(--go);border-color:var(--go);font-weight:700}footer #ok:disabled{background:#2a3137;border-color:#2a3137}#turnrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media(max-width:820px){body{grid-template-columns:1fr;grid-template-rows:52vh auto;height:auto;overflow:auto}aside{border-left:0;overflow:visible}}
 </style>
 </head>
 <body>
-<nav>
-<h1>Z-Resocorevec</h1>
-<p>微細な変化を測り、人間の見落としを減らす。</p>
-<div id="tabs" style="display:contents"></div>
-<div class="end"><select id="lang" aria-label="Language"><option value="ja">日本語</option><option value="en">English</option></select><button id="quit">終わる</button></div>
-</nav>
-<main>
-<h2 id="title"></h2><p class="about" id="about"></p>
-<div class="ways" id="ways"></div>
-<div class="drops" id="drops"></div>
-<div class="set" id="set"></div>
-<details id="more"><summary>くわしい設定</summary><div class="set" id="set2"></div></details>
-<div class="act"><button id="run">調べる</button><button id="stop" hidden>止める</button><p id="wrong" role="alert"></p></div>
-<section id="out" hidden aria-live="polite"><h3 id="head"></h3><div class="bar" id="bar"><i></i></div><div id="body"></div></section>
-</main>
-<dialog id="pick"><h3 id="pickhead" style="margin-top:0"></h3><p class="note" id="picknote"></p>
-<div class="act" id="turnrow" style="margin:8px 0"><label><span>回す</span> <input type="number" id="turn" step="0.1" value="0"> °</label><button data-turn="-90">−90°</button><button data-turn="90">+90°</button><button data-turn="180">180°</button><label><span>大きさ</span> <input type="number" id="scale" step="1" value="100" min="40" max="250"> %</label></div>
-<div class="two" id="two"><div><b id="ca"></b><canvas id="A"></canvas></div><div id="boxb"><b id="cb"></b><canvas id="B"></canvas></div></div>
-<div class="act"><button id="ok">これで決める</button><button id="clear">やり直す</button><button id="cancel">閉じる</button></div></dialog>
+<div id="stage">
+<div class="cap" id="cap0"><b></b><span></span></div><div class="cap" id="cap1"><b></b><span></span></div><button class="edge" id="swap" style="padding:2px 12px;font-size:13px">左右を入れ替え</button>
+<div class="frame" id="frame0"></div><div class="frame" id="frame1"></div>
+<div id="pics" hidden><div id="picbar"></div><img id="pic" alt=""></div>
+</div>
+<aside id="panel"></aside>
+<dialog id="box"></dialog>
+<dialog id="pick"><header><h1 id="pickhead"></h1><p class="note" id="picknote"></p>
+<div id="turnrow"><label><span>回す</span> <input type="number" id="turn" step="0.1" value="0"> °</label><button class="edge" data-turn="-90">−90°</button><button class="edge" data-turn="90">+90°</button><button class="edge" data-turn="180">180°</button><label><span>大きさ</span> <input type="number" id="scale" step="1" value="100" min="40" max="250"> %</label></div></header>
+<div id="two"><div><b id="ca"></b><div class="fit"><canvas id="A"></canvas></div></div><div id="boxb"><b id="cb"></b><div class="fit"><canvas id="B"></canvas></div></div></div>
+<footer><button id="ok">適用</button><button id="clear">やり直す</button><button id="cancel">閉じる</button></footer></dialog>
 <script>
 const ALL = /*DATA*/null;
 let LANG = localStorage.getItem('zreso_lang') || ALL.lang;
 const t = (text, ...put) => ((ALL.page[LANG] || {})[text] ?? text).replace(/\{(\d+)\}/g, (_, n) => put[n]);
-const $ = id => document.getElementById(id);
-const el = (tag, put = {}, ...kids) => { const e = Object.assign(document.createElement(tag), put); e.append(...kids.filter(k => k != null)); return e; };
+const say = text => t(text), $ = id => document.getElementById(id);
+const el = (tag, put = {}, ...kids) => { const e = Object.assign(document.createElement(tag), put); e.append(...kids.flat().filter(k => k != null)); return e; };
+const button = (text, go, name = '') => el('button', {type: 'button', textContent: t(text), className: name, onclick: go});
 history.replaceState(null, '', '/');
 const api = async (way, body, raw) => {
-  const r = await fetch('/api/' + way, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Zreso': ALL.token, 'X-Lang': LANG}, body: body === undefined ? undefined : raw ? body : JSON.stringify(body)});
+  let r;
+  try { r = await fetch('/api/' + way, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Zreso': ALL.token, 'X-Lang': LANG}, body: body === undefined ? undefined : raw ? body : JSON.stringify(body)}); }
+  catch { throw new Error(t('ソフトとのつながりが切れました。もう一度起動してください。')); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || t('うまくいきませんでした'));
   return r;
 };
-/* 入口：調べ方（what）ごとに、要る絵（役目・見出し・何枚も）と、出す設定 */
+/* 入口：調べ方（what）ごとに、要る画像（役目・見出し・何枚も・無くてもよい）と、出す設定。left：一枚だけの時に、左の枠に書く事 */
+const PAIR = [['ref', '前の画像'], ['test', '検査する画像']], MANY = [['series', '画像を古い順に（最後が今）', true]];
 const TABS = [
-  {id: 'pair', name: '画像比較', about: '前と今・良品と検査品・左と右。違う所を、色と数値と理由で示します。', ways: [
-    {what: 'compare', name: '前の絵と比べる', files: [['ref', '前の絵（基準）'], ['test', '今の絵']], set: ['field'], more: ['spacing', 'points', 'limits']},
-    {what: 'book', name: '登録した良品と比べる', files: [['test', '調べる絵']], set: ['book', 'field'], more: ['spacing', 'limits']},
-    {what: 'mirror', name: '左右を比べる', files: [['test', '左右がそろった物の絵']], set: ['field'], more: ['spacing', 'limits']},
-    {what: 'colour', name: '下地と違う色を探す', files: [['test', '色の写真']], set: [], more: ['spacing']}]},
-  {id: 'size', name: '精密測定', about: '大きさ・間隔・動いた量を、画素より細かく、誤差（±）つきで測ります。', ways: [
-    {what: 'gap', name: '間隔を測る', files: [['ref', '測る絵（前の絵）'], ['test', '今の絵（無くてもよい）', false, true]], set: ['lines', 'spacing'], more: ['field', 'points', 'straighten']},
-    {what: 'things', name: '物の大きさを測る', files: [['test', '測る絵']], set: ['spacing'], more: []},
-    {what: 'motion', name: '動いた量を測る', files: [['ref', '前の絵'], ['test', '今の絵']], set: ['spacing'], more: ['field', 'points', 'straighten']}]},
-  {id: 'normal', name: '正常範囲の登録', about: '良品（変わりの無い物）を何枚か覚えて、「ふだんのばらつき」の範囲を作ります。5 枚以上がおすすめです。', ways: [
-    {what: 'normal', name: '良品を登録する', files: [['goods', '良品の絵（同じ撮り方で何枚か）', true]], set: ['name', 'replace'], more: ['shrink', 'people', 'spacing']}]},
-  {id: 'past', name: '経年変化', about: '同じ所を何度も撮った絵から、いつ始まり、どれだけの速さで変わったかを調べます。', ways: [
-    {what: 'past', name: '流れを調べる', files: [['series', '古い順に並べた絵（最後が今）', true]], set: ['when', 'field'], more: ['spacing', 'limits']}]},
-  {id: 'track', name: '構造追跡', about: '物に番号を付け、動き・太り・回りを差し引いて、その物の上で何が変わったかを追います。', ways: [
-    {what: 'tree', name: '二枚で追う', files: [['ref', '前の絵'], ['test', '今の絵']], set: ['field'], more: ['spacing', 'points', 'straighten']},
-    {what: 'follow', name: '何枚も追う', files: [['series', '古い順に並べた絵（最後が今）', true]], set: [], more: ['spacing']}]}];
-/* 訳の表に載せるための並び：上の文は、出す時に t() を通す */
-let tab = TABS[0], way = tab.ways[0], files = {}, opt = {}, STATE = {books: [], fields: {}}, job = null;
-const say = text => t(text);
+  {name: '画像比較', ways: [
+    {what: 'compare', name: '前の画像と', files: PAIR, set: ['solid', 'field'], more: ['spacing', 'points', 'names', 'limits']},
+    {what: 'book', name: '良品と', left: '良品データと比べます', files: [['test', '検査する画像']], set: ['book', 'field'], more: ['spacing', 'names', 'limits']},
+    {what: 'alone', name: '1枚だけ', files: [['test', '検査する画像']], set: ['by', 'field'], more: ['spacing', 'names', 'limits']},
+    {what: 'mirror', name: '左右を', left: '左右を返した画像と比べます', files: [['test', '左右がそろった物の画像']], set: ['field'], more: ['spacing', 'names', 'limits']},
+    {what: 'colour', name: '色の違い', files: [['test', '色の写真']], set: [], more: ['spacing']},
+    {what: 'look', name: 'まとめて', files: [['ref', '前の画像（無くてもよい）', false, true], ['test', '検査する画像']], set: ['maybebook', 'field'], more: ['spacing']}]},
+  {name: '精密測定', ways: [
+    {what: 'gap', name: '間隔', files: [['ref', '測る画像'], ['test', '今の画像（無くてもよい）', false, true]], set: ['lines', 'spacing'], more: ['field', 'points', 'straighten']},
+    {what: 'things', name: '物の大きさ', files: [['test', '測る画像']], set: ['solid', 'spacing'], more: []},
+    {what: 'motion', name: '動いた量', files: PAIR, set: ['spacing'], more: ['field', 'points', 'straighten']}]},
+  {name: '正常範囲の登録', ways: [{what: 'normal', files: [['goods', '良品の画像（5 枚以上がおすすめ）', true]], set: ['name'], more: ['thing', 'shrink', 'people', 'spacing'], steps: true}]},
+  {name: '経年変化', ways: [{what: 'past', files: MANY, set: ['when', 'field'], more: ['spacing', 'names', 'limits'], steps: true}]},
+  {name: '構造追跡', ways: [
+    {what: 'tree', name: '二枚で', files: PAIR, set: ['field'], more: ['spacing', 'points', 'straighten']},
+    {what: 'follow', name: '何枚も', files: MANY, set: [], more: ['spacing']}]}];
+const TITLE = w => { const q = TABS.find(b => b.ways.some(v => v.what === w)), v = q?.ways.find(x => x.what === w); return q ? t(q.name) + (v.name ? '・' + t(v.name) : '') : w; };
+let tab = TABS[0], way = tab.ways[0], opt = {}, STATE = {books: [], fields: {}}, job = null, screen = 'set', want = false, wrong = '', open = false, looked = 0;
+const files = {};                                        // 役目 → 画像。入口を替えても消さない
+const got = role => files[role] || [], single = way => way.files.length === 1 && !way.files[0][2];
+const fit = () => way.files.filter(([role, , , free]) => !free && !got(role).length);
 
+/* 画像を入れる */
+async function load(f) {
+  const {no} = await (await api('file?name=' + encodeURIComponent(f.name), f, true)).json();
+  return look({no, name: f.name, when: '', page: 1});
+}
+async function look(f) {                                 // 見るための画像と、大きさ・枚数
+  const r = await api('show/' + encodeURIComponent(f.no + (f.pages > 1 ? '#' + f.page : ''))), size = JSON.parse(r.headers.get('X-Size'));
+  if (f.url) URL.revokeObjectURL(f.url);
+  return Object.assign(f, size, {url: URL.createObjectURL(await r.blob())});
+}
 async function take(role, many, list) {
-  $('wrong').textContent = '';
-  const pics = [...list]; if (!pics.length) return;
-  if (!many) files[role] = [];
-  for (const f of many ? pics.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true})) : pics.slice(0, 1)) {
-    try {
-      const {no} = await (await api('file?name=' + encodeURIComponent(f.name), f, true)).json();
-      const r = await api('show/' + no), size = JSON.parse(r.headers.get('X-Size')), url = URL.createObjectURL(await r.blob());
-      (files[role] ||= []).push({no, name: f.name, url, ...size, when: ''});
-      if (size.spacing && !opt.spacing) opt.spacing = +size.spacing.toPrecision(6);
-    } catch (e) { $('wrong').textContent = f.name + '：' + e.message; }
+  wrong = ''; want = false;
+  const pics = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true})), roles = many ? pics.map(() => role) : pics.length > 1 ? way.files.map(f => f[0]) : [role];      // 二枚まとめて入れた時は、名前の順に、前・今
+  if (!many && pics.length > 2 && ['compare', 'things'].includes(way.what) && pics.every(piece)) return heap(role, pics);
+  for (const [n, f] of pics.entries()) {
+    if (!roles[n]) { wrong = t('ここに入れられるのは {0} 枚までです', roles.length); break; }
+    try { const p = await load(f); many ? (files[role] ||= []).push(p) : files[roles[n]] = [p]; } catch (e) { wrong = `${f.name}：${e.message.replace(f.name + '：', '')}`; }
   }
-  delete opt.points; delete opt.lines; draw();
+  changed();
 }
-function drop(role, name, many, free) {
-  const got = files[role] || [], input = el('input', {type: 'file', multiple: !!many});
-  const box = el('label', {className: 'drop' + (got.length ? ' full' : '')}, el('b', {textContent: say(name)}), input);
-  input.onchange = () => take(role, many, input.files);
-  box.ondragover = e => { e.preventDefault(); box.classList.add('over'); };
-  box.ondragleave = () => box.classList.remove('over');
-  box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); take(role, many, e.dataTransfer.files); };
-  if (!many && got[0]) box.append(el('img', {src: got[0].url, alt: ''}), el('small', {textContent: `${got[0].name}　${got[0].width}×${got[0].height}`}));
-  else if (!got.length) box.append(el('small', {textContent: many ? t('ここに絵を何枚か置くか、押して選ぶ') : t('ここに絵を置くか、押して選ぶ')}));
-  if (free && got[0]) box.append(el('button', {type: 'button', textContent: t('外す'), onclick: e => { e.preventDefault(); delete files[role]; draw(); }}));
-  if (many && got.length) {
-    box.append(el('small', {textContent: t('{0} 枚　押すと足せます', got.length)}));
-    const ul = el('ul', {className: 'many'});
-    got.forEach((f, k) => {
-      const move = d => e => { e.preventDefault(); const [q] = got.splice(k, 1); got.splice(k + d, 0, q); draw(); };
-      ul.append(el('li', {onclick: e => e.preventDefault()}, el('img', {src: f.url, alt: ''}), el('span', {textContent: f.name}),
-        way.set.includes('when') ? el('input', {type: 'date', value: f.when, ariaLabel: t('撮った日'), onclick: e => { e.stopPropagation(); }, onchange: e => f.when = e.target.value}) : null,
-        el('button', {type: 'button', textContent: '↑', disabled: !k, ariaLabel: t('前へ'), onclick: move(-1)}), el('button', {type: 'button', textContent: '↓', disabled: k === got.length - 1, ariaLabel: t('後ろへ'), onclick: move(1)}),
-        el('button', {type: 'button', textContent: '×', ariaLabel: t('外す'), onclick: e => { e.preventDefault(); got.splice(k, 1); draw(); }})));
-    });
-    box.append(ul);
-  }
-  return box;
+const piece = f => /\.(dcm|dicom|ima)$/i.test(f.name) || !f.name.includes('.');      // 一枚ずつに分かれた断面
+async function heap(role, pics) {                        // 何枚もの断面を、一つの立体にする
+  try {
+    const nos = []; for (const f of pics) { nos.push((await (await api('file?name=' + encodeURIComponent(f.name), f, true)).json()).no); $('need').textContent = `${nos.length} / ${pics.length}`; }
+    files[role] = [await look({no: (await (await api('stack', {nos})).json()).no, name: `${pics[0].name} … ${pics.length}`, when: '', page: Math.ceil(pics.length / 2), pages: pics.length})];
+  } catch (e) { wrong = e.message; }
+  changed();
 }
-const SETS = {
-  field: () => { const s = el('select', {onchange: () => { opt.field = s.value; note.textContent = say(ABOUT[s.value] || ''); }}, ...Object.keys(STATE.fields).map(k => el('option', {value: k, textContent: say(FIELDS[k] || k)}))), note = el('small');
-    s.value = opt.field ||= 'general'; note.textContent = say(ABOUT[s.value] || ''); return [t('分野の決まり'), el('div', {}, s, el('br'), note)]; },
-  book: () => { if (!STATE.books.length) return [t('良品の台帳'), el('small', {textContent: t('まだありません。「正常範囲の登録」で作ってください')})]; const s = el('select', {onchange: () => opt.book = s.value}, ...STATE.books.map(b => el('option', {value: b, textContent: b}))); if (!STATE.books.includes(opt.book)) opt.book = STATE.books[0]; s.value = opt.book; return [t('良品の台帳'), s]; },
-  spacing: () => [t('画素の間隔（mm）'), el('div', {}, num('spacing', {step: 'any', min: 0}), ' ', el('small', {textContent: t('入れると mm で答えます。分からなければ空のまま（px で答えます）')}))],
-  name: () => [t('台帳の名前'), el('input', {type: 'text', value: opt.name || '', maxLength: 80, oninput: e => opt.name = e.target.value})],
-  replace: () => [t('同じ名前がある時'), check('replace', '置き換える')],
-  shrink: () => [t('近くで見る'), el('label', {}, el('input', {type: 'checkbox', checked: !!opt.shrink, onchange: e => opt.shrink = e.target.checked ? .4 : null}), ' ', t('0.4 倍に縮めて比べ、見つけた所だけ元の大きさで見直す（大きな色の写真に）'))],
-  people: () => [t('別の人たち'), check('people', '形が一つずつ違う物（人の体など）を登録する。8 枚以上がおすすめ')],
-  straighten: () => [t('斜めの直し'), check('straighten', '撮った向きの違いを先に直す。物が一方向に伸びた変化も一緒に消える事がある')],
-  when: () => [t('撮った日'), el('small', {textContent: t('絵の横に入れると、日ごとの速さも出ます（全部入れるか、全部空のまま）')})],
-  points: () => { const b = (text, mode) => el('button', {type: 'button', textContent: t(text), disabled: !(files.ref?.[0] && files.test?.[0]), onclick: () => pick(mode)}); return [t('手で合わせる'), el('div', {}, b('四つの点で合わせる', 'points'), ' ', b('回して合わせる', 'turn'), ' ', opt.points ? el('button', {type: 'button', textContent: t('自動に戻す'), onclick: () => { delete opt.points; draw(); }}) : null, el('br'), el('small', {textContent: opt.points ? t('手で決めた位置を使います') : t('自動で重ならなかった時だけ使います')}))]; },
-  lines: () => [t('測る場所'), el('div', {}, el('button', {type: 'button', textContent: t('絵の上に線を引く'), disabled: !files.ref?.[0], onclick: () => pick('lines')}), ' ', el('small', {textContent: opt.lines?.length ? t('{0} 本', opt.lines.length) : t('引かなければ、となり合う物の間を全部測ります')}))],
-  limits: () => { const mm = !!opt.spacing, box = el('div'); opt.limits ||= {}; for (const [k, name] of [['length', '長さ'], ['width', '幅'], ['area', '広さ']]) { const key = k + (mm ? k === 'area' ? '_mm2' : '_mm' : ''), unit = k === 'area' ? mm ? 'mm²' : 'px²' : mm ? 'mm' : 'px';
-      box.append(el('label', {}, say(name) + ' ', el('input', {type: 'number', step: 'any', min: 0, value: opt.limits[key] ?? '', oninput: e => opt.limits[key] = e.target.value}), ` ${unit}　`)); }
-    box.append(el('br'), el('small', {textContent: t('自分で決めた上限を入れると、超えた所・人が見る所を分けます。解析の中身は変わりません')})); return [t('基準（上限）'), box]; }};
-const FIELDS = {general: 'ふつう', watch: '見落としが困る時', xray: '透かした絵（X 線など）', cel: '平らな色の絵（図面・印刷物）', values: '値に意味がある絵（CT・温度など）'};
-const ABOUT = {general: 'どの分野でも使える出発点', watch: '言い切れない弱い差も、候補として多めに色を付ける', xray: '溶接・鋳物・胸や手足など。線の量の違いを合わせてから比べる', cel: '人が見て分かる差だけを数える', values: '全体の値の違いも変化とみて、明るさを合わせない'};
+function changed() { delete opt.points; delete opt.lines; delete opt.solid; if (opt.spacing) { delete opt.spacing; opt.again = true; } looked = 0; draw(); }
+const first = () => way.files.find(f => f[2]) || way.files.find(f => !got(f[0]).length) || way.files.at(-1);
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); if (screen === 'set' && !$('pick').open && !$('box').open && e.dataTransfer.files.length) { const f = first(); take(f[0], f[2], e.dataTransfer.files); } });
+
+function frame(k, f) {                                   // 左右の枠
+  const box = $('frame' + k), cap = $('cap' + k).children;
+  box.className = 'frame'; box.onclick = box.ondragover = box.ondragleave = box.ondrop = null; box.replaceChildren(); cap[0].textContent = cap[1].textContent = '';
+  if (!f || typeof f === 'string') { cap[0].textContent = k ? t('検出結果') : ''; box.classList.add('still'); box.textContent = f ? t(f) : ''; return; }
+  const [role, name, many, free] = f, input = el('input', {type: 'file', multiple: true, ariaLabel: t(name)}), have = got(role);
+  cap[0].textContent = t(name); input.onchange = () => take(role, many, input.files);
+  box.ondragover = e => { e.preventDefault(); box.classList.add('over'); }; box.ondragleave = () => box.classList.remove('over');
+  box.ondrop = e => { e.preventDefault(); e.stopPropagation(); take(role, many, e.dataTransfer.files); };
+  if (many && have.length) { cap[1].textContent = t('{0} 枚', have.length); box.classList.add('many'); box.append(rows(role, have, input)); return; }
+  if (!have.length) { box.classList.add('empty'); if (want && !free) box.classList.add('want'); box.append(el('button', {type: 'button', textContent: many ? t('ここに画像を何枚か置くか、押して選ぶ') : t('ここに画像を置くか、押して選ぶ')}), input); box.onclick = e => { if (e.target !== input) input.click(); }; return; }
+  const q = have[0];
+  cap[1].textContent = `${q.name}　${q.width}×${q.height}`;
+  box.append(el('img', {src: q.url, alt: q.name, title: t('押すと選び直せます'), onclick: () => input.click()}), input, button('外す', () => { delete files[role]; changed(); }, 'x'));
+  if (q.pages > 1) box.append(el('label', {className: 'no'}, el('input', {type: 'number', min: 1, max: q.pages, value: q.page, onchange: async e => { q.page = Math.max(1, Math.min(q.pages, Math.round(+e.target.value) || 1)); try { await look(q); } catch (x) { wrong = x.message; } changed(); }}), ` / ${q.pages}`));
+}
+function rows(role, have, input) {                       // 何枚も入れた時の一覧
+  const ul = el('ul');
+  have.forEach((f, k) => {
+    const move = d => e => { e.stopPropagation(); have.splice(k, 1); have.splice(k + d, 0, f); looked = k + d; draw(); };
+    const li = el('li', {onclick: () => { looked = k; draw(); }}, el('span', {textContent: k + 1}), el('img', {src: f.url, alt: ''}), el('span', {textContent: f.name, className: 'name', title: f.name}),
+      way.set.includes('when') ? el('input', {type: 'date', value: f.when, ariaLabel: t('撮った日'), onclick: e => e.stopPropagation(), onchange: e => { f.when = e.target.value; draw(); }}) : el('span'),
+      el('button', {type: 'button', textContent: '↑', disabled: !k, ariaLabel: t('前へ'), onclick: move(-1)}), el('button', {type: 'button', textContent: '↓', disabled: k === have.length - 1, ariaLabel: t('後ろへ'), onclick: move(1)}),
+      el('button', {type: 'button', textContent: '×', ariaLabel: t('外す'), onclick: e => { e.stopPropagation(); have.splice(k, 1); changed(); }}));
+    li.setAttribute('aria-current', k === looked); ul.append(li);
+  });
+  return el('div', {}, ul, el('button', {type: 'button', className: 'add', textContent: t('＋ 画像を足す'), onclick: () => input.click()}), input);
+}
+function stage() {
+  $('stage').classList.toggle('lock', screen !== 'set');
+  const F = way.files, many = F.find(f => f[2]);
+  $('swap').hidden = !(F.length === 2 && got('ref').length && got('test').length) || screen !== 'set';
+  if (many) { frame(0, many); const q = got(many[0])[looked]; frame(1, ''); $('cap1').children[0].textContent = q ? t('{0} 枚目', looked + 1) : ''; $('cap1').children[1].textContent = q ? `${q.name}　${q.width}×${q.height}` : ''; if (q) { $('frame1').className = 'frame'; $('frame1').append(el('img', {src: q.url, alt: q.name})); } }
+  else if (single(way)) way.left ? (frame(0, way.left), frame(1, F[0])) : (frame(0, F[0]), frame(1, ''));
+  else { frame(0, F[0]); frame(1, F[1]); }
+}
+/* 設定 */
+const FIELDS = {general: '標準', watch: '見落とし防止', xray: 'X線・透過画像', cel: '図面・イラスト', values: 'CT・温度などの数値画像'};
+const pick1 = (key, all, go) => { const s = el('select', {onchange: () => { opt[key] = s.value; go?.(); }}, Object.entries(all).map(([v, name]) => el('option', {value: v, textContent: name}))); s.value = opt[key] ?? ''; return s; };
 const num = (key, more) => el('input', {type: 'number', value: opt[key] ?? '', ...more, onchange: e => { opt[key] = e.target.value; draw(); }});
-const check = (key, text) => el('label', {}, el('input', {type: 'checkbox', checked: !!opt[key], onchange: e => opt[key] = e.target.checked}), ' ', say(text));
-
+const check = (key, text) => el('label', {}, el('input', {type: 'checkbox', checked: !!opt[key], onchange: e => opt[key] = e.target.checked}), t(text));
+const all = () => way.files.flatMap(f => got(f[0]));
+const thick = () => ['compare', 'things'].includes(way.what) && !fit().length && all().every(f => f.pages > 1), deep = () => thick() && opt.solid;
+const SETS = {
+  field: () => { opt.field ||= 'general'; return [t('画像の種類'), pick1('field', Object.fromEntries(Object.keys(FIELDS).filter(k => k in STATE.fields).map(k => [k, t(FIELDS[k])])))]; },
+  solid: () => {                                         // 何枚も入ったファイル：全部を立体として比べるか、一枚だけか
+    if (!thick()) return null; opt.solid ??= all().every(f => f.stack || f.pages >= 8);
+    return [t('入っている断面'), el('div', {className: 'seg'}, [[t('全部（立体）'), true], [t('1枚だけ'), false]].map(([name, v]) => { const b = el('button', {type: 'button', textContent: name, onclick: () => { opt.solid = v; draw(); }}); b.disabled = !v && all().some(f => f.stack); b.setAttribute('aria-pressed', opt.solid === v); return b; }))];
+  },
+  by: () => { opt.by ??= ''; return [t('写っている物'), pick1('by', {'': t('自動で選ぶ'), peers: t('同じ形の物が並んでいる'), plain: t('一つのなめらかな面')})]; },
+  book: () => { if (!STATE.books.length) return [t('良品データ'), button('まだありません。良品を登録する', () => go(TABS[2]), 'edge')]; if (!STATE.books.includes(opt.book)) opt.book = STATE.books[0]; return [t('良品データ'), pick1('book', Object.fromEntries(STATE.books.map(b => [b, b])))]; },
+  maybebook: () => { if (!STATE.books.includes(opt.book)) opt.book = ''; return STATE.books.length ? [t('良品データ（無くてもよい）'), pick1('book', {'': t('使わない'), ...Object.fromEntries(STATE.books.map(b => [b, b]))})] : null; },
+  spacing: () => {
+    const said = [...new Set(all().map(f => f.spacing && +f.spacing.toPrecision(5)))], known = said.length === 1 && said[0], hand = opt.hand ?? !!opt.spacing;
+    const seg = el('div', {className: 'seg'}, [[known ? t('画像から：{0} mm', known) : t('未設定（px）'), false], [t('手入力'), true]].map(([name, v]) => { const b = el('button', {type: 'button', textContent: name, onclick: () => { opt.hand = v; if (!v) { delete opt.spacing; delete opt.again; } draw(); }}); b.setAttribute('aria-pressed', hand === v); return b; }));
+    return [t('1画素の大きさ'), el('div', {className: 'stack'}, seg, hand ? el('div', {className: 'pair'}, num('spacing', {step: 'any', min: 0, ariaLabel: t('1画素の大きさ')}), 'mm') : null, opt.again && hand ? el('span', {className: 'need', textContent: t('画像が変わりました。もう一度入れてください')}) : null)]; },
+  name: () => [t('登録名'), el('input', {type: 'text', value: opt.name || '', maxLength: 80, oninput: e => { opt.name = e.target.value; ready(); }}), (() => { const b = check('replace', '同じ名前の物を置き換える'); b.id = 'over'; return b; })()],
+  shrink: () => [t('大きな色の写真'), el('label', {}, el('input', {type: 'checkbox', checked: !!opt.shrink, onchange: e => opt.shrink = e.target.checked ? .4 : null}), t('縮めて比べ、見つけた所だけ細かく見る'))],
+  thing: () => [t('台や布の上の物'), check('thing', '物の上だけを見る')],
+  people: () => [t('形が一つずつ違う物'), check('people', '人の体など（8 枚以上がおすすめ）')],
+  straighten: () => [t('斜めの直し'), check('straighten', '撮った向きの違いを先に直す')],
+  when: () => { const n = got('series').filter(f => f.when).length; return [t('撮った日（無くてもよい）'), el('span', {className: n && n < got('series').length ? 'need' : 'note', textContent: n && n < got('series').length ? t('全部の画像に入れてください（{0} / {1}）', n, got('series').length) : t('左の一覧に入れると、日ごとの速さも出ます')})]; },
+  points: () => { const can = got('ref')[0] && got('test')[0], b = (text, mode) => { const q = button(text, () => pick(mode), 'edge'); q.disabled = !can; return q; }; return [t('位置合わせ'), el('div', {className: 'stack'}, el('div', {className: 'seg'}, (() => { const a = button('自動', () => { delete opt.points; draw(); }), p = button('4点', () => pick('points')), r = button('回転', () => pick('turn')); p.disabled = r.disabled = !can; a.setAttribute('aria-pressed', !opt.points); p.setAttribute('aria-pressed', opt.points && opt.by4 === 'points'); r.setAttribute('aria-pressed', opt.points && opt.by4 === 'turn'); return [a, p, r]; })()))]; },
+  lines: () => { const b = button('画像の上に線を引く', () => pick('lines'), 'edge'); b.disabled = !got('ref')[0]; return [t('測る場所'), b, el('span', {className: 'note', textContent: opt.lines?.length ? t('{0} 本', opt.lines.length) : t('引かなければ、となり合う物の間を全部')})]; },
+  names: () => { const input = el('input', {type: 'file', accept: '.csv', hidden: true, onchange: async () => { try { const f = input.files[0]; opt.names = {no: (await (await api('file?name=' + encodeURIComponent(f.name), f, true)).json()).no, name: f.name}; } catch (e) { wrong = e.message; } draw(); }}); return [t('部品の名前の表（CSV）'), el('div', {className: 'pair'}, el('button', {type: 'button', className: 'edge', style: 'flex:1', textContent: opt.names?.name || t('選ぶ'), onclick: () => input.click()}), opt.names ? button('外す', () => { delete opt.names; draw(); }, 'edge') : null, input)]; },
+  limits: () => { const mm = !!(opt.spacing || all().some(f => f.spacing)), box = el('div', {className: 'stack'}); opt.limits ||= {}; for (const [k, name] of [['length', '長さ'], ['width', '幅'], ['area', '広さ']]) { const key = k + (mm ? k === 'area' ? '_mm2' : '_mm' : ''), unit = k === 'area' ? mm ? 'mm²' : 'px²' : mm ? 'mm' : 'px'; box.append(el('label', {className: 'pair'}, el('span', {textContent: t(name), style: 'width:56px'}), el('input', {type: 'number', step: 'any', min: 0, value: opt.limits[key] ?? '', oninput: e => opt.limits[key] = e.target.value}), unit)); } return [t('自分の基準（上限）'), box]; }};
+function go(q, w = q.ways[0]) {                          // 入口・調べ方を替える。入れた画像は残し、役目が違えば移す
+  const had = way, held = all(); tab = q; way = w; wrong = ''; want = false; looked = 0; delete opt.points; delete opt.lines;
+  const many = way.files.find(f => f[2]);
+  if (many && !got(many[0]).length && held.length > (many[0] === 'goods' ? 2 : 1)) files[many[0]] = [...held];
+  else if (way.files.length === 1 && !many && !got('test').length && got('ref').length) files.test = [...got('ref')];
+  else if (way.what === 'gap' && !got('ref').length && got('test').length) { files.ref = files.test; delete files.test; }
+  screen = 'set'; draw();
+}
+const lacks = () => fit().length ? t('足りない画像：{0}', fit().map(f => t(f[1])).join('・')) : all().some(f => f.stack) && !deep() ? t('断面を重ねた物は「前の画像と」か「物の大きさ」で調べます') : way.what === 'book' && !STATE.books.length ? t('良品データがありません') : way.what === 'normal' && got('goods').length < 2 ? t('良品の画像が 2 枚以上要ります') : way.what === 'normal' && !opt.name?.trim() ? t('登録名を入れてください') : MANY === way.files && got('series').length < 2 ? t('画像が 2 枚以上要ります') : '';
+function ready() { const n = $('need'); if (!n) return; if ($('over')) $('over').hidden = !STATE.books.includes(opt.name?.trim()); const some = !wrong && !lacks() && !deep() && Math.max(...all().map(f => f.pages || 1)); n.textContent = wrong || lacks() || (some > 1 ? t('{0} 枚のうち、1 枚だけを調べます', some) : ''); n.className = wrong ? 'need bad' : want || some > 1 ? 'need' : 'note'; $('run').disabled = !!lacks(); }
+const top0 = () => { const s = el('select', {ariaLabel: 'Language', style: 'width:auto;padding:1px 4px;font-size:13px', onchange: () => { LANG = s.value; localStorage.setItem('zreso_lang', LANG); word(); draw(); }}, el('option', {value: 'ja', textContent: '\u65e5\u672c\u8a9e'}), el('option', {value: 'en', textContent: 'English'})); s.value = LANG; return el('div', {className: 'ends quiet'}, el('h1', {textContent: 'Z-Resocorevec', style: 'color:var(--ink)'}), s, button('？ ヘルプ', help)); };
 function draw() {
-  document.documentElement.lang = LANG; $('lang').value = LANG;
-  $('tabs').replaceChildren(...TABS.map(q => el('button', {textContent: say(q.name), ariaCurrent: q === tab, onclick: () => { tab = q; way = q.ways[0]; files = {}; opt = {}; $('wrong').textContent = ''; draw(); }})));
-  $('title').textContent = say(tab.name); $('about').textContent = say(tab.about);
-  $('ways').hidden = tab.ways.length < 2;
-  $('ways').replaceChildren(...tab.ways.map(q => el('button', {textContent: say(q.name), ariaPressed: q === way, onclick: () => { way = q; delete opt.points; delete opt.lines; $('wrong').textContent = ''; draw(); }})));
-  $('drops').replaceChildren(...way.files.map(f => drop(...f)));
-  const rows = keys => keys.flatMap(k => { const [name, put] = SETS[k](); return [el('span', {textContent: name}), put]; });
-  $('set').replaceChildren(...rows(way.set)); $('set2').replaceChildren(...rows(way.more)); $('more').hidden = !way.more.length;
-  $('run').textContent = way.what === 'normal' ? t('登録する') : t('調べる');
-  $('run').disabled = !!job || way.files.some(([role, , , free]) => !free && !files[role]?.length) || way.what === 'book' && !STATE.books.length;
-  $('stop').hidden = !job;
+  document.documentElement.lang = LANG; $('pics').hidden = true; stage();
+  if (screen !== 'set') return;
+  let step = 0;
+  const line = got => got && el('div', {className: 'row'}, el('span', {textContent: got[0]}), got.slice(1)), num1 = text => way.steps ? `${++step}　${text}` : text;
+  const body = [top0(), el('div', {className: 'row'}, (() => { const s = el('select', {ariaLabel: t('調べる事'), onchange: () => go(TABS[s.value])}, TABS.map((q, n) => el('option', {value: n, textContent: t(q.name)}))); s.value = TABS.indexOf(tab); return s; })())];
+  if (tab.ways.length > 1) body.push(el('div', {className: 'ways', style: tab.ways.length > 2 ? 'grid-template-columns:1fr 1fr 1fr' : ''}, tab.ways.map(w => { const b = button(w.name, () => go(tab, w)); b.setAttribute('aria-pressed', w === way); return b; })));
+  if (way.steps) body.push(el('div', {className: 'row'}, el('span', {textContent: num1(t(way.files[0][1]))}), el('span', {className: 'note', textContent: t('{0} 枚', got(way.files[0][0]).length)})));
+  body.push(...way.set.map(k => { const q = SETS[k](); return line(q && [k === 'field' ? q[0] : num1(q[0]), ...q.slice(1)]); }));
+  if (way.more.length) { const d = el('details', {open}, el('summary', {textContent: t('くわしい設定')}), el('div', {className: 'rows'}, way.more.map(k => line(SETS[k]())))); d.ontoggle = () => { open = d.open; }; body.push(d); }
+  const go1 = el('button', {type: 'button', id: 'run', textContent: way.what === 'normal' ? t('登録する') : t('解析する'), onclick: run});
+  body.push(go1, el('p', {className: 'need', id: 'need', role: 'alert'}));
+  body.push(el('div', {className: 'foot'}, button('これまでの結果', past), button('見本で試す', sample), button('終わる', quit)));
+  const at = $('panel').scrollTop; $('panel').replaceChildren(...body.filter(Boolean)); $('panel').scrollTop = at; ready();
 }
+const panel = (...kids) => { $('panel').replaceChildren(...kids.flat().filter(Boolean)); $('panel').scrollTop = 0; };
+/* 解析 */
 async function run() {
-  $('wrong').textContent = '';
-  if (way.what === 'normal' && !opt.name?.trim()) return $('wrong').textContent = t('台帳の名前を入れてください');
+  wrong = ''; if (lacks()) { want = true; return draw(); }
   const put = {what: way.what, lang: LANG, files: {}, options: {}, limits: {}}, use = [...way.set, ...way.more];
-  for (const [role] of way.files) put.files[role] = (files[role] || []).map(f => f.no);
-  for (const k of ['field', 'book', 'spacing', 'name', 'replace', 'shrink', 'people', 'straighten', 'points', 'lines']) if (use.includes(k) && opt[k] != null && opt[k] !== '') put.options[k] = opt[k];
-  if (use.includes('when')) put.options.when = files.series.map(f => f.when);
-  if (use.includes('limits')) for (const [k, v] of Object.entries(opt.limits || {})) if (/_mm/.test(k) === !!opt.spacing) put.limits[k] = v;
-  try { job = (await (await api('run', put)).json()).no; } catch (e) { return $('wrong').textContent = e.message; }
-  $('out').hidden = false; $('bar').hidden = false; $('head').textContent = t('調べています'); $('body').replaceChildren(el('p', {className: 'note', textContent: t('大きな絵や枚数の多い時は、数分かかる事があります。')})); draw(); $('out').scrollIntoView({behavior: 'smooth', block: 'nearest'});
-  const mine = job, began = Date.now(); let got;
+  for (const [role] of way.files) put.files[role] = got(role).map(f => f.no + (f.pages > 1 && !deep() ? '#' + f.page : ''));
+  if (deep()) put.options.solid = true;
+  if (use.includes('maybebook')) use.push('book');
+  for (const k of ['field', 'by', 'book', 'spacing', 'name', 'replace', 'shrink', 'thing', 'people', 'straighten', 'points', 'lines']) if ((use.includes(k) || k === 'replace' && use.includes('name')) && opt[k] != null && opt[k] !== '') put.options[k] = opt[k];
+  if (use.includes('names') && opt.names) put.options.names = opt.names.no;
+  if (use.includes('when')) put.options.when = got('series').map(f => f.when);
+  if (use.includes('limits')) { const mm = !!(opt.spacing || all().some(f => f.spacing)); for (const [k, v] of Object.entries(opt.limits || {})) if (/_mm/.test(k) === mm) put.limits[k] = v; }
+  try { job = (await (await api('run', put)).json()).no; } catch (e) { wrong = e.message; await state().catch(() => {}); return ready(); }
+  screen = 'run'; stage();
+  const mine = job, began = Date.now(), secs = el('span'), stop = button('中止', () => { stop.disabled = true; api('stop', {no: mine}).catch(() => {}); }, 'edge'); let q;
+  panel(top0().firstChild, el('h2', {textContent: way.what === 'normal' ? t('登録しています') : t('解析中')}), el('p', {className: 'note', textContent: all().map(f => f.name).slice(0, 4).join(' → ') + (all().length > 4 ? ' …' : '')}), el('div', {className: 'bar'}, el('i')), el('div', {className: 'ends'}, secs, stop), el('p', {className: 'note', textContent: t('大きな画像や枚数の多い時は、数分かかる事があります。')}));
+  const tick = () => { secs.textContent = t('{0} 秒', Math.round((Date.now() - began) / 1000)); }; tick(); const clock = setInterval(tick, 500);
   do {
-    await new Promise(r => setTimeout(r, 700));
-    try { got = await (await api('job/' + mine)).json(); } catch (e) { got = {state: 'failed', said: e.message, files: []}; }
-    $('head').textContent = t('調べています　{0} 秒', Math.round((Date.now() - began) / 1000));
-  } while (got.state === 'run' || got.state === 'wait');
-  job = null; $('bar').hidden = true; await state(); draw(); show(got);
+    await new Promise(r => setTimeout(r, 400));
+    try { q = await (await api('job/' + mine)).json(); } catch (e) { q = {state: 'failed', code: 3, said: e.message, files: []}; }
+  } while (q.state === 'run' || q.state === 'wait');
+  clearInterval(clock); job = null; await state().catch(() => {});
+  if (q.state === 'stopped') { screen = 'set'; wrong = t('中止しました'); return draw(); }
+  q.state === 'done' ? show(q) : failed(q);
 }
-function show(got) {
-  $('head').textContent = {done: t('結果'), failed: t('調べられませんでした'), stopped: t('止めました')}[got.state];
-  const at = n => `/answers/${encodeURIComponent(got.at)}/${encodeURIComponent(n)}`, page = got.files.find(n => n.endsWith('.html')), body = [];
-  if (got.judged) body.push(el('h3', {textContent: t('基準を当てた結果')}), el('pre', {textContent: got.judged}));
-  if (page) body.push(el('div', {className: 'act'}, el('a', {href: at(page), target: '_blank', rel: 'noopener'}, el('button', {textContent: t('大きく開く')}))), el('iframe', {src: at(page), title: t('結果')}));
-  body.push(el('pre', {textContent: got.said || ''}));
-  const pics = got.files.filter(n => n.endsWith('.png'));
-  if (pics.length) body.push(el('div', {className: 'pics'}, ...pics.map(n => el('a', {href: at(n), target: '_blank', rel: 'noopener'}, el('img', {src: at(n), alt: n, loading: 'lazy'}), n))));
-  if (got.folder) body.push(el('div', {className: 'act'}, el('button', {textContent: t('保存した場所を開く'), onclick: () => api('open', {no: got.no})}), el('small', {className: 'note', textContent: got.folder})));
-  $('body').replaceChildren(...body);
+const home = () => { shut(); screen = 'set'; draw(); };
+const back = () => el('div', {className: 'ends quiet'}, button('← 設定に戻る', home), button('？ ヘルプ', help));
+const lines = text => (text || '').split('\n').filter(l => l.trim());
+function failed(q) {                                     // 比べられない（2）と、思いがけない失敗（3）は分けて言う
+  screen = 'out';
+  const can = q.code === 2, two = way.more.includes('points') && got('ref')[0] && got('test')[0], said = lines(q.said).filter(l => !/^(位置|Position)[：:]/.test(l)).map(l => l.replace(/^(できません|答え|Cannot do this|Not possible|Answer|Result)[：:]\s*/, ''));
+  panel(back(), el('h2', {textContent: can ? t('比べられませんでした') : t('途中で失敗しました')}), can ? said.slice(0, 6).map(l => el('p', {textContent: l, style: 'margin:2px 0'})) : el('p', {textContent: t('結果は出ていません。入れた画像と設定は残っています。')}),
+    el('div', {className: 'stack'}, can && two ? button('位置を合わせる', () => { home(); open = true; draw(); pick('turn'); }, 'edge') : null, button(can ? '画像を選び直す' : '設定に戻る', () => { home(); want = true; draw(); }, 'edge')),
+    can ? null : el('details', {}, el('summary', {textContent: t('くわしく')}), el('p', {className: 'note', textContent: said.join('\n'), style: 'white-space:pre-wrap;overflow-wrap:anywhere'})));
 }
+const at = (q, n) => `/answers/${encodeURIComponent(q.at)}/${encodeURIComponent(n)}`;
+const shut = () => { $('seen')?.remove(); delete window.zresoHost; };
+function show(q) {
+  screen = 'out'; shut();
+  const page = q.files.find(n => n.endsWith('.html')), pics = q.files.filter(n => n.endsWith('.png'));
+  if (page) {                                            // 結果の画面を、同じ場所に重ねる。画像の位置と大きさは変わらない
+    let send = Promise.resolve();
+    window.zresoHost = {judged: q.judged, back: home, open: () => api('open', {at: q.at}).catch(e => alert(e.message)), load: async () => (await (await api('marks/' + q.at)).json()).marks,
+      save: (marks, left) => { send = send.then(() => api('marks/' + q.at, {marks, left})).catch(e => alert(e.message)); }, ready: () => { f.style.visibility = 'visible'; f.contentWindow.focus(); }};
+    const f = el('iframe', {id: 'seen', src: at(q, page) + '#' + LANG, title: t('結果')}); f.style.visibility = 'hidden'; document.body.append(f);
+    return;
+  }
+  if (q.what === 'normal') {
+    const name = opt.name.trim(); opt.replace = false;
+    return panel(back(), el('h2', {textContent: t('良品データを登録しました')}), el('p', {textContent: name, style: 'margin:0'}), lines(q.said).slice(1).map(l => el('p', {className: 'note', textContent: l})), el('button', {type: 'button', id: 'run', textContent: t('この良品データで検査する'), onclick: () => { opt.book = name; delete files.test; go(TABS[0], TABS[0].ways[1]); }}));
+  }
+  $('pics').hidden = !pics.length; const bar = $('picbar'); bar.replaceChildren(...pics.map((n, k) => { const b = el('button', {type: 'button', textContent: n.replace(/\.png$/, ''), onclick: () => { $('pic').src = at(q, n); $('pic').alt = n; for (const o of bar.children) o.setAttribute('aria-pressed', o === b); }}); return b; })); bar.firstChild?.click();
+  const [head, ...rest] = lines(q.said), ul = el('ul', {className: 'list'}), notes = [];
+  for (const l of rest) { if (/^(注意|Note)[：:]/.test(l)) { notes.push(l); continue; } let [a, ...b] = l.trim().split(/　|\s{2,}/).filter(Boolean); if (/^\d+$/.test(a) && b.length) a = `${a}　${b.shift()}`; ul.append(el('li', {className: /^\s{4}/.test(l) ? 'sub' : ''}, a, b.length ? el('small', {textContent: b.join('　')}) : null)); }
+  panel(back(), el('p', {className: 'note', textContent: `${TITLE(q.what)}　${(q.names || []).join(' → ')}`}), el('h2', {className: q.names?.some(n => head?.startsWith(n)) ? 'asis' : '', textContent: head || t('結果')}), ul, notes.map(n => el('p', {className: 'note', textContent: n})), el('div', {className: 'foot'}, button('保存先を開く', () => api('open', {at: q.at}).catch(e => alert(e.message)))));
+}
+async function past() {
+  let all; try { all = await (await api('history')).json(); } catch (e) { wrong = e.message; return ready(); }
+  screen = 'past';
+  panel(back(), el('h2', {textContent: t('これまでの結果')}), all.length ? el('ul', {className: 'list'}, all.map(h => el('li', {}, el('button', {type: 'button', onclick: async () => { try { show(await (await api('past/' + h.at)).json()); } catch (e) { alert(e.message); } }}, el('span', {className: 'ends'}, el('span', {textContent: (h.names || []).slice(0, 2).join(' → ') + (h.names?.length > 2 ? ' …' : '')}), h.left ? el('span', {className: 'tag some', textContent: t('未確認 {0}', h.left)}) : h.left === 0 ? el('span', {className: 'tag', textContent: t('確認済み')}) : null), el('small', {textContent: `${h.when}　${TITLE(h.what)}`}))))) : el('p', {className: 'note', textContent: t('まだありません')}));
+}
+async function sample() {
+  try {
+    const q = await (await api('sample', {})).json();
+    tab = TABS[0]; way = tab.ways[0]; for (const role of ['ref', 'test']) files[role] = [await look({...q[role], when: '', page: 1})];
+    opt = {field: 'general', names: q.names}; draw(); run();
+  } catch (e) { wrong = e.message; ready(); }
+}
+async function quit() { await api('quit', {}).catch(() => {}); document.body.replaceChildren(el('main', {style: 'padding:40px'}, el('h2', {textContent: t('終わりました')}), el('p', {textContent: t('この画面は閉じて構いません。')}))); }
 async function state() { STATE = await (await api('state')).json(); }
+function help() {
+  const E = $('box'), shut1 = button('閉じる', () => E.close(), 'edge'), put = [el('h1', {textContent: t('使い方')})];
+  for (const [head, text] of [
+    ['はじめに', '左の枠に画像を入れ、「解析する」を押すと、違う所が色と番号で出ます。二枚まとめて置くと、名前の順に「前の画像」「検査する画像」に入ります。逆の時は「左右を入れ替え」を押します。全部この機械の中で動き、外へは何も送りません。'],
+    ['画像比較', '前の画像と：同じ物を前に撮った画像と比べます。良品と：登録した良品データと比べます。1枚だけ：比べる画像が無い時に、並んだ同じ物どうしか、まわりの面と比べます。元からある模様も拾うので、比べる画像がある時はそちらが確かです。左右を：左右がそろった物を、返して重ねます。色の違い：下地と違う色の所を探します。まとめて：使える調べ方を全部動かし、どの調べ方で見えたかを出します。'],
+    ['精密測定', '間隔・大きさ・動いた量を、誤差（±）つきで測ります。± は 1 標準偏差です。'],
+    ['正常範囲の登録', '同じ撮り方で撮った良品を何枚か覚え、ふだんのばらつきの範囲を作ります。5 枚以上がおすすめです。台や布の上で撮った時は、くわしい設定の「物の上だけを見る」を入れると、台の模様の違いを知らせません。物の外は調べず、「比べられなかった範囲」に数えます。'],
+    ['経年変化・構造追跡', '経年変化は、古い順に並べた画像から、いつ始まり、どれだけの速さで変わったかを調べます。構造追跡は、物に番号を付け、動き・太り・回転を差し引いて、その物の上の変化を追います。'],
+    ['断面を重ねた画像（CT など）', '断面が何枚も入ったファイル（DICOM・NPY・TIFF）や、一枚ずつに分かれた DICOM をまとめて置くと、立体のまま比べられます。「1枚だけ」を選ぶと、選んだ断面だけを調べます。'],
+    ['画像の種類', '標準：迷ったらこれ。見落とし防止：弱い差も多めに出します。X線・透過画像：線の量の違いを合わせてから比べます。図面・イラスト：人が見て分かる差だけを出します。CT・温度などの数値画像：全体の値の違いも変化とみます。'],
+    ['1画素の大きさ', '入れると mm で答えます。画像に書いてあれば自動で使います。分からない時は px のままで構いません。'],
+    ['位置合わせ', 'ふだんは自動です。重ならない時だけ、4点（同じ物の角などを、前と今で同じ順に四つ押す）か、回転（薄く重ねた画像を回して引っぱる）を使います。離れた四隅ほど正確です。'],
+    ['斜めの直し', '撮った向きの違いを先に直します。物が一方向に伸びた変化も、一緒に消える事があります。'],
+    ['部品の名前の表', '「名前,x,y,幅,高さ」を並べた CSV を渡すと、見つけた所に部品の名前が付きます。場所は、前の画像（良品データなら一枚目の良品）の画素です。'],
+    ['自分の基準（上限）', '長さ・幅・広さの上限を入れると、超えた所を分けて出します。解析の中身は変わりません。'],
+    ['結果について', 'このソフトは、病名も合否も決めません。見つけた違いを見せ、判断は人がします。見落としが無い事は約束できません。'],
+    ['読める画像', 'PNG・TIFF・BMP・JPEG・WebP・NPY・DICOM（圧縮なし・Deflate・RLE）']]) put.push(el('h3', {textContent: t(head)}), el('p', {textContent: t(text)}));
+  E.replaceChildren(...put, el('p', {className: 'note', textContent: `Z-Resocorevec ${STATE.version || ''}　${STATE.home || ''}`}), shut1); E.showModal(); E.scrollTop = 0;
+}
 
-/* 四つの点・線・回し方を、絵の上で決める */
+/* 四つの点・線・回し方を、画像の上で決める */
 const COLOUR = ['#ff6b6b', '#ffd34d', '#5fd3a0', '#6db7ff'];
 let mode, spots, shift, held = null;
 const IMG = {};
 async function pick(m) {
   mode = m; spots = {A: [], B: []}; shift = [0, 0];
   for (const [k, role] of [['A', 'ref'], ['B', 'test']]) if (files[role]?.[0]) { const i = new Image(); i.src = files[role][0].url; await i.decode(); IMG[k] = {i, ...files[role][0]}; }
-  $('pickhead').textContent = {points: t('四つの点で合わせる'), turn: t('回して合わせる'), lines: t('測る場所に線を引く')}[m];
-  $('picknote').textContent = {points: t('両方の絵で、同じ物の角などを、同じ順に四つ押します。離れた四隅ほど正確です。点は引っぱって直せます。'), turn: t('薄く重なっている前の絵を、回し、引っぱって、今の絵に合わせます。およそで構いません。残りは自動で詰めます。'), lines: t('片方の物の中から、もう片方の物の中まで引っぱります。何本でも引けます。')}[m];
+  $('pickhead').textContent = {points: t('4点で位置を合わせる'), turn: t('回転で位置を合わせる'), lines: t('測る場所に線を引く')}[m];
+  $('picknote').textContent = {points: t('両方の画像で、同じ物の角などを、同じ順に四つ押します。離れた四隅ほど正確です。点は引っぱって直せます。'), turn: t('薄く重なっている前の画像を、回し、引っぱって、今の画像に合わせます。およそで構いません。残りは自動で詰めます。'), lines: t('片方の物の中から、もう片方の物の中まで引っぱります。何本でも引けます。')}[m];
   $('turnrow').hidden = m !== 'turn'; $('boxb').hidden = m !== 'points'; $('two').classList.toggle('one', m !== 'points');
-  $('ca').textContent = m === 'turn' ? t('重ねた所') : t('前の絵'); $('cb').textContent = t('今の絵'); $('turn').value = 0; $('scale').value = 100;
+  $('ca').textContent = m === 'turn' ? t('重ねた所') : t('前の画像'); $('cb').textContent = t('今の画像'); $('turn').value = 0; $('scale').value = 100;
   $('pick').showModal(); paint();
 }
 const base = k => mode === 'turn' ? IMG.B : IMG[k];
 function paint() {
   for (const k of mode === 'points' ? ['A', 'B'] : ['A']) {
-    const c = $(k), m = base(k), g = c.getContext('2d'), wide = Math.min(1600, Math.max(700, m.i.width)); c.width = wide; c.height = Math.round(wide * m.height / m.width);
+    const c = $(k), m = base(k), g = c.getContext('2d'), wide = Math.min(1600, Math.max(700, m.i.width)); c.width = wide; c.height = Math.round(wide * m.height / m.width); const room = c.parentNode, by = Math.min(room.clientWidth / c.width, room.clientHeight / c.height); c.style.width = c.width * by + 'px'; c.style.height = c.height * by + 'px';
     const s = c.width / m.width, r = c.width / (c.clientWidth || c.width); g.drawImage(m.i, 0, 0, c.width, c.height);
     if (mode === 'turn') { const a = IMG.A, z = $('scale').value / 100; g.globalAlpha = .5; g.save(); g.translate(c.width / 2 + shift[0] * s, c.height / 2 + shift[1] * s); g.rotate($('turn').value * Math.PI / 180); g.scale(z, z); g.drawImage(a.i, -a.width * s / 2, -a.height * s / 2, a.width * s, a.height * s); g.restore(); g.globalAlpha = 1; continue; }
     g.lineWidth = 2 * r; g.font = `600 ${15 * r}px sans-serif`;
@@ -251,7 +371,7 @@ for (const k of ['A', 'B']) {
   c.onpointermove = e => { if (!held || held.k !== k) return; const p = where(e); if (held.from) shift = [held.was[0] + p[0] - held.from[0], held.was[1] + p[1] - held.from[1]]; else if (held.line) held.line.splice(2, 2, ...p); else spots[k][held.n] = held.at = p; paint(); };
   c.onpointerup = c.onpointercancel = () => { if (held?.line && Math.hypot(held.line[0] - held.line[2], held.line[1] - held.line[3]) < 3) spots.A.pop(); held = null; paint(); };
 }
-/* 回し方 → 四つの点の組（両方の絵の中に入る、いちばん大きい四角） */
+/* 回し方 → 四つの点の組（両方の画像の中に入る、いちばん大きい四角） */
 function turned() {
   const a = IMG.A, b = IMG.B, z = $('scale').value / 100, w = $('turn').value * Math.PI / 180, inside = (p, m) => p[0] >= 0 && p[1] >= 0 && p[0] <= m.width - 1 && p[1] <= m.height - 1;
   const back = ([x, y]) => { const u = (x + .5 - b.width / 2 - shift[0]) / z, v = (y + .5 - b.height / 2 - shift[1]) / z; return [Math.cos(w) * u + Math.sin(w) * v + a.width / 2 - .5, -Math.sin(w) * u + Math.cos(w) * v + a.height / 2 - .5]; };
@@ -265,20 +385,19 @@ $('turn').oninput = $('scale').oninput = paint;
 document.querySelectorAll('[data-turn]').forEach(b => b.onclick = () => { $('turn').value = ((+$('turn').value + +b.dataset.turn + 540) % 360) - 180; paint(); });
 $('ok').onclick = () => {
   if (mode === 'lines') opt.lines = spots.A;
-  else { const got = mode === 'turn' ? turned() : [...spots.A, ...spots.B]; if (!got) return $('picknote').textContent = t('重なる所が、ほとんどありません'); opt.points = got; }
+  else { const got = mode === 'turn' ? turned() : [...spots.A, ...spots.B]; if (!got) return $('picknote').textContent = t('重なる所が、ほとんどありません'); opt.points = got; opt.by4 = mode; }
   $('pick').close(); draw();
 };
+
 $('clear').onclick = () => { spots = {A: [], B: []}; shift = [0, 0]; $('turn').value = 0; $('scale').value = 100; paint(); };
 $('cancel').onclick = () => $('pick').close();
-$('run').onclick = run;
-$('stop').onclick = () => api('stop', {no: job});
-$('lang').onchange = e => { LANG = e.target.value; localStorage.setItem('zreso_lang', LANG); word(); draw(); };
-$('quit').onclick = async () => { await api('quit', {}); document.body.replaceChildren(el('main', {}, el('h2', {textContent: t('終わりました')}), el('p', {textContent: t('この画面は閉じて構いません。')}))); };
+$('swap').onclick = () => { [files.ref, files.test] = [files.test, files.ref]; delete opt.points; delete opt.lines; draw(); };
+addEventListener('resize', () => { if ($('pick').open) paint(); });
 /* 画面に直に書いてある文 */
 const FIXED = [];
 for (const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); w.nextNode();) if (w.currentNode.textContent.trim() && !['SCRIPT', 'OPTION'].includes(w.currentNode.parentNode.tagName)) FIXED.push([w.currentNode, w.currentNode.textContent.trim()]);
 const word = () => FIXED.forEach(([n, text]) => n.textContent = t(text));
-word(); state().then(draw).catch(e => $('wrong').textContent = e.message);
+word(); state().then(draw).catch(e => { draw(); wrong = e.message; ready(); });
 </script>
 </body>
 </html>

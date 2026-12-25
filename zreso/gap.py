@@ -18,6 +18,7 @@ from scipy.special import ndtr
 from . import compare as C, size as Z, things as T, tree as E
 from .read import Picture
 from .say import phrase
+from .work import median
 
 FAR = 1.                     # 小さい方の物の直径の何倍までを、となりとみなすか
 HALF = 4., 14.               # px：向き合う縁に沿って、片側に見る長さの下限と上限
@@ -88,9 +89,9 @@ def _fit(v, use, p, q, half, sigma, blur, ground, link, still=False):
         if min(left.sum(), right.sum()) < 12:
             return None
         data, t, w = v[box][see].astype(np.float64), t[see], w[see]
-        L, R = float(np.median(v[box][left])), float(np.median(v[box][right]))
+        L, R = float(median(v[box][left])), float(median(v[box][right]))
         middle = data[(np.abs(w) < max(wide / 2 - 1.5 * blur[0], .6)) & (np.abs(w) > wide / 2 - SIDE)]
-        G = float(np.median(middle)) if len(middle) > 5 and wide > 3 * blur[0] else ground[0]
+        G = float(median(middle)) if len(middle) > 5 and wide > 3 * blur[0] else ground[0]
         tall = max(min(abs(L - G), abs(R - G)), 1e-9)
         noise = float(np.hypot(sigma, FORM * tall))
         # 0-2 左の縁・3-5 右の縁・6-8 濃さ（左・すき間・右）・9 ぼけ・10-13 物の中のゆるい坂・14-17 縁の、円より細かい曲がり・18-19 すき間の中のゆるい坂（広い時だけ）
@@ -114,7 +115,8 @@ def _fit(v, use, p, q, half, sigma, blur, ground, link, still=False):
         to = lambda t_, w_: mid + t_ * s + w_ * n                                                    # noqa: E731
         p2, q2 = to(ta, a), to(tb, b)
         edge = max(abs(ta), abs(tb)) > .7 * half
-        if still or turn == 2 or not (edge or np.hypot(*(p2 - p)) + np.hypot(*(q2 - q)) > 2.5) or np.hypot(*(q2 - p2)) < .3:
+        level = float(np.subtract(*_curves(k, 0.)[::-1])) - gap < LEVEL                                   # 縁が平行：横へ動いても、もっと狭い所は無い
+        if still or level or turn == 2 or not (edge or np.hypot(*(p2 - p)) + np.hypot(*(q2 - q)) > 2.5) or np.hypot(*(q2 - p2)) < .3:
             break
         p, q = p2, q2
         if np.hypot(*((p + q) / 2 - far)) > 2 * half:
@@ -186,9 +188,9 @@ def _ground(sheet, away, at, reach):
     box = np.s_[y0:y1, x0:x1]
     ok = (sheet["use"] & away)[box]
     if ok.sum() < 30:
-        return float(np.median(v[sheet["use"]])), 1e3 * float(np.ptp(v[sheet["use"]]))
+        return float(median(v[sheet["use"]])), 1e3 * float(np.ptp(v[sheet["use"]]))
     q = v[box][ok]
-    return float(np.median(q)), max(float(np.std(q)), sheet["sigma"] / 3)
+    return float(median(q)), max(float(np.std(q)), sheet["sigma"] / 3)
 
 
 def _between(sheet, a, b, away, spacing):
@@ -210,7 +212,7 @@ def _along(sheet, line, band, spacing):
     w, t = np.meshgrid(np.arange(0, long + 1e-6, .5), np.arange(-half, half + .1, 1.))
     x, y = a[0] + w * n[0] + t * s[0], a[1] + w * n[1] + t * s[1]
     if x.min() < 0 or y.min() < 0 or x.max() > v.shape[1] - 1 or y.max() > v.shape[0] - 1:
-        raise C.CompareError("線（と、その幅）が、絵の外に出ています")
+        raise C.CompareError("線（と、その幅）が、画像の外に出ています")
     f = np.median(cv2.remap(v, np.float32(x), np.float32(y), cv2.INTER_LINEAR), 0)
     g = np.gradient(ndimage.gaussian_filter1d(f, 2.), .5)
     # 二本の縁の組：下りて上がる（すき間が暗い）か、上がって下りる。弱い方の縁が一番強い組
@@ -228,11 +230,11 @@ def _along(sheet, line, band, spacing):
     return _told(_fit(v, use, p, q, half, sheet["sigma"], sheet["blur"], (float(f[best[1]:best[2] + 1].min() if g[best[1]] < 0 else f[best[1]:best[2] + 1].max()), 1e3 * sheet["sigma"]), sheet["link"], still=True), sheet, spacing)
 
 
-def _compare(was, now, extra=0.) -> dict:
-    """前と今の間隔 → 変化。extra：撮り方の倍率の誤差など"""
-    row = {"was": was, "now": now, "change": None, "percent": None, "history": "分からない"}
+def _compare(was, now, two: bool) -> dict:
+    """前と今の間隔 → 変化。two：二枚を比べている時（一枚だけなら、変化は言わない）"""
+    row = {"was": was, "now": now, "change": None, "percent": None, "history": "分からない" if two else None}
     if was and now:
-        d, e = now["gap"][0] - was["gap"][0], float(np.hypot(np.hypot(was["gap"][1], now["gap"][1]), extra * was["gap"][0]))
+        d, e = now["gap"][0] - was["gap"][0], float(np.hypot(was["gap"][1], now["gap"][1]))
         row["change"] = [round(d, 3), round(e, 3)]
         if was["gap"][0] > 5 * was["gap"][1]:
             k = now["gap"][0] / was["gap"][0]
@@ -248,7 +250,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
     use, spacing = base["use"], (test if test is not None else ref).spacing
     if spacing is not None:
         if abs(spacing[0] / spacing[1] - 1) > .01:
-            raise C.CompareError("縦と横で画素の間隔が違う絵の間隔は、まだ測れません")
+            raise C.CompareError("縦と横で、1 画素の大きさが違う画像の間隔は、まだ測れません")
         spacing = float(np.mean(spacing))
     sheets = [_sheet(v, use) for v in ((base["A"], base["B"]) if test is not None else (base["A"],))]
     out, rows = {"place": base["laid"].told, "light": base["light"], "gaps": []}, []
@@ -257,7 +259,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
         for k, line in enumerate(lines):
             line = [float(c) for at in (line[:2], line[2:]) for c in (M @ [*at, 1])[:2]]
             got = [_along(s, line, band, spacing) for s in sheets]
-            rows.append({"id": phrase("線{0}", k + 1), "things": None, "line": [round(v, 2) for v in line], "band": band, **_compare(got[0], got[1] if test is not None else None), "share": None})
+            rows.append({"id": phrase("線{0}", k + 1), "things": None, "line": [round(v, 2) for v in line], "band": band, **_compare(got[0], got[1] if test is not None else None, test is not None), "share": None})
     else:
         old, names = _split(base["tops"][0], base["found"][0])
         now, _ = _split(base["tops"][1], base["found"][1])
@@ -275,7 +277,7 @@ def measure(ref: Picture, test: Picture | None = None, rules: C.Rules | None = N
                 mean = [np.mean([p[c]["r"]["diameter"] for p, c in zip(t, q)]) for t, q in (((old, old), (i, j)), *([((now, now), (back[i], back[j]))] if after else []))]
                 if was is None and after is None:
                     continue
-                row = {"id": phrase("{0}–{1}", names[i], names[j]), "things": [names[i], names[j]], **_compare(was, after)}
+                row = {"id": phrase("{0}–{1}", names[i], names[j]), "things": [names[i], names[j]], **_compare(was, after, test is not None)}
                 row["share"] = [None if g is None else [round(v / m, 4) for v in g["gap"]] for g, m in zip((was, after), (*mean, mean[-1]))]      # 二つの物の直径の平均に対する割合
                 rows.append(row)
     out["gaps"] = rows
@@ -291,9 +293,14 @@ def _split(tops, found):
         kids = [f for f in found if f["parent"] == me and f["sign"] == g["sign"] and f["px"] >= E.SHEET]
         apart = len(kids) > 1 and sum(f["px"] for f in kids) > .6 * g["px"]
         for n, f in enumerate(kids if apart else [g]):
-            names[len(out)] = phrase("{0}{1}", k + 1, chr(97 + n)) if apart else phrase("{0}", k + 1)
+            names[len(out)] = f"{k + 1}{chr(97 + n)}" if apart else str(k + 1)
             out.append(f)
     return out, names
+
+
+RIM = 4                      # 物の縁から何画素までにおさまる物を、その物の縁取りとみなすか
+LEVEL = .1                   # 真ん中と、いちばん狭い所の差が、この画素より小さければ、平行な縁とみなす
+CRUMB = .1                   # 二つの物の、小さい方のこの割合より小さい物は、間に入っていても、間隔を測るじゃまにしない（面の模様のかけらなど）
 
 
 def _neighbours(a, b, every) -> bool:
@@ -307,4 +314,8 @@ def _neighbours(a, b, every) -> bool:
     if d > reach:
         return False
     x, y = (np.rint(np.linspace(p[k], q[k], max(3, int(2 * d)))).astype(int) for k in (0, 1))
-    return not any(g is not a and g is not b and g["m"][y, x].any() for g in every)
+    between = [g for g in every if g is not a and g is not b and g["px"] > CRUMB * min(a["px"], b["px"]) and g["m"][y, x].any()]
+    if not between:
+        return True
+    near = cv2.dilate((a["m"] | b["m"]).astype(np.uint8), np.ones((2 * RIM + 1,) * 2, np.uint8)) > 0                    # 物に張り付いた縁取りは、その物の一部
+    return all(g["m"][near].sum() > .9 * g["px"] for g in between)

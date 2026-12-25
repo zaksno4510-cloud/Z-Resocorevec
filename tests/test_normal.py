@@ -61,7 +61,7 @@ def test_from_the_command(tmp_path, capsys):
     cv2.imencode(".tif", shot(50, [((110, 60), 6, 1200)]).stored)[1].tofile(tmp_path / "今.tif")
     assert main(["normal", *(str(tmp_path / f"n{s}.tif") for s in range(5)), "-o", str(tmp_path / "正常.npz")]) == 0
     assert main(["compare", str(tmp_path / "正常.npz"), str(tmp_path / "今.tif"), "-o", str(tmp_path / "答え")]) == 1
-    page = (tmp_path / "答え/見る画面.html").read_text(encoding="utf-8")
+    page = (tmp_path / "答え/結果を見る.html").read_text(encoding="utf-8")
     assert "/*DATA*/null" not in page and "正常 5 枚を覚えました" in capsys.readouterr().out
 
 
@@ -90,22 +90,27 @@ def test_what_good_ones_also_do_is_not_told():
     assert here(flaw, 75, 74) and not here(flaw, 185, 180)
 
 
-def test_only_the_thing_not_the_cloth_under_it():
-    """物の下に敷いた布は、撮るたびに織り目も糸くずも違う。thing を選ぶと、物の上だけを比べ、見ていない割合を答えに書く"""
+def _table():
     y, x = np.mgrid[:160, :200].astype(np.float32)
-    board = (np.abs(x - 100) < 55) & (np.abs(y - 80) < 35)
-    look = 120 + 40 * np.sin(x / 5) * np.sin(y / 7) + 25 * (((x // 12) + (y // 10)) % 2)
+    return x, y, (np.abs(x - 100) < 55) & (np.abs(y - 80) < 35)
 
-    def shoot(seed, scratch=False):
-        r = np.random.default_rng([9, seed])
-        cloth = 60 + cv2.GaussianBlur(r.normal(0, 1, x.shape).astype(np.float32), (0, 0), 1.2) * 25
-        for _ in range(4):                                    # 糸くず
-            a, b = r.uniform(12, 188), r.uniform(6, 26) if r.random() < .5 else r.uniform(134, 154)
-            cloth += 60 * np.exp(-((x - a) ** 2 + (y - b) ** 2) / 8)
-        v = np.where(board, look, cloth) + r.normal(0, 2, x.shape)
-        if scratch:
-            v = v + 45 * np.exp(-((x - 110) ** 2 / 200 + (y - 72) ** 2 / 3))
-        return Picture(np.float32(v), name=str(seed))
+
+def on_a_table(seed, scratch=False):
+    """布の上に置いた板。布は、撮るたびに織り目も糸くずも違う"""
+    x, y, board = _table()
+    r = np.random.default_rng([9, seed])
+    cloth = 60 + cv2.GaussianBlur(r.normal(0, 1, x.shape).astype(np.float32), (0, 0), 1.2) * 25
+    for _ in range(4):                                        # 糸くず
+        a, b = r.uniform(12, 188), r.uniform(6, 26) if r.random() < .5 else r.uniform(134, 154)
+        cloth += 60 * np.exp(-((x - a) ** 2 + (y - b) ** 2) / 8)
+    v = np.where(board, 120 + 40 * np.sin(x / 5) * np.sin(y / 7) + 25 * (((x // 12) + (y // 10)) % 2), cloth) + r.normal(0, 2, x.shape)
+    return v + 45 * np.exp(-((x - 110) ** 2 / 200 + (y - 72) ** 2 / 3)) if scratch else v
+
+
+def test_only_the_thing_not_the_cloth_under_it():
+    """thing を選ぶと、物の上だけを比べ、見ていない割合を答えに書く"""
+    board = _table()[2]
+    shoot = lambda seed, scratch=False: Picture(np.float32(on_a_table(seed, scratch)), name=str(seed))              # noqa: E731
     goods = [shoot(s) for s in range(6)]
     book = build(goods, thing=True)
     seen = ~book.missing

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from .kit import curl, knots, tukey
+from .work import median
 
 EDGE = 300                # 縁の画素がこれより少なければ、言わない
 LEAST = .4                # px：これより小さいぼけは、そろえない（置き直すだけでも、このくらいは変わる）
@@ -47,13 +49,6 @@ def soften(v: np.ndarray, miss: np.ndarray, sigma: float) -> np.ndarray:
     return np.where(miss[..., None] if v.ndim == 3 else miss, v, out).astype(np.float32)
 
 
-def bumps(n: int, far: float) -> np.ndarray:
-    """なだらかな山を並べた基底（場所, 節）。3 次の B スプライン"""
-    k = int(np.ceil((n - 1) / far)) + 3
-    q = np.abs(np.arange(n) / far - (np.arange(k)[:, None] - 1))
-    return np.where(q < 1, 2 / 3 - q * q + q ** 3 / 2, np.where(q < 2, (2 - q) ** 3 / 6, 0)).T
-
-
 class _Reader:
     """前の絵 A と今の絵 b の差を、照明（場所でゆるく変わる倍と足し）・位置の残り（平行・回り・大きさ・ゆがみ）・ぼけに、一度に分ける"""
 
@@ -61,12 +56,11 @@ class _Reader:
         h, w = A.shape
         self.A, self.b, self.at, self.edge, far = A, b, at, edge, max(h, w) / NODES
         y, x = at // w, at % w
-        X, Y = bumps(w, far), bumps(h, far)
+        X, Y = (knots(np.arange(n), far, n) for n in (w, h))
         self.net = (Y[y][:, :, None] * X[x][:, None, :]).reshape(len(at), -1)
         self.u, self.v, self.one = 2 * x / (w - 1) - 1, 2 * y / (h - 1) - 1, np.ones(len(at))
         ny, nx = Y.shape[1], X.shape[1]
-        step = lambda k, n: np.diff(np.eye(k), n, axis=0)                                                 # noqa: E731
-        D = np.concatenate([np.kron(np.eye(ny), step(nx, 2)), np.kron(step(ny, 2), np.eye(nx)), np.sqrt(2) * np.kron(step(ny, 1), step(nx, 1))])
+        D = curl(ny, nx)
         self.stiff = D.T @ D + .03 * np.eye(nx * ny)
         self.size = [float(np.std(v.ravel()[at])) + 1e-9 for v in (A, b)]
         # 縁の走る向き（二枚の、濃さの坂の向きから）。縁の形の物差しは、縁に沿って少し離れた所から取る。
@@ -95,7 +89,7 @@ class _Reader:
         u, v, one, n = self.u, self.v, self.one, self.net.shape[1]
         p, q = blur(self.A, t), blur(self.b, -t)
         P, Q = self._pick(p), self._pick(q)
-        mid, wide, far = float(np.median(P)), float(np.std(P)) + 1e-9, float(np.ptp(np.quantile(Q, (.02, .98)))) + 1e-9
+        mid, wide, far = float(median(P)), float(np.std(P)) + 1e-9, float(np.ptp(np.quantile(Q, (.02, .98)))) + 1e-9
         P = (P - mid) / wide
         more = [(blur(c, abs(t) + STEP) - blur(c, abs(t))) / STEP for c in (self.A, self.b)]
         gx, gy = (self._pick(cv2.Sobel(p, cv2.CV_32F, *o, scale=1 / 8)) for o in ((1, 0), (0, 1)))
@@ -113,7 +107,7 @@ class _Reader:
                 hold[k:k + n, k:k + n], hold[k + n:, k + n:] = (s / SWAY) ** 2 * 10 / wide ** 2 * self.stiff, (s / (SWAY * far)) ** 2 * self.stiff
             c = np.linalg.solve(G + hold, U.T @ Q)
             e = Q - A @ c
-            was, w, s = w, self._trust(e), max(1.4826 * float(np.median(np.abs(e))), 1e-4 * far)
+            was, w, s = w, self._trust(e), max(1.4826 * float(median(np.abs(e))), 1e-4 * far)
             if was is not None and np.abs(w - was).max() < .02:
                 break
         m, n = (np.sort(e[k] ** 2)[:int(.95 * k.sum())].mean() for k in (self.edge, ~self.edge))
@@ -125,8 +119,7 @@ class _Reader:
     def _trust(self, e):
         w = np.empty(len(e))
         for k in (self.edge, ~self.edge):
-            s = 4.7 * max(1.4826 * float(np.median(np.abs(e[k]))), 1e-12)
-            w[k] = np.where(np.abs(e[k]) < s, (1 - (e[k] / s) ** 2) ** 2, 0)
+            w[k] = tukey(e[k], max(1.4826 * float(median(np.abs(e[k]))), 1e-12))
         return w
 
     def read(self):
@@ -147,7 +140,7 @@ def read(A: np.ndarray, b: np.ndarray, use: np.ndarray) -> tuple[float, float] |
     if inner.sum() < 4 * EDGE:
         return None
     slope = np.minimum(*(np.hypot(*(cv2.Sobel(cv2.GaussianBlur(v, (0, 0), 1.), cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1)))) for v in (A, b)))        # 二枚とも縁の所だけ（変わった物の縁は使わない）
-    quiet = np.median(slope[inner])
+    quiet = median(slope[inner])
     line = max(8 * quiet, .1 * float(np.percentile(slope[inner], 99.8)))
     edge = (cv2.dilate((slope > line).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & inner
     flat = (cv2.dilate((slope > .5 * line).astype(np.uint8), np.ones((9, 9), np.uint8)) == 0) & inner

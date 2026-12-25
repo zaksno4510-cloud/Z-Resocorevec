@@ -5,6 +5,7 @@ import pytest
 
 from zreso import normal as N
 from zreso import report as R
+from zreso.cli import main
 from zreso.compare import compare
 from zreso.read import Picture, shrink
 
@@ -39,7 +40,7 @@ def goods():
 
 def _close(got, x, y, far=14):
     """元の大きさの (x, y) のそばにある答え"""
-    return [c for c in got["changes"] + got["maybe"] if np.hypot(c["at"][0] * 2 - x, c["at"][1] * 2 - y) < 2 * far and "close" in c]
+    return [c for c in got["changes"] + got["maybe"] if np.hypot(c["at"][0] - x, c["at"][1] - y) < 2 * far and "close" in c]
 
 
 def test_the_ledger_keeps_the_full_size_goods(goods, tmp_path):
@@ -59,6 +60,30 @@ def test_spreading_and_dust_are_told_apart(goods):
     assert spill and spill[0]["close"]["joined"] > .1 and spill[0]["close"]["what"] == "spread"
     assert dust and dust[0]["close"]["joined"] < .1 and dust[0]["close"]["what"] != "spread"          # 浮いた点は、つながった広がりと取り違えない
     assert any(k == "近くで見ると" for k, _ in R.tell_goods(spill[0]))
+
+
+def test_the_answer_is_said_in_the_pixels_of_the_picture_that_was_given(goods):
+    now = _board(51, spill=True, dust=True)
+    got, small = compare(goods, now), compare(goods, shrink(now, .5))
+    assert got["size"] == [520, 420] and small["size"] == [260, 210]                                  # 縮めた絵を渡せば、その画素で言う
+    for a, b in zip(got["changes"], small["changes"]):
+        assert np.allclose(a["at"], 2 * np.float64(b["at"]) + .5, atol=.06) and a["px"] == 4 * b["px"] and a["strength"] == b["strength"]
+        for key, k in (("diameter", 2), ("length", 2), ("width", 2), ("area", 4)):
+            assert key not in b["size"] or np.allclose(a["size"][key], k * np.float64(b["size"][key]), atol=2e-3 * k)
+    for key in ("see", "marks", "numbers", "why", "diff", "ref", "picked"):
+        assert got["_"][key].shape[:2] == (420, 520), key
+    dust = _close(got, 180, 200)[0]
+    x, y, w, h = dust["box"]
+    assert x <= 180 <= x + w and y <= 200 <= y + h and got["_"]["marks"][200, 180] == dust["no"]
+
+
+def test_every_way_out_works_with_a_shrunk_ledger(goods, tmp_path, capsys):
+    N.save(goods, tmp_path / "g.npz")
+    cv2.imwrite(str(tmp_path / "now.png"), _board(51, spill=True, dust=True).stored[..., ::-1])
+    for k, more in enumerate(([], ["--more", str(tmp_path / "now.png")])):
+        out = tmp_path / str(k)
+        assert main(["compare", str(tmp_path / "g.npz"), str(tmp_path / "now.png"), *more, "--out", str(out)]) == 1
+        assert len(list(out.iterdir())) >= 4 and all(min(cv2.imread(str(p)).shape[:2]) >= 400 for p in out.glob("*.png"))
 
 
 def test_a_broken_surface_is_seen(goods):

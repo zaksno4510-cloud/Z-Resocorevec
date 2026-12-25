@@ -15,10 +15,11 @@ from scipy.special import erf
 
 from .size import _solve
 from .say import phrase
+from .work import median
 
 
 def _mad(v):
-    return 1.4826 * float(np.median(np.abs(v - np.median(v))))
+    return 1.4826 * float(median(np.abs(v - median(v))))
 
 
 LAG = (2, 4, 4)          # 画素：雑音のつながりを見る広さ（奥, たて, よこ）
@@ -106,7 +107,7 @@ def blur3(v, use, sigma, gap) -> tuple[np.ndarray, float]:
     w = weight.copy()
     for _ in range(40):                                                                    # 真ん中の値で決めるのと同じ、外れに強い解き方
         k = np.linalg.lstsq((X * w[:, None]).T @ X, (X * w[:, None]).T @ s2, rcond=None)[0]
-        w = weight / np.maximum(np.abs(s2 - X @ k), .02 * float(np.median(s2)))
+        w = weight / np.maximum(np.abs(s2 - X @ k), .02 * float(median(s2)))
     wide = float(np.sqrt(max(k[1], .04 * gap[1] ** 2)))
     if not both:                                                                           # 奥を向いた縁が無い時：断面の厚みの分か、よこと同じ mm の、大きい方
         return np.float64([max(.3 * gap[0], wide), wide, wide]), .15
@@ -201,7 +202,7 @@ class Bulks:
         """ref・test：元のままの二つの立体（明るさは合わせておく）。R：重ねた後の差、sig：その雑音。there：今の場所（mm）→ 前の場所（mm）"""
         z, clean = np.where(use, R / sig, 0), use & (marks == 0)
         self.test, self.R, self.sig, self.use, self.marks, self.gap, self.there = test, R, sig * max(.3, _mad(z[clean][:: max(1, int(clean.sum()) // 500000)])), use, marks, np.float64(gt), there
-        level = float(np.median(self.sig[use][:: max(1, int(use.sum()) // 200000)]))
+        level = float(median(self.sig[use][:: max(1, int(use.sum()) // 200000)]))
         self.link = link3(np.where(use, R / self.sig, 0), clean)
         (self.now, v1), (self.old, v0) = (blur3(v, ~off, level * .7, np.float64(g)) for v, off, g in ((test, off_test, gt), (ref, off_ref, gr)))
         self.vague = max(v0, v1)
@@ -214,7 +215,7 @@ class Bulks:
             try:
                 got = self._one(c)
                 if not np.isfinite(np.float64([q for v in got.values() if isinstance(v, list) for q in v] or [0.])).all():
-                    got = {"why": "雑音のくせが強く、誤差を言えないので、体積も言わない"}
+                    got = {"why": "ノイズのくせが強く、誤差を言えないので、体積も言わない"}
             except Exception as e:                                                        # 測る部品がどう転んでも、見つけた違いは必ず残す。理由は答えに書く
                 got = {"why": phrase("測れなかった（{0}：{1}）", type(e).__name__, e)}
             c["volume"] = got
@@ -286,7 +287,7 @@ class Bulks:
             """v の、at を中心とする半径 r の所が、まわりより、濃さ high の何割だけ飛び出ているか"""
             x = np.sqrt(((X - at[:, None, None, None]) ** 2).sum(0))
             core, ring = ~skip & (x < max(.35 * r, .6 * float(g.max()))), ~skip & (x > r + 1.5 * b) & (x < r + 3 * b)
-            return (float(np.median(v[core])) - float(np.median(v[ring]))) / high if core.any() and ring.sum() > 10 else 0.
+            return (float(median(v[core])) - float(median(v[ring]))) / high if core.any() and ring.sum() > 10 else 0.
         two = False
         if pair is not None:
             q = pair[2]
@@ -345,7 +346,7 @@ class Bulks:
         yield "変わった", (mid, inner, mid, r_hull)
         # 殻の一部しか見えていない時：物の中心は、違う所の真ん中より内側にある
         for v, bigger in ((A, True), (B, False)):
-            body = self._core(v, m, float(np.median((A if bigger else B)[m])), np.median((B - A)[m]) * (1 if bigger else -1), skip, b)
+            body = self._core(v, m, float(median((A if bigger else B)[m])), median((B - A)[m]) * (1 if bigger else -1), skip, b)
             if body is not None:
                 at, size = body
                 r, s = (float(np.cbrt(q * 3 / 4 / np.pi)) for q in (size, size + solid))
@@ -378,20 +379,20 @@ class Bulks:
             return None
         if bare.sum() < 3:
             bare = m & ~skip
-        ground = float(np.median(other[bare]))
+        ground = float(median(other[bare]))
         share = np.maximum(fall[core], .2)
-        top = float(np.median(v[core]))
+        top = float(median(v[core]))
         ring = ~skip & (in_ > r + 1.5 * b) & (in_ < r + 2.5 * b + 2 * float(self.gap[1]))
         if ring.sum() > 10:
             for _ in range(3):                                                            # 地：物のすぐ外の、壁や血管でない所。前の物の裾が混ざった値から始めて、寄せていく
                 near = np.abs(v[ring] - ground) < np.abs(v[ring] - top)
                 if near.mean() < .25:
                     return None                                                           # まわりも同じ濃さ。物ではなく、まわりそのもの（明暗を取り違えない）
-                ground = float(np.median(v[ring][near]))
-        high = float(np.median((v[core] - ground) / share))
-        s = float(np.median(sd)) * .7
+                ground = float(median(v[ring][near]))
+        high = float(median((v[core] - ground) / share))
+        s = float(median(sd)) * .7
         near = float(np.sqrt((s / max(share.mean(), .2)) ** 2 * (1 / max(1., core.sum() / 4) + 1 / max(1., max(bare.sum(), ring.sum()) / 4))))
-        spread = 1.4826 * float(np.median(np.abs((v[core] - ground) / share - high)))
+        spread = 1.4826 * float(median(np.abs((v[core] - ground) / share - high)))
         return high, float(np.hypot(near, max(.05 * abs(high), .5 * max(0., spread ** 2 - s ** 2) ** .5)))
 
     def _sum(self, D, P, Q, got, way, m, skip, sd, b):

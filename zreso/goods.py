@@ -8,6 +8,7 @@ from scipy import ndimage
 
 from . import habit as HB, palette as PL, rarity as RA, shapes as SH, windows as WI
 from .say import phrase
+from .work import median
 
 # 良品どうしの違いの、いちばん大きい物の何倍までを「良品の範囲」、何倍からを「確か」と言うか（その間は候補）。良品が少ないほど、いちばん大きい物も小さく出るので、倍を上げる。
 # 8 枚での 1.25 と 2 は、本物の基板写真（VisA、調整用の 32 枚）で決めた。ほかの枚数は、ふつうの散らばりなら同じ割合で偶然に越える倍（16 枚から先は、本物のすその重さを見て下げない）
@@ -29,17 +30,22 @@ def odd(z, goods, use) -> np.ndarray:
     return out & use
 
 
+def lines(goods) -> tuple[float, float]:
+    """良品の枚数に応じた二つの線（良品どうしの一番大きい違いの何倍か）：(これより下は、良品の範囲の中, これより上は、確か)"""
+    return tuple(float(np.interp(len(goods), GOODS[0], v)) for v in GOODS[1:])
+
+
 def dull(sig, use, unit, down, K, goods, firm) -> np.ndarray:
     """見えにくさ：その場所で見つかる一番弱い傷（丸くて直径 8 px ほど）が、ふつうの所の何倍の強さか。雑音の多い所・縁の上・良品どうしでも違う所で大きい"""
     n = 2
     s = np.sqrt((sig ** 2).mean(-1))
-    out = s / max(float(np.median(s[use])), 1e-30) * down[n] / unit[n]
+    out = s / max(float(median(s[use])), 1e-30) * down[n] / unit[n]
     if goods is not None:
         far = np.ones((2 * WANDER + 1,) * 2, np.uint8)
         for g in goods:
             g = np.where(use[..., None], g / sig, 0).astype(np.float32)
             q = np.sqrt(sum(WI.apply(g[..., c], WI.KERNELS[n]) ** 2 for c in range(g.shape[-1])))
-            out = np.maximum(out, s / max(float(np.median(s[use])), 1e-30) * firm * cv2.dilate(q, far) / (K * unit[n]))
+            out = np.maximum(out, s / max(float(median(s[use])), 1e-30) * firm * cv2.dilate(q, far) / (K * unit[n]))
     return np.where(use, np.maximum(out, 1), 0).astype(np.float32)
 
 
@@ -57,7 +63,7 @@ def shapes(ref, goods, fit, now, use, laid, rules, base) -> list:
     rate = {} if ref.loose or laid.strip else {"sure": rules.false_per_picture, "maybe": rules.maybe_per_picture}          # 一つずつ違う物では、偶然の数をここまで減らすと何も見えない。shapes の決まりのまま
     got = SH.beyond(now[..., 0], fit[..., 0] + goods[..., 0] * ((n - 1) / n), ~use, ("丸",) if people else ("丸", "線"), along=laid.strip, **rate)      # goods は、平均に自分が入っている分だけ大きくしてある。元の濃さに戻す
     if got is None:
-        base["notes"].append(phrase("{0}の絵が {1} 枚しか無いので、丸い影{2}が、正常の範囲から外れているかは見ていない（{3} 枚から。8 枚以上がおすすめ）", '正常な人' if people else '良品', n, '' if people else 'や細い線', SH.FEW))
+        base["notes"].append(phrase("{0}の画像が {1} 枚しか無いので、丸い影{2}が、正常の範囲から外れているかは見ていない（{3} 枚から。8 枚以上がおすすめ）", '正常な人' if people else '良品', n, '' if people else 'や細い線', SH.FEW))
         return []
     base["shapes"] = {k: v for k, v in got[1].items() if not k.startswith("_")}
     return got[0]
@@ -162,7 +168,7 @@ def _tight(s, R) -> np.ndarray:
     on, sign = s["where"][part], 1 if s["side"] == "高い" else -1
     around = cv2.dilate(on.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     d = sign * cv2.GaussianBlur(R[part], (0, 0), .8)
-    d = d - np.median(d[~around]) if (~around).sum() > 20 else d
+    d = d - median(d[~around]) if (~around).sum() > 20 else d
     q = around & (d > .5 * np.quantile(d[on], .75))
     lab, _ = ndimage.label(q, np.ones((3, 3)))
     hit = np.unique(lab[on & q])

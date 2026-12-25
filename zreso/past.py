@@ -22,6 +22,7 @@ from .compare import LEFT, CompareError, Rules, compare as pair
 from .normal import onto
 from .read import Picture
 from .say import phrase
+from .work import each, median
 
 ONCE = 5.                    # 前の絵とも次の絵とも、雑音の何倍違えば「その 1 枚だけ」か
 SLID = 3.                    # px：その 1 枚だけの違いのうち、ここまでの縁のずれで説明できる物は、写った物と言わない
@@ -54,7 +55,7 @@ def compare(series: list[Picture], times: list[float] | None = None, rules: Rule
     dated = times is not None
     t = np.float64(times if dated else np.arange(len(series)))
     if len(t) != len(series) or not np.isfinite(t).all() or (np.diff(t) <= 0).any():
-        raise CompareError("日付は、絵と同じ数だけ、古い順に要ります（同じ日は並べられません）")
+        raise CompareError("日付は、画像と同じ数だけ、古い順に要ります（同じ日は並べられません）")
     now = series[-1]
     S, ends, slack, names, t, notes, base = _stack(series, t, rules)
     n = len(S)
@@ -88,13 +89,13 @@ def _stack(series, t, rules):
         raise CompareError("値の単位がそろっていません")
     aim, off = raw[-1]
     stack, ends, keep, notes, base, slack = [], [], [], [], None, np.full(off.shape, LEFT[0], np.float32)
-    for k, (v, m) in enumerate(raw[:-1]):
-        same = onto(v, m, aim, off, series[k], series[-1], rules)
+    for k, same in enumerate(each(lambda k: onto(*raw[k], aim, off, series[k], series[-1], rules), range(len(raw) - 1), off.size)):
+        v, m = raw[k]
         if same is None and v.shape == aim.shape and _plain(aim, off):
             same = np.where(m[..., None], np.nan, v).astype(np.float32), AL.Laid(np.eye(2, 3), "確かめられない", np.inf, 0.)
-            notes.append(phrase("{0}：位置を確かめる手がかりが無い絵。ずれていないものとして比べた", series[k].name))
+            notes.append(phrase("{0}：位置を確かめる手がかりが無い画像。ずれていないものとして比べた", series[k].name))
         if same is None:
-            notes.append(phrase("{0} は、今の絵と位置を合わせられないので使っていない", series[k].name))
+            notes.append(phrase("{0} は、今の画像と位置を合わせられないので使っていない", series[k].name))
             continue
         stack.append(same[0])
         lift = AL.lay(np.atleast_3d(series[k].ends).astype(np.float32), np.zeros(m.shape, bool), same[1], off.shape, cv2.INTER_CUBIC)[0].reshape(*off.shape, -1)
@@ -104,7 +105,7 @@ def _stack(series, t, rules):
         if same[1].bend is not None:
             slack = np.maximum(slack, LEFT[0] + LEFT[1] * np.hypot(same[1].bend[..., 0], same[1].bend[..., 1]))
     if not stack:
-        raise CompareError("過去の絵のどれとも、位置を合わせられません")
+        raise CompareError("過去の画像のどれとも、位置を合わせられません")
     keep.append(len(raw) - 1)
     return np.stack(stack + [np.where(off[..., None], np.nan, aim).astype(np.float32)]), np.stack(ends + [np.atleast_3d(series[-1].ends)]), slack, [series[k].name for k in keep], t[keep], notes, base
 
@@ -279,8 +280,8 @@ def _grown(S, u, m, r, ok, calm, middle, rng):
     ground = np.median(V[:, cv2.dilate(on.astype(np.uint8), np.ones((5, 5), np.uint8)) == 0], 1)
     V = V - ground[:, None, None]
     late, early = (cv2.GaussianBlur(np.float32(q), (0, 0), .8) for q in (V[len(V) // 2:].mean(0), V[:max(1, len(V) // 2)].mean(0)))
-    whole = late if np.median(late[on]) > np.median(early[on]) or abs(np.median(late[on])) > abs(np.median(early[on])) else early
-    level = float(np.median(whole[on]))
+    whole = late if median(late[on]) > median(early[on]) or abs(median(late[on])) > abs(median(early[on])) else early
+    level = float(median(whole[on]))
     if level == 0:
         return None
     lab, _ = ndimage.label(whole / level > .5)
@@ -301,7 +302,7 @@ def _grown(S, u, m, r, ok, calm, middle, rng):
     if np.std(V[:, rim].mean(0)) > UNEVEN * abs(level):       # 地がでこぼこで、どこまでが物か言えない
         return None
     inner = V[:, core].mean(1)
-    level = float(np.median(inner))                           # 真ん中の濃さ。どの日も同じくらいなら「広がった」、そうでなければ濃さの変化
+    level = float(median(inner))                           # 真ん中の濃さ。どの日も同じくらいなら「広がった」、そうでなければ濃さの変化
     spots, core_at = (np.stack(np.nonzero(q), 1) for q in (around, core))
     base = spots.mean(0).round().astype(int)
     line = np.zeros(len(S)), np.zeros(len(S))
@@ -315,11 +316,11 @@ def _grown(S, u, m, r, ok, calm, middle, rng):
         e = v - middle
         for q, s, how in zip(line, (spots, core_at), (np.nansum, np.nanmean)):
             z = how(e[(s - base + good)[..., 0], (s - base + good)[..., 1]] @ u, 1)
-            q[n] = 1.4826 * float(np.median(np.abs(z - np.median(z)))) * np.sqrt(len(S) / (len(S) - 1))
-    if abs(level) < 5 * np.median(line[1]) or (np.abs(inner / level - 1) > np.maximum(.2, 3 * line[1] / abs(level))).any():
+            q[n] = 1.4826 * float(median(np.abs(z - median(z)))) * np.sqrt(len(S) / (len(S) - 1))
+    if abs(level) < 5 * median(line[1]) or (np.abs(inner / level - 1) > np.maximum(.2, 3 * line[1] / abs(level))).any():
         return None
     area = V[:, around].sum(1) / level
-    sharp = float(np.median(line[1])) / abs(level) / np.sqrt(len(S))
+    sharp = float(median(line[1])) / abs(level) / np.sqrt(len(S))
     err = np.hypot(line[0] / abs(level), sharp * np.abs(area))
     return area, np.maximum(err, 1e-9)
 
@@ -333,7 +334,7 @@ def _when(q, err, t, ways, names, way) -> dict:
     fits = []
     for s in ways:
         X = np.stack([np.ones(len(q)), np.arange(len(q)) >= s.since if s.name != "少しずつ" else (t - t[0]) / (t[-1] - t[0])], 1)[ok] / err[ok, None]
-        if np.linalg.matrix_rank(X) < 2:
+        if ok.sum() < 2 or np.linalg.matrix_rank(X) < 2:
             fits.append((np.inf, 0., np.inf))
             continue
         C = np.linalg.inv(X.T @ X)

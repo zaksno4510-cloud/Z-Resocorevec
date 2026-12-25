@@ -10,7 +10,8 @@ from zreso.compare import compare
 from zreso.ends import bounded
 from zreso.places import OUTSIDE
 from zreso.read import Picture
-from zreso.report import changes_picture, colour_picture, say_changes
+from zreso.draw import changes_picture, colour_picture
+from zreso.report import say_changes
 
 
 def xray(v, name="x"):
@@ -122,4 +123,4 @@ def test_welds_from_the_command(tmp_path, capsys):
     assert main(["normal", *(str(tmp_path / f"良品{s}.npy") for s in range(4)), "--people", "-o", str(tmp_path / "良品.npz")]) == 0
     assert main(["compare", str(tmp_path / "良品.npz"), str(tmp_path / "今.npy"), "--field", "xray", "-o", str(tmp_path / "答え")]) == 1
     assert "範囲の外" in capsys.readouterr().out
-    assert "範囲の外" in (tmp_path / "答え" / "見る画面.html").read_text(encoding="utf-8")
+    assert "範囲の外" in (tmp_path / "答え" / "結果を見る.html").read_text(encoding="utf-8")

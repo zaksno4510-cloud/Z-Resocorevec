@@ -6,7 +6,8 @@ import pytest
 from zreso import motion as M, square as Q, tree as E
 from zreso.cli import main
 from zreso.compare import CompareError, compare
-from zreso.read import Picture
+from zreso.normal import build
+from zreso.read import Picture, shrink
 
 OLD = [(20, 20), (280, 25), (275, 205), (25, 200)]
 NOW = [(45, 30), (262, 48), (290, 200), (12, 190)]
@@ -36,10 +37,26 @@ def test_four_points_lay_a_steep_picture():
     """強い斜め。点を 1 px ほど選び間違えても、残りは自動の合わせが詰める"""
     ref, test = _seen(_scene(), 1), _seen(_scene(True), 2, H)
     off = np.random.default_rng(1).normal(0, .7, (4, 2))
-    got = compare(Q.by_points(ref, test, OLD, np.float32(NOW) + off), test)
     at = cv2.perspectiveTransform(np.float32([[(150, 110)]]), H)[0, 0]
-    assert len(got["changes"]) == 1 and np.hypot(*(got["changes"][0]["at"] - at)) < 3
-    assert any("四つの点" in n for n in got["notes"])
+    old, laid = Q.start(ref, test, OLD, np.float32(NOW) + off)
+    for got in (compare(Q.by_points(ref, test, OLD, np.float32(NOW) + off), test), compare(old, test, laid=laid)):
+        assert len(got["changes"]) == 1 and np.hypot(*(got["changes"][0]["at"] - at)) < 3
+        assert any("四つの点" in n for n in got["notes"])
+
+
+def test_four_points_with_a_book_of_goods():
+    """良品の台帳は置き直さず、重ね方だけを渡す。縮めた台帳でも、点も答えも、渡された絵の画素で言う"""
+    goods = [_seen(_scene(), 10 + k) for k in range(5)]
+    test, near = _seen(_scene(True), 2, H), np.float32(NOW) + np.random.default_rng(2).normal(0, .7, (4, 2))
+    at = cv2.perspectiveTransform(np.float32([[(150, 110)]]), H)[0, 0]
+    for book in (build(goods), build([shrink(p, .7) for p in goods])):
+        ref, laid = Q.start(book, test, OLD, near)
+        got = compare(ref, test, laid=laid)
+        top, *more = got["changes"]                           # 縮めた台帳では、強い斜めの縁の直し残りが一つ「はっきりしない」に出る。自動で合わせた時も同じ
+        assert np.hypot(*(top["at"] - at)) < 3 and top["trust"] == "red" and len(more) <= 1 and not any(r["views"]["taking"] for r in more)
+        assert any("四つの点" in n for n in got["notes"])
+    with pytest.raises(CompareError):
+        Q.by_points(build(goods), test, OLD, NOW)
 
 
 def test_bad_points_are_refused():

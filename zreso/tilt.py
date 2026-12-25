@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from . import align as AL
+from .work import each, gather, median, pulls
 
 SIZES = .5, .58, .66, .76, .87, 1., 1.15, 1.32, 1.52, 1.75        # 前の絵の遠さ ÷ 今の絵の遠さの、総当たりの刻み（2 割の違いまでは、細かく詰める側が追いつく）
 TURNS = -18., -12., -6., 0., 6., 12., 18.       # 度
@@ -27,9 +28,11 @@ def _full(M) -> np.ndarray:
 
 
 def _spots(H, h, w):
-    y, x = np.mgrid[:h, :w].astype(np.float32)
-    k = H[2, 0] * x + H[2, 1] * y + H[2, 2]
-    return np.float32((H[0, 0] * x + H[0, 1] * y + H[0, 2]) / k), np.float32((H[1, 0] * x + H[1, 1] * y + H[1, 2]) / k)
+    """今の絵の画素ごとの、前の絵での場所（右, 下）"""
+    x, y = np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64)[:, None]
+    row = lambda q: q[0] * x + (q[1] * y + q[2])                                             # noqa: E731
+    k = row(H[2])
+    return np.float32(row(H[0]) / k), np.float32(row(H[1]) / k)
 
 
 def _corners(H, h, w) -> np.ndarray:
@@ -64,9 +67,10 @@ def _fair(H, a, b) -> bool:
 
 def _light(W, T, w, x, y):
     """T ≒ (倍 ＋ 横の傾き・x ＋ 縦の傾き・y) × W ＋ 足し。撮る向きが変わると照明の当たり方も傾くので、絵の傾きと取り違えないよう、同時に当てはめる。戻り値は (W に合わせた値, 倍)"""
-    J = np.stack([W, W * x, W * y, np.ones_like(W)], 1)
-    k = np.linalg.solve((J * w[:, None]).T @ J + 1e-9 * w.sum() * np.eye(4), J.T @ (w * T))
-    return J @ k, k[0] + k[1] * x + k[2] * y
+    S, right = gather(lambda s: (W[s], W[s] * x[s], W[s] * y[s], np.ones(len(W[s]))), w, T)
+    k = np.linalg.solve(S + 1e-9 * w.sum() * np.eye(4), right)
+    times = k[0] + k[1] * x + k[2] * y
+    return times * W + k[3], times
 
 
 def _refine(ref, test, ok_ref, ok_test, H, turns, first=0, fair=False):
@@ -79,36 +83,40 @@ def _refine(ref, test, ok_ref, ok_test, H, turns, first=0, fair=False):
     gx, gy = (cv2.Sobel(ref, cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1)))
     steep = cv2.GaussianBlur(gx * gx + gy * gy, (0, 0), 2.)
     dull = [AL._duller(g) for g in (ref, test)] if fair else None
-    out = None
+    fine = None
     for turn in range(first, first + turns):
         slack = max(AL.SLACK, .6 ** turn)
         u, v = _spots(H, h, w)
         see = (cv2.remap(ok_ref, u, v, cv2.INTER_LINEAR, borderValue=0) > .99) & ok_test
         if see.sum() < max(200, .15 * see.size):
             return None
-        W = cv2.remap(ref, u, v, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)[see].astype(np.float64)
-        X, Y = (cv2.remap(g, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[see].astype(np.float64) for g in (gx, gy))
-        real = cv2.remap(steep, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[see]
-        T, xs, ys, us, vs = (q[see].astype(np.float64) for q in (test, x, y, u, v))
+        at = np.flatnonzero(see)
+        seen = lambda q: q.ravel().take(at).astype(np.float64)                             # noqa: E731, B023
+        put = lambda q, way=cv2.INTER_LINEAR: seen(cv2.remap(q, u, v, way, borderMode=cv2.BORDER_REPLICATE))          # noqa: E731, B023
+        if slack == AL.SLACK and fine is None:
+            fine = AL.Fine(ref)
+        W, X, Y = seen(fine(u, v)) if fine else put(ref, cv2.INTER_CUBIC), put(gx), put(gy)
+        T, xs, ys, us, vs = (seen(q) for q in (test, x, y, u, v))
         fit, k = _light(W, T, np.ones_like(T), xs, ys)
         e = T - fit
         few = e[::max(1, len(e) // 20000)]
-        mid = np.median(few)
-        s = max(1.4826 * np.median(np.abs(few - mid)), AL.LEAST)
+        mid = median(few)
+        s = max(1.4826 * median(np.abs(few - mid)), AL.LEAST)
         e = e - mid
         wt = 1 / (1 + e * e / (9 * s * s + (3 * slack * k) ** 2 * (X * X + Y * Y))) ** 2
         rough = .5 * AL.FLAT * s * s                          # 雑音が作る傾きの 2 乗（前の絵の分だけ。たて・よこの合計）
-        wt = wt * np.clip(1 - rough / np.maximum(real, 1e-12), 1e-3, 1)       # のっぺりした所の傾きは、ほとんどが雑音が作った物。その分だけ、手がかりを割り引く
+        real = np.clip(1 - rough / np.maximum(put(steep), 1e-12), 1e-3, 1)       # のっぺりした所の傾きは、ほとんどが雑音が作った物。その分だけ、手がかりを割り引く
+        wt *= real
         fit, k = _light(W, T, wt, xs, ys)
         e, W0 = T - fit, W
         if fair:                                              # 照明のゆるいむらを引いて詰める
-            even = AL._Even(see, W)
+            even, loose = AL._Even(see, W), (3 * slack * k) ** 2 * (X * X + Y * Y)
             for _ in range(2):
                 even.weigh(wt, s)
                 e = e - even(e)
                 few = e[::max(1, len(e) // 20000)]
-                s = max(1.4826 * np.median(np.abs(few - np.median(few))), AL.LEAST)
-                wt = 1 / (1 + e * e / (9 * s * s + (3 * slack * k) ** 2 * (X * X + Y * Y))) ** 2 * np.clip(1 - rough / np.maximum(real, 1e-12), 1e-3, 1)
+                s = max(1.4826 * median(np.abs(few - median(few))), AL.LEAST)
+                wt = 1 / (1 + e * e / (9 * s * s + loose)) ** 2 * real
             even.weigh(wt, s)
             X, Y, W = X - even(X), Y - even(Y), W - even(W)
             e = e - even(e)
@@ -117,37 +125,39 @@ def _refine(ref, test, ok_ref, ok_test, H, turns, first=0, fair=False):
         G = G / G[2, 2]
         d = G[2, 0] * xs + G[2, 1] * ys + 1
         A, B = k * X / d, k * Y / d
-        far = A * us + B * vs
-        J = [A * xs, A * ys, A, B * xs, B * ys, B, -far * xs, -far * ys, W, W * xs, W * ys, np.ones_like(W)]
-        if fair:                                              # 細かさの違いも、いっしょに解く（ぼけの分を、ずれと読まない）
-            J.append(np.median(k) * cv2.remap(dull[0], u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[see].astype(np.float64) + dull[1][see])      # 二枚の平均で。片方だけだと、その絵の雑音の分だけ、かたよる
-        J, many = np.stack(J, 1), len(J)
-        size = np.sqrt((J * J * wt[:, None]).sum(0)) + 1e-12
-        J = J / size
-        S = (J * wt[:, None]).T @ J
-        o, m = np.zeros_like(xs), np.sqrt(wt * rough / 2) * np.abs(k / d)
-        N1, N2 = (np.stack(q, 1) * m[:, None] / size[:8] for q in ((xs, ys, o + 1, o, o, o, -us * xs, -us * ys), (o, o, o, xs, ys, o + 1, -vs * xs, -vs * ys)))
-        N0 = np.zeros((many, many))
-        N0[:8, :8] = N1.T @ N1 + N2.T @ N2                    # 雑音の傾きの分だけ、手がかりが多く見えている。引かないと一歩が小さくなり、形の少ない絵では着く前に止まる
+        # 細かさの違いも、いっしょに解く（ぼけの分を、ずれと読まない）。二枚の平均で。片方だけだと、その絵の雑音の分だけ、かたよる
+        blur = median(k) * put(dull[0]) + seen(dull[1]) if fair else None
+
+        def terms(s):
+            p, q, a, b, i = xs[s], ys[s], A[s], B[s], W[s]
+            far = a * us[s] + b * vs[s]
+            return a * p, a * q, a, b * p, b * q, b, -far * p, -far * q, i, i * p, i * q, np.ones(len(p)), *((blur[s],) if fair else ())
+        S, right = gather(terms, wt, e)
+        many, size = len(S), np.sqrt(np.diag(S)) + 1e-12
+        S, right = S / size / size[:, None], right / size
+        q = gather(lambda s: (xs[s], ys[s], np.ones(len(xs[s])), -us[s] * xs[s], -us[s] * ys[s], -vs[s] * xs[s], -vs[s] * ys[s]), wt * rough / 2 * (k / d) ** 2)
+        N0 = np.zeros((many, many))                           # 雑音の傾きの分だけ、手がかりが多く見えている。引かないと一歩が小さくなり、形の少ない絵では着く前に止まる
+        for on, of in (([0, 1, 2, 6, 7], [0, 1, 2, 3, 4]), ([3, 4, 5, 6, 7], [0, 1, 2, 5, 6])):
+            N0[np.ix_(on, on)] += q[np.ix_(of, of)]
+        N0 = N0 / size / size[:, None]
         try:
             most = float(np.linalg.eigvals(np.linalg.solve(S + 1e-9 * np.eye(many), N0)).real.max())
             inv = np.linalg.inv(S - min(1., .9 / max(most, 1e-9)) * N0 + 1e-9 * np.eye(many))
         except np.linalg.LinAlgError:
             return None
-        step = inv @ (J.T @ (wt * e)) / size
+        step = inv @ right / size
         G = G + np.float64([[step[0], step[1], step[2]], [step[3], step[4], step[5]], [step[6], step[7], 0]])
         was, H = _corners(H, h, w), G @ N
         H = H / H[2, 2]
         if not np.isfinite(H).all() or not _fair(H, ref.shape, test.shape):
             return None
-        area = np.minimum(((ys * r + c[1]) * AL.PARTS / h).astype(int), AL.PARTS - 1) * AL.PARTS + np.minimum(((xs * r + c[0]) * AL.PARTS / w).astype(int), AL.PARTS - 1)
-        pull = np.stack([np.bincount(area, J[:, j] * wt * e, AL.PARTS ** 2) for j in range(many)], 1)        # 区画ごとの言い分の食い違い
-        cov = [(q / size / size[:, None])[:8, :8] for q in (inv @ S @ inv * float((wt * e * e).sum() / wt.sum()) * 16, inv @ (pull.T @ pull) @ inv)]
-        cw, ct = W0 - W0.mean(), T - T.mean()
-        out = H, e, float((cw * ct).sum() / (np.sqrt((cw ** 2).sum() * (ct ** 2).sum()) + 1e-12)), cov
         if slack == AL.SLACK and np.abs(_corners(H, h, w) - was).max() < .003:
             break
-    return out
+    area = np.minimum(((ys * r + c[1]) * AL.PARTS / h).astype(int), AL.PARTS - 1) * AL.PARTS + np.minimum(((xs * r + c[0]) * AL.PARTS / w).astype(int), AL.PARTS - 1)
+    pull = pulls(terms, wt * e, area, AL.PARTS ** 2) / size                                      # 区画ごとの言い分の食い違い
+    cov = [(q / size / size[:, None])[:8, :8] for q in (inv @ S @ inv * float((wt * e * e).sum() / wt.sum()) * 16, inv @ (pull.T @ pull) @ inv)]
+    cw, ct = W0 - W0.mean(), T - T.mean()
+    return H, e, float((cw * ct).sum() / (np.sqrt((cw ** 2).sum() * (ct ** 2).sum()) + 1e-12)), cov
 
 
 def degrees(H, shape, ref_shape) -> float:
@@ -174,8 +184,10 @@ def _far(a, b, oa, ob, most: int) -> list:
     fa, fb = even(a, np.float32(oa > .99)), even(b, np.float32(ob))
     F = lambda v: np.fft.rfft2(v, (n, n))                                                  # noqa: E731
     Tm, T, T2 = F(np.float32(ob)), F(fb), F(fb * fb)
-    out = []
-    for z in SIZES:
+
+    def one(z):
+        """その遠さで、回りを全部試した：[(説明できた量, 置き方)]"""
+        out = []
         for t in TURNS:
             q = np.radians(t)
             k = z * min(w0 / w, h0 / h)
@@ -195,6 +207,8 @@ def _far(a, b, oa, ob, most: int) -> list:
                 dy, dx = (v - n if v > n // 2 else v for v in (y, x))
                 out.append((top, _full(M) @ np.float64([[1, 0, -dx], [0, 1, -dy], [0, 0, 1]])))
                 gain[np.ix_(np.arange(y - 5, y + 6) % n, np.arange(x - 5, x + 6) % n)] = 0
+        return out
+    out = [q for some in each(one, SIZES) for q in some]
     keep = []
     for _, H in sorted(out, key=lambda q: -q[0]):
         if all(np.hypot(*(_corners(H, h, w) - _corners(K, h, w)).T).max() > 6 for K in keep):
@@ -222,8 +236,8 @@ def _told(ra, tb, oa, ob, H, s) -> np.ndarray:
     for _ in range(4):
         fit, times = _light(W, T, wt, x, y)
         e = T - fit
-        wt = 1 / (1 + ((e - np.median(e)) / (3 * s)) ** 2) ** 2
-    if np.median(times) <= .1:                                # 白黒が逆・まったく合わない
+        wt = 1 / (1 + ((e - median(e)) / (3 * s)) ** 2) ** 2
+    if median(times) <= .1:                                # 白黒が逆・まったく合わない
         return out
     bins = 128
     p0 = np.histogram(tb[ob], bins, (0, 1))[0].astype(np.float64)
@@ -254,10 +268,10 @@ def tilt(ref, test, miss_ref, miss_test, laid: AL.Laid) -> AL.Laid:
         starts = [U @ H @ np.linalg.inv(V) for H in ways]
         if size == sizes[-1]:
             starts += _far(ra, tb, oa, ob, 6)
-        got = [g for H in starts if (g := _refine(ra, tb, oa, ob, H, 15))]
+        got = [g for g in each(lambda H: _refine(ra, tb, oa, ob, H, 15), starts, tb.size) if g]               # noqa: B023
         if not got:
             return laid
-        sd = max(min(1.4826 * float(np.median(np.abs(g[1]))) for g in got), AL.LEAST)
+        sd = max(min(1.4826 * float(median(np.abs(g[1]))) for g in got), AL.LEAST)
         good = [float(_told(ra, tb, oa, ob, g[0], max(sd, AL.FINE)).sum()) for g in got]
         order = sorted(range(len(got)), key=lambda k: -good[k])
         keep = [k for i, k in enumerate(order[:2 if size != sizes[0] else 1]) if i == 0 or good[k] > .5 * good[order[0]]]
@@ -305,10 +319,16 @@ def _choose(ra, tb, oa, ob, a, laid, flat, H, g, sd, shape):
     worst = float(worst)
     if move < max(TELL, AL.SURE * worst) or lost and worst > 3 * AL.LOST or g[2] < AL.LIKE or (not lost and (gain < 24 or gain - one < .2 * gain)):
         return laid
+    return AL.Laid(H, "重ねた", worst, g[2], slack=laid.slack, lean=lean(H, shape, a.shape, move, worst), vague=laid.vague)
+
+
+def lean(H, shape, ref_shape, move=None, worst=0.) -> dict:
+    """斜めの分まで含む重ね方の、絵の真ん中でのずれ・回り・大きさと、傾き。shape・ref_shape：今の絵と前の絵の (高さ, 幅)。move：傾きを直して、いちばん動いた隅の px"""
+    h, w = shape
     c = np.float64([(w - 1) / 2, (h - 1) / 2, 1])
     q = H @ c
     J = (H[:2, :2] - np.outer(q[:2] / q[2], H[2, :2])) / q[2]
-    size, turn = float(np.sqrt(abs(np.linalg.det(J)))), float(np.degrees(np.arctan2(J[1, 0] - J[0, 1], J[0, 0] + J[1, 1])))
-    lean = {"shift": [round(float(v), 3) for v in q[:2] / q[2] - c[:2] * (np.float64(a.shape[::-1]) - 1) / (np.float64([w, h]) - 1)], "size": round(size, 5), "turn": round(turn, 4),
-            **({"tilt_deg": round(degrees(H, shape, a.shape), 1), "tilt_px": round(move, 2)} if _not_flat(H, h, w) > max(TELL, AL.SURE * worst) else {})}
-    return AL.Laid(H, "重ねた", worst, g[2], slack=laid.slack, lean=lean, vague=laid.vague)
+    bent = _not_flat(H, h, w)
+    return {"shift": [round(float(v), 3) for v in q[:2] / q[2] - c[:2] * (np.float64(ref_shape[::-1]) - 1) / (np.float64([w, h]) - 1)],
+            "size": round(float(np.sqrt(abs(np.linalg.det(J)))), 5), "turn": round(float(np.degrees(np.arctan2(J[1, 0] - J[0, 1], J[0, 0] + J[1, 1]))), 4),
+            **({"tilt_deg": round(degrees(H, shape, ref_shape), 1), "tilt_px": round(bent if move is None else move, 2)} if bent > max(TELL, AL.SURE * worst) else {})}

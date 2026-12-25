@@ -15,6 +15,7 @@ from pathlib import Path
 HOME = Path(__file__).parent / "locales"
 # 言語によらない名前（JSON と API で使う）
 IDS = {"増えた": "added", "消えた": "removed", "変わった": "changed", "形が変わった": "reshaped", "動いた（元の所）": "moved_from", "動いた（来た所）": "moved_to", "左右で違う": "asymmetric", "丸い影": "round_shadow", "範囲の外": "outside_range",
+       "ここだけ小さい": "smaller_than_peers", "ここだけ大きい": "larger_than_peers", "ここだけ、様子が違う": "unlike_peers", "ここだけ、全体の濃さが違う": "tone_unlike_peers", "並びの中で、ここだけ無い": "missing_from_row", "並びから外れている": "out_of_row", "縦横": "grid", "一列": "row", "円": "ring",
        "同じ": "identical", "違いは見つからない": "no_difference_found", "違う所がある": "different", "比べられない": "cannot_compare",
        "基準の中": "within_limits", "基準を超えた物がある": "over_limits", "人が見る": "needs_a_person", "重ねた": "aligned", "そのまま": "as_is", "動かさない": "kept_still", "確かめられない": "unconfirmed"}
 MARKS = str.maketrans({"（": " (", "）": ")", "、": ", ", "。": ". ", "・": ", ", "：": ": ", "　": "  ", "〜": "–", "「": "“", "」": "”", "［": "[", "］": "] ", "！": "!", "？": "?"})
@@ -39,6 +40,11 @@ class Say(str):
 def phrase(form: str, *put) -> Say:
     """form の {0} {1} … に put を入れた文"""
     return Say(form.format(*put), ("put", form, put))
+
+
+def own(name: str) -> Say:
+    """使う人が付けた名前。どの言語でも、訳さずそのまま出す（部品表と突き合わせられるように）"""
+    return Say(name, ("own", "", ()))
 
 
 def phrases(between: str, many) -> Say:
@@ -72,6 +78,8 @@ def to(lang: str, v):
     if how is None:
         return book.get(str(v)) or _again(lang, str(v)) or _marks(str(v))
     way, text, many = how
+    if way == "own":
+        return str(v)
     if way == "join":
         return _marks(text).join(to(lang, w) for w in many)
     return (book.get(text) or _marks(text)).format(*(to(lang, w) for w in many))
@@ -116,5 +124,5 @@ def ids(v):
     """辞書の kind・verdict・how のとなりに、言語によらない名前（kind_id など）を足す"""
     if isinstance(v, dict):
         out = {k: ids(w) for k, w in v.items()}
-        return {**out, **{f"{k}_id": IDS[v[k]] for k in ("kind", "verdict", "how") if isinstance(v.get(k), str) and v[k] in IDS}}
+        return {**out, **{f"{k}_id": IDS[v[k]] for k in ("kind", "verdict", "how", "order") if isinstance(v.get(k), str) and v[k] in IDS}}
     return [ids(w) for w in v] if isinstance(v, (list, tuple)) else v

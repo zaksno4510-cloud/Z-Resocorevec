@@ -11,10 +11,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 from . import align as AL
+from .base import CompareError, digits
 from .say import phrase
+from .work import median
 
 ACROSS = 16                  # 長い辺を、およそ何マスに分けるか
 NICE = (1, 2, 2.5, 5, 10)    # きりの良い大きさ
@@ -38,9 +41,9 @@ class Sheet:
 
     def name(self, no: int) -> str:
         if not 1 <= no <= self.rows * self.cols:
-            raise ValueError(phrase("シートに {0} 番はありません（1〜{1}）", no, self.rows * self.cols))
+            raise CompareError(phrase("位置番号 {0} はありません（1〜{1}）", no, self.rows * self.cols))
         r, c = divmod(int(no) - 1, self.cols)
-        return phrase("{0}-{1}", letters(r), c + 1)
+        return f"{letters(r)}-{c + 1}"
 
     def number(self, name: str) -> int:
         """C-7 → 通し番号"""
@@ -52,9 +55,9 @@ class Sheet:
                     raise ValueError
                 row = row * 26 + ord(k) - 64
         except ValueError:
-            raise ValueError(phrase("マスの番号は C-7 の形です：{0}", name)) from None
+            raise CompareError(phrase("マスの番号は C-7 の形です：{0}", name)) from None
         if not (1 <= row <= self.rows and 1 <= col <= self.cols):
-            raise ValueError(phrase("シートに {0} はありません（A-1〜{1}-{2}）", name, letters(self.rows - 1), self.cols))
+            raise CompareError(phrase("位置番号 {0} はありません（A-1〜{1}-{2}）", name, letters(self.rows - 1), self.cols))
         return (row - 1) * self.cols + col
 
     def box(self, no: int) -> list:
@@ -80,23 +83,35 @@ def make(shape, spacing=None, cell: float | None = None) -> Sheet:
     if cell is None:
         want = max(h * gap[0], w * gap[1]) / ACROSS
         step = 10. ** np.floor(np.log10(want))
-        cell = min((step * k for k in NICE), key=lambda v: abs(np.log(v / want)))
+        sizes = [step * k for k in NICE] + [step / t * k for t in (10, 100) for k in NICE[:-1]]
+        fit = [v for v in sizes if 2 * max(gap) <= v < 2 * min(h * gap[0], w * gap[1])]             # 細長い絵では、短い辺にも入る大きさ
+        cell = min(fit, key=lambda v: abs(np.log(v / want))) if fit else 2 * max(gap)
+        return Sheet(w, h, tuple(cell / g for g in gap), float(cell) if spacing else None)
     px = tuple(cell / g for g in gap)
     if min(px) < 2:
-        raise ValueError("マスが細か過ぎます（2 px 以上にしてください）")
+        raise CompareError("マスが細か過ぎます（2 px 以上にしてください）")
     if px[0] >= 2 * h or px[1] >= 2 * w:
-        raise ValueError("マスが、絵より大きいです")
+        raise CompareError("マスが、画像より大きいです")
     return Sheet(w, h, px, float(cell) if spacing else None)
 
 
-def put(sheet: Sheet, laid: AL.Laid | None, shape) -> np.ndarray:
-    """今の絵の画素ごとの、シートの通し番号（シートの外は 0）"""
+def on_sheet(laid: AL.Laid | None, shape, k: float = 1., full=None) -> tuple[np.ndarray, np.ndarray]:
+    """今の絵の画素ごとの、貼った絵での場所（x, y。画素の左上の角が 0）。k, full：縮めて比べた時の、元の大きさが何倍かと、元の大きさ"""
     h, w = shape[:2]
     if laid is None:
         y, x = np.mgrid[:h, :w].astype(np.float32)
     else:
         x, y = AL.where(laid, h, w)
-    x, y = x + .5, y + .5                                     # 画素のまん中が整数なので、画素の左上の角を 0 にそろえる
+    x, y = (x + .5) * k, (y + .5) * k                         # 画素のまん中が整数なので、画素の左上の角を 0 にそろえる
+    if k != 1:
+        back = np.float32([[1 / k, 0, .5 / k - .5], [0, 1 / k, .5 / k - .5]])
+        x, y = (cv2.warpAffine(v, back, full[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE) for v in (x, y))
+    return x, y
+
+
+def put(sheet: Sheet, laid: AL.Laid | None, shape, k: float = 1., full=None) -> np.ndarray:
+    """今の絵の画素ごとの、シートの通し番号（シートの外は 0）"""
+    x, y = on_sheet(laid, shape, k, full)
     r, c = np.floor(y / sheet.cell[0]).astype(np.int32), np.floor(x / sheet.cell[1]).astype(np.int32)
     inside = (x >= 0) & (y >= 0) & (x < sheet.width) & (y < sheet.height)
     return np.where(inside, r * sheet.cols + c + 1, 0).astype(np.int32)
@@ -113,7 +128,7 @@ def table(sheet: Sheet, cells: np.ndarray, see: np.ndarray, old: np.ndarray, now
     full = calm & (seen >= .9 * np.prod(sheet.cell))
     full[0] = False
     # ±：何も変わっていないマスどうしの、差のばらつき。画素が少ないマスほど大きい
-    wide = 1.4826 * float(np.median(np.abs(gap[full] - np.median(gap[full])))) if full.sum() >= FEWEST else None
+    wide = 1.4826 * float(median(np.abs(gap[full] - median(gap[full])))) if full.sum() >= FEWEST else None
     held = lambda lab: _held(flat, lab.ravel(), n)            # noqa: E731
     hits, groups = held(marks), held(things) if things is not None else {}
     whole = {k: np.bincount(lab.ravel()) for k, lab in (("m", marks), ("t", things)) if lab is not None}
@@ -123,8 +138,7 @@ def table(sheet: Sheet, cells: np.ndarray, see: np.ndarray, old: np.ndarray, now
             continue
         row = {"cell": sheet.name(no), "no": int(no), "box": sheet.box(no), "px": int(px[no]), "seen": round(float(seen[no] / px[no]), 3)}
         if seen[no]:
-            row.update(was=round(float(was[no]), 4), now=round(float(new[no]), 4),
-                       difference=[round(float(gap[no]), 4), None if wide is None else round(wide * float(np.sqrt(np.prod(sheet.cell) / seen[no])), 4)])
+            row.update(was=digits(was[no]), now=digits(new[no]), difference=[digits(gap[no]), None if wide is None else digits(wide * float(np.sqrt(np.prod(sheet.cell) / seen[no])))])
         share = lambda k, count, kind: {"no": int(k), "px": int(count), "of_cell": round(float(count / px[no]), 3), "of_it": round(float(count / whole[kind][k]), 3)}      # noqa: E731
         row["changes"] = [share(k, v, "m") for k, v in hits.get(int(no), []) if k <= sure]
         maybe = [share(k, v, "m") for k, v in hits.get(int(no), []) if k > sure]
@@ -141,8 +155,9 @@ def add(got: dict, ref, test, cell: float | None = None, things: np.ndarray | No
     x = got["_"]
     if x.get("marks") is None:
         return None
-    sheet = make(x["base"], ref.spacing, cell)
-    cells = put(sheet, x["laid"], x["marks"].shape)
+    k, small = x.get("scale", 1.), x.get("small", x)["marks"].shape
+    sheet = make([round(v * k) for v in x["base"]], ref.spacing and tuple(v / k for v in ref.spacing), cell)
+    cells = put(sheet, x["laid"], small, k, x["marks"].shape)
     now = np.nan_to_num(np.asarray(test.values, np.float32))
     got["cells"] = table(sheet, cells, x["see"], x["ref"], now, x["diff"], x["marks"], len(got["changes"]), things)
     on = told(got["cells"])
@@ -157,10 +172,11 @@ def add(got: dict, ref, test, cell: float | None = None, things: np.ndarray | No
 def _held(flat, lab, n) -> dict:
     """マスの通し番号 → [(群の番号, 画素の数)…]（多い順）"""
     at = lab > 0
-    pair, count = np.unique(flat[at].astype(np.int64) * (int(lab.max(initial=0)) + 1) + lab[at], return_counts=True)
+    many = int(lab.max(initial=0)) + 1
+    pair, count = np.unique(flat[at].astype(np.int64) * many + lab[at], return_counts=True)
     out: dict = {}
     for p, c in zip(pair, count):
-        cell, k = divmod(int(p), int(lab.max()) + 1)
+        cell, k = divmod(int(p), many)
         out.setdefault(cell, []).append((k, int(c)))
     return {k: sorted(v, key=lambda q: -q[1]) for k, v in out.items()}
 

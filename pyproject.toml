@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "z-resocorevec"
+description = "General-purpose, high-precision image analysis engine: finds and measures subtle change, and shows it with numbers and reasons. No AI model."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["numpy>=2.0", "scipy>=1.13", "opencv-python-headless>=4.10"]
+dynamic = ["version"]
+
+[project.scripts]
+zreso = "zreso.__main__:main"
+
+[tool.setuptools]
+packages = ["zreso"]
+
+[tool.setuptools.dynamic]
+version = {attr = "zreso.__version__"}
+
+[tool.setuptools.package-data]
+zreso = ["*.html", "fields/*.json", "locales/*.json"]

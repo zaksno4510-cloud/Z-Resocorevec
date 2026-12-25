@@ -100,3 +100,21 @@ def test_a_hidden_place_does_not_stop_the_answer():
     z = np.zeros((20, 30, 1), np.float32)
     got = CA.Causes(z, z + 1, z, np.ones((20, 30), bool))
     assert got.of(np.zeros((20, 30), bool)) == {}
+
+
+def test_a_strong_mark_makes_no_ripples():
+    """置くたびに少しずれる模様では、ばらつきを打ち消す窓が、強い傷のまわりに波紋を作る。それを別の違いと数えない。離れた所の小さい点は残る"""
+    y, x = np.mgrid[:HIGH, :WIDE]
+    base = cv2.GaussianBlur(np.float32(np.random.default_rng(1).normal(0, 1, (HIGH, WIDE))), (0, 0), 4.)
+
+    def shot(seed):
+        r = np.random.default_rng(seed)
+        M = np.float32([[1, 0, r.normal(0, .15)], [0, 1, r.normal(0, .15)]])
+        return cv2.warpAffine(60 * base / base.std(), M, (WIDE, HIGH), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT) + np.float32(r.normal(0, .3, base.shape))
+    known, spot = np.hypot(x - 60, y - 120) < 10, lambda q: np.hypot(q["at"][1] - 180, q["at"][0] - 40)
+    now = shot(50) - 120 * known - 4.4 * np.float32(np.hypot(x - 180, y - 40) < 2)
+    loud = lambda k: [q for q in RA.find(*_parts([shot(s) for s in range(8)], now), .05, 1., known=k) if q["times"] >= 1]       # noqa: E731
+    far = lambda many: sum(np.hypot(q["at"][1] - 60, q["at"][0] - 120) > 18 and spot(q) > 8 for q in many)                      # noqa: E731
+    before, after = loud(None), loud(known)
+    assert far(before) >= 4 and far(after) == 0, (far(before), far(after))
+    assert any(known[q["at"]] for q in after) and any(spot(q) < 5 for q in after)

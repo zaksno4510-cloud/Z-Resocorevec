@@ -5,6 +5,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy import ndimage
+from .work import median
 
 
 ENDS = 8                                 # いちばん暗い段と明るい段を、さらに分ける数
@@ -13,7 +14,7 @@ BINS = 24                                # 雑音を測る、明るさの段
 
 
 def mad(v: np.ndarray) -> float:
-    return 1.4826 * float(np.median(np.abs(v - np.median(v)))) if v.size else 0.
+    return 1.4826 * float(median(np.abs(v - median(v)))) if v.size else 0.
 
 
 def _curve(e, v, g, floor, ends):
@@ -27,7 +28,7 @@ def _curve(e, v, g, floor, ends):
         b = (v >= lo) & (v <= hi)
         b &= g <= np.quantile(g[b], .5) if b.sum() > 200 else True
         if b.sum() >= 80:
-            mids.append(float(np.median(v[b])))
+            mids.append(float(median(v[b])))
             sig.append(max(mad(e[b]), floor))
     sig = np.float64(sig)
     if len(sig) > 4:                                          # 一段だけ飛び出た値は、傷か縁のせい

@@ -17,6 +17,7 @@ from . import align as AL, base as B0, closer as CL, ends as EN, focus as FO, li
 from .compare import CompareError, Rules, _for_bend
 from .read import Picture, ReadError
 from .say import phrase
+from .work import each, median
 
 ODD = 6.                     # ほかの正常の揺れの何倍外れたら、その絵のその所は使わないか
 FEW = 5                      # これより少ないと、場所ごとの揺れは当てにしにくい
@@ -53,35 +54,34 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     thing は、物の上だけを見る時。物の外（台や布）は「比べていない所」になる"""
     rules = Rules(light=light, bend=bend, tilt=tilt and not people, loose=people)
     if len(pictures) < 2:
-        raise CompareError("正常の台帳には、2 枚以上要ります（5 枚以上がおすすめ）")
+        raise CompareError("正常データには、2 枚以上要ります（5 枚以上がおすすめ）")
     if people and len(pictures) < 3:
-        raise CompareError("別の人たちの台帳には、3 人以上要ります（8 人以上がおすすめ）")
+        raise CompareError("別の人たちの正常データには、3 人以上要ります（8 人以上がおすすめ）")
     raw = [B0.prepare(p) for p in pictures]
     if len({v.shape for v, _ in raw}) > 1:
-        raise CompareError("正常の絵の大きさか、色の持ち方がそろっていません")
+        raise CompareError("正常の画像の大きさか、色の持ち方がそろっていません")
+    if len({p.ratio for p in pictures}) > 1:
+        raise CompareError("正常の画像の、縮め方がそろっていません")
     if len({p.unit for p in pictures if p.unit}) > 1:
-        raise CompareError("正常の絵の、値の単位がそろっていません")
+        raise CompareError("正常の画像の、値の単位がそろっていません")
     if any(p.colours == "色と透け" for p in pictures):
-        raise CompareError("透けのある絵は、正常の台帳にまだ使えません")
+        raise CompareError("透けのある画像は、正常データにまだ使えません")
     shape, notes = raw[0][0].shape, []
     aim, off = raw[0]
     stack, ends, uneven = [], [np.atleast_3d(pictures[0].ends)], []
-    for k, (v, m) in enumerate(raw):                          # 1 枚目の場所へ重ねる
-        if k:
-            got = onto(v, m, aim, off, pictures[k], pictures[0], rules, not people)
-            if got is None:
-                raise CompareError(phrase("正常の {0} 枚目（{1}）は、ほかの絵と位置を合わせられません", k + 1, pictures[k].name))
-            stack.append(got[0])
-            uneven.append(got[2])
-            ends.append(_ends_on(pictures[k], got[1], m, off.shape))
-        else:
-            stack.append(np.where(m[..., None], np.nan, v).astype(np.float32))
+    stack.append(np.where(off[..., None], np.nan, aim).astype(np.float32))
+    for k, got in enumerate(each(lambda k: onto(*raw[k], aim, off, pictures[k], pictures[0], rules, not people), range(1, len(raw)), off.size), 1):                  # 1 枚目の場所へ重ねる
+        if got is None:
+            raise CompareError(phrase("正常の {0} 枚目（{1}）は、ほかの画像と位置を合わせられません", k + 1, pictures[k].name))
+        stack.append(got[0])
+        uneven.append(got[2])
+        ends.append(_ends_on(pictures[k], got[1], raw[k][1], off.shape))
     stack = np.stack(stack)
     aim, spread, count, odd = _sum_up(stack, ends)
     laids = None
     if people:
         whole = Picture((aim if shape[2] > 1 else aim[..., 0]).astype(np.float32), unit=pictures[0].unit, edges=_share(ends))
-        again = [onto(v, m, aim, count < max(2, len(raw) // 2), p, whole, rules) for (v, m), p in zip(raw, pictures)]
+        again = each(lambda k: onto(*raw[k], aim, count < max(2, len(raw) // 2), pictures[k], whole, rules), range(len(raw)), off.size)
         if all(g is not None for g in again):
             stack, laids = np.stack([g[0] for g in again]), [g[1] for g in again]
             ends = [_ends_on(p, l, m, off.shape) for p, l, (_, m) in zip(pictures, laids, raw)]
@@ -90,17 +90,17 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     if thing:
         ground = _ground(stack, aim, count)
         if ground is None:
-            notes.append("どの絵にも共通の模様が見つからず、物と台を見分けられない。絵の全体を比べる")
+            notes.append("どの画像にも共通の模様が見つからず、物と台を見分けられない。画像の全体を比べる")
         else:
             off |= ground
-            notes.append(phrase("物の外（良品どうしで模様がそろわず、絵の縁につながる所。台や布）とみなした、絵の {0:.0%} は比べない", ground.mean()))
+            notes.append(phrase("物の外（良品どうしで模様がそろわず、画像の縁につながる所。台や布）とみなした、画像の {0:.0%} は比べない", ground.mean()))
     aim = np.where(off[..., None], 0, aim)
     for k, o in enumerate([] if people else odd):             # 別の人たちは、形が一人ずつ違う。違う所がある事は、知らせにならない
         lab, n = ndimage.label(ndimage.binary_opening(o))
         big = [s for s, c in zip(ndimage.find_objects(lab), np.bincount(lab.ravel())[1:]) if c >= 9]
         if big:
             s = big[0]
-            notes.append(phrase("正常の {0} 枚目（{1}）に、ほかと違う所が {2} か所（一つは ({3}, {4}) あたり）。傷のある絵が混ざっていないか見てください。そこは使っていません", k + 1, pictures[k].name, len(big), (s[1].start + s[1].stop) // 2, (s[0].start + s[0].stop) // 2))
+            notes.append(phrase("正常の {0} 枚目（{1}）に、ほかと違う所が {2} か所（一つは ({3}, {4}) あたり）。傷のある画像が混ざっていないか見てください。そこは使っていません", k + 1, pictures[k].name, len(big), (s[1].start + s[1].stop) // 2, (s[0].start + s[0].stop) // 2))
     if len(raw) < FEW:
         notes.append(phrase("正常が {0} 枚と少ないので、場所ごとの揺れはまだ粗い", len(raw)))
     first = pictures[0]
@@ -113,11 +113,11 @@ def build(pictures: list[Picture], light: str = "fit", bend: bool = True, tilt: 
     out.uneven = None if people or light != "fit" else np.float32(uneven)
     if not people:
         clear = ~off & (cv2.dilate(np.uint8((np.abs(np.stack(ends)) > .02).any((0, -1))), np.ones((9, 9), np.uint8)) == 0)                # 振り切れた縁は、ぼけの手がかりにならない
-        sharp = [q[0] for v in stack if (q := FO.read(aim, np.where(np.isfinite(v), v, aim), clear & np.isfinite(v).all(-1)))]
-        out.sharp = float(np.median(sharp)) if len(sharp) > len(raw) / 2 else 0.
-    if not people and len(raw) >= CL.FEW and all(p.whole is not None and p.ratio == first.ratio for p in pictures):
+        sharp = [q[0] for q in each(lambda v: FO.read(aim, np.where(np.isfinite(v), v, aim), clear & np.isfinite(v).all(-1)), stack, off.size) if q]
+        out.sharp = float(median(sharp)) if len(sharp) > len(raw) / 2 else 0.
+    out.ratio = first.ratio
+    if first.ratio != 1 and not people and len(raw) >= CL.FEW and all(p.whole is not None for p in pictures):
         CL.learn(out, np.where(off[..., None], 0, aim).astype(np.float32), off, [(v, m, p.whole) for (v, m), p in zip(raw, pictures)], first.ratio)
-        out.ratio = first.ratio
     if people and not (laids and laids[0].strip):             # 帯（溶接など）には、左右が無い
         from .mirror import learn                             # 左右の比較は、この台帳を使う側なので、ここで読む
         learn(out, pictures, laids)
@@ -133,7 +133,7 @@ def _ground(S, mean, count) -> np.ndarray | None:
     differ = np.mean([power(np.where(np.isfinite(q), q - mean, 0)) for q in S], 0) * n / (n - 1)
     alike = power(mean) > ALIKE ** 2 / n * differ
     if not alike.all():                                       # 置くたびに向きの変わる部品（足の付いたランプなど）は、模様はそろわないが、台よりずっと大きく違う
-        alike |= differ > LIVELY ** 2 * np.median(differ[~alike])
+        alike |= differ > LIVELY ** 2 * median(differ[~alike])
     alike &= cv2.erode(np.uint8(full), np.ones((25, 25), np.uint8), borderValue=1) > 0
     alike = ndimage.binary_fill_holes(cv2.morphologyEx(np.uint8(alike), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0)
     lab, k = ndimage.label(alike)
@@ -195,8 +195,8 @@ def save(p: Picture, path) -> None:
     (goods, most), (gaps, most_gap) = _pack(p.goods), _pack(p.gaps)
     with open(path, "wb") as f:
         np.savez_compressed(f, kind="zreso-normal-1", goods=goods, most=most, gaps=gaps, most_gap=most_gap, loose=p.loose, sharp=np.float64(p.sharp), uneven=np.zeros(0, np.float32) if p.uneven is None else p.uneven, mean=p.stored, spread=p.spread, count=p.count, ends=p.ends.astype(np.float16), missing=np.zeros(p.stored.shape[:2], bool) if p.missing is None else p.missing,
-                            spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str),
-                            **({} if p.fine is None else {"fine": p.fine, "fine_gone": p.fine_gone, "fine_most": p.fine_most, "ratio": p.ratio}))
+                            spacing=np.float64(p.spacing or ()), unit=p.unit or "", colours=p.colours, inverted=p.inverted, notes=np.array(p.notes, str), ratio=p.ratio,
+                            **({} if p.fine is None else {"fine": p.fine, "fine_gone": p.fine_gone, "fine_most": p.fine_most}))
 
 
 def load(path) -> Picture:
@@ -214,11 +214,14 @@ def load(path) -> Picture:
             p.sharp = float(z["sharp"]) if "sharp" in z.files else 0.
             p.uneven = z["uneven"] if "uneven" in z.files and z["uneven"].size else None
             p.edges = z["ends"].astype(np.float32) if "ends" in z.files else None
+            p.ratio = float(z["ratio"]) if "ratio" in z.files else 1.
             if "fine" in z.files:
-                p.fine, p.fine_gone, p.fine_most, p.ratio = z["fine"], z["fine_gone"], z["fine_most"], float(z["ratio"])
+                p.fine, p.fine_gone, p.fine_most = z["fine"], z["fine_gone"], z["fine_most"]
             return p
-    except (OSError, ValueError, KeyError, EOFError) as error:
-        raise ReadError(phrase("{0}：正常の台帳として読めません", path.name)) from error
+    except (FileNotFoundError, MemoryError):
+        raise
+    except Exception as error:                                # noqa: BLE001  壊れた所によって、いろいろな失敗になる
+        raise ReadError(phrase("{0}：正常データとして読めません", path.name)) from error
 
 
 def unrest(mean: np.ndarray, spread: np.ndarray, use: np.ndarray) -> np.ndarray:
@@ -228,7 +231,7 @@ def unrest(mean: np.ndarray, spread: np.ndarray, use: np.ndarray) -> np.ndarray:
     at = np.flatnonzero(use)
     edges = np.unique(np.quantile(m.ravel()[at], np.linspace(0, 1, 25)))
     if len(edges) < 3:
-        usual = np.full(m.shape, np.median(v.ravel()[at]))
+        usual = np.full(m.shape, median(v.ravel()[at]))
     else:
         k = np.clip(np.searchsorted(edges, m.ravel()[at], "right") - 1, 0, len(edges) - 2)
         mids = .5 * (edges[1:] + edges[:-1])

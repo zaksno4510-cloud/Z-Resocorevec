@@ -21,7 +21,7 @@ def read(path) -> dict:
     """基準のファイル：{"name": 名前, "most": {"length_mm": 3, "area_mm2": 2}, "count": 0 個まで（無くてもよい）, "seen": 見えた割合の下限（既定 0.95）}"""
     try:
         got = json.loads(Path(path).read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
+    except ValueError as error:                               # JSON の形でない・文字の種類が違う
         raise CompareError(phrase("{0}：JSON として読めません（{1}）", Path(path).name, error)) from None
     return check(got)
 
@@ -64,27 +64,29 @@ def _one(row: dict, most: dict) -> tuple[str, list]:
 def judge(got: dict, rule: dict) -> dict:
     """got：compare・past・mirror の答え（どの言語で書き出した JSON でもよい）。戻り値：verdict と、そのわけ（番号つき）"""
     rule = check(rule)
-    out = {"name": rule.get("name", ""), "rule": rule, "over": [], "ask": [], "notes": []}
+    if not isinstance(got, dict):
+        raise CompareError("結果データ（compare・past・mirror が書き出した JSON）ではありません")
+    out = {"name": rule.get("name", ""), "rule": rule, "over": [], "ask": [], "unsized": 0, "notes": []}
     said = got.get("verdict_id") or IDS.get(got.get("verdict"), "")
     if said == "identical":
         return {**out, "verdict": INSIDE}
     if said == "cannot_compare" or not isinstance(got.get("changes"), list):
         return {**out, "verdict": ASK, "notes": [phrase("比べられなかった：{0}", got.get("why", ""))]}
     most, sure = rule.get("most", {}), got["changes"]
-    if "shrunk" in got and any("_mm" not in k for k in most):
-        raise CompareError("縮めて比べた答えには、px の基準は使えません。画素の間隔（--spacing）を付けて比べ、mm の基準を使ってください")
     for rows, certain in ((sure, True), (got.get("maybe", []), False)):
         for r in rows:
             state, why = _one(r, most)
             if state == "over" and certain:
                 out["over"].append({"no": r["no"], "why": why})
-            elif state in ("over", "near") or state == "blank" and certain:                # 弱い候補の、大きさが測れないだけの物まで全部渡すと、見る物だらけになる
+            elif state in ("over", "near") or state == "blank" and certain:
                 out["ask"].append({"no": r["no"], "why": why, "certain": certain})
+            elif state == "blank":                            # 弱い候補の、大きさが測れないだけの物まで全部渡すと、見る物だらけになる。数だけは知らせる
+                out["unsized"] += 1
     if "count" in rule and len(sure) > rule["count"]:
         out["over"].append({"no": None, "why": [{"what": "count", "limit": rule["count"], "measured": [len(sure), 0], "state": "over"}]})
     seen = got.get("seen", 1.) * (1 - got.get("clipped", 0.))
     if seen < rule.get("seen", SEEN):
-        out["notes"].append(phrase("絵の {0:.1%} は、写っていないか、振り切れていて、調べていない", 1 - seen))
+        out["notes"].append(phrase("画像の {0:.1%} は、写っていないか、白飛びか黒つぶれで、調べていない", 1 - seen))
     if got.get("more"):
         out["notes"].append("違う所が多過ぎて、全部は並べていない")
     out["verdict"] = OVER if out["over"] else ASK if out["ask"] or out["notes"] else INSIDE

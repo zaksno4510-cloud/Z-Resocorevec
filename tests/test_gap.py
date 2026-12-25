@@ -95,8 +95,26 @@ def test_from_the_command(tmp_path, capsys):
     assert main(["gap", a, b, "--spacing", "0.2", "-o", str(tmp_path / "out")]) == 1
     said = capsys.readouterr().out
     assert "広がった" in said and "mm" in said
-    got = json.loads((tmp_path / "out" / "間隔の答え.json").read_text(encoding="utf-8"))
+    got = json.loads((tmp_path / "out" / "間隔の結果データ.json").read_text(encoding="utf-8"))
     assert got["gaps"][0]["was"]["mm"][0] == pytest.approx(.2 * got["gaps"][0]["was"]["gap"][0], abs=1e-3) and (tmp_path / "out" / "間隔の図.png").exists()
     assert {q for g in got["gaps"] for q in g["things"]} <= {"1", "2", "3", "4"}
     assert main(["gap", a]) == 0 and "→" not in capsys.readouterr().out
     assert main(["gap", a, "--line", "1,2,3"]) == 2
+
+
+def test_plates_with_a_printed_rim():
+    """白い縁取りのある、平行な縁の板：縁取りを間の物と数えず、三つのすき間を全部測る（となりのすき間は、作りの上で同じ長さ）"""
+    from zreso import sample
+    from zreso.read import Picture
+    got = [p["was"]["gap"] for p in G.measure(Picture(sample.picture()))["gaps"]]
+    near = [g for g, _ in got if abs(g - 49.7) < 1]
+    assert len(near) == 3 and max(near) - min(near) < .3
+
+
+def test_one_gone_part_does_not_break_the_other_pairs():
+    """四つのうち一つが消え、一つが動いた：残りの組は、隣とずれずに比べられる"""
+    from zreso import sample
+    got = G.measure(Picture(sample.picture()), Picture(sample.picture(True)))["gaps"]
+    both = {g["history"] for g in got if g["now"] and abs(g["was"]["gap"][0] - 49.7) < 1}
+    wide = [g["change"][0] for g in got if g["history"] == "広がった"]
+    assert both == {"同じ", "広がった"} and len(wide) == 1 and 8 < wide[0] < 10

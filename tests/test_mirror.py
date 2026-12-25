@@ -47,7 +47,7 @@ def test_a_thing_on_one_side_is_told_as_a_pair():
     rows = [c for c in got["changes"] if near([c], 85, 90, 12) or near([c["mirror"]], 85, 90, 12)]
     assert got["verdict"] == "左右で違う所がある" and len(rows) == 1 and rows[0]["kind"] == "左右で違う" and len(got["changes"]) <= 2
     both = sorted([rows[0]["at"], rows[0]["mirror"]["at"]])
-    assert abs(both[0][0] + both[1][0] - 260) < 14 and {rows[0]["side"]} <= {"絵の左", "絵の右"}                       # 向かい側は、軸をはさんで反対の同じ所
+    assert abs(both[0][0] + both[1][0] - 260) < 14 and {rows[0]["side"]} <= {"画像の左", "画像の右"}                       # 向かい側は、軸をはさんで反対の同じ所
     # 傾けて撮った分だけ、軸も傾く。人そのものにも傾きがあるので、傾けない絵との差で見る（2 度は、絵の上から下までで 8.3 px）
     (x0, _), (x1, _) = got["axis"]
     (u0, _), (u1, _) = mirror._line(mirror._axis(body(50, (85, 90, 5, 60), heart=0.)), 240, 260)
@@ -115,10 +115,10 @@ def test_from_the_command(tmp_path, capsys):
     assert "4 人を覚えました（左右差は 4 人分）" in capsys.readouterr().out
     assert main(["mirror", str(tmp_path / "今.tif"), "--normals", book, "-o", str(tmp_path / "左右")]) == 1
     said = capsys.readouterr().out
-    assert "左右の軸" in said and "向かい側" in said and (tmp_path / "左右/差の色.png").exists() and "左右を返した絵" in (tmp_path / "左右/見る画面.html").read_text(encoding="utf-8")
-    page = json.loads((tmp_path / "左右/左右の答え.json").read_text(encoding="utf-8"))      # シートの番号は、調べる絵そのものに貼る
+    assert "左右の軸" in said and "向かい側" in said and (tmp_path / "左右/変化した所.png").exists() and "左右を返した画像" in (tmp_path / "左右/結果を見る.html").read_text(encoding="utf-8")
+    page = json.loads((tmp_path / "左右/左右の結果データ.json").read_text(encoding="utf-8"))      # シートの番号は、調べる絵そのものに貼る
     c = page["changes"][0]
     row, col = (int(c["at"][k] // page["sheet"]["cell_px"][k]) for k in (1, 0))
-    assert c["cells"] and (tmp_path / "左右/シートの図.png").exists() and f"{H.letters(row)}-{col + 1}" in c["cells"]
-    assert main(["compare", book, str(tmp_path / "今.tif"), "-o", str(tmp_path / "人")]) in (0, 1) and (tmp_path / "人/見る画面.html").exists()
+    assert c["cells"] and (tmp_path / "左右/位置番号の図.png").exists() and f"{H.letters(row)}-{col + 1}" in c["cells"]
+    assert main(["compare", book, str(tmp_path / "今.tif"), "-o", str(tmp_path / "人")]) in (0, 1) and (tmp_path / "人/結果を見る.html").exists()
     assert main(["mirror", str(tmp_path / "今.tif"), "--normals", str(tmp_path / "無い.npz")]) == 2

@@ -6,23 +6,26 @@
 """
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
-from . import compare as C, mirror as MI, palette as PL, parts as PT, past as PA
+from . import alone as ON, compare as C, mirror as MI, palette as PL, parts as PT, past as PA
 from .read import Picture
 from .say import phrase
 
 MODES = {                         # 名前：(呼び名, 要る物, 図の色 BGR)
-    "before": ("前の絵との差", "前の絵", (40, 40, 230)),
-    "goods": ("良品の範囲から外れた所", "良品の台帳", (0, 130, 240)),
-    "tint": ("良品のどの一枚にも無い色", "良品の台帳（色の写真）", (200, 60, 200)),
-    "part": ("あるべき物が無い・無いはずの物がある", "良品の台帳（色の写真）", (90, 200, 90)),
-    "past": ("過去の絵を全部使う", "2 枚より多い、前の絵", (160, 110, 0)),
-    "line": ("線の太さの変化", "前の絵（色の写真）", (230, 120, 20)),
+    "before": ("前の画像との差", "前の画像", (40, 40, 230)),
+    "goods": ("良品の範囲から外れた所", "良品データ", (0, 130, 240)),
+    "tint": ("良品のどの一枚にも無い色", "良品データ（色の写真）", (200, 60, 200)),
+    "part": ("あるべき物が無い・無いはずの物がある", "良品データ（色の写真）", (90, 200, 90)),
+    "past": ("過去の画像を全部使う", "2 枚より多い、前の画像", (160, 110, 0)),
+    "line": ("線の太さの変化", "前の画像（色の写真）", (230, 120, 20)),
+    "peers": ("並んだ仲間との違い", "同じ形の物が 4 個以上並んだ画像", (200, 130, 0)),
+    "plain": ("面の中の、まわりと違う所", "なめらかな一つの面の画像", (120, 80, 200)),
     "mirror": ("左右の違い", "左右がそろった物", (0, 160, 60)),
     "base": ("下地と違う色", "色の写真", (0, 190, 220)),
 }
-ALONE = ("mirror", "base")        # 比べる絵が無くても動く見方
+ALONE = ("peers", "plain", "mirror", "base")        # 比べる絵が無くても動く見方
 NEAR = 6                          # px：違う見方の印どうしが、これより近ければ同じ物とみなす
 
 
@@ -46,28 +49,22 @@ def able(now: Picture, before=(), normal=None) -> list[str]:
         out.append("past")
     if before and colour:
         out.append("line")
-    out.append("mirror")
-    if colour:
-        out.append("base")
-    return out
+    return out + ["peers", "plain", "mirror"] + ["base"] * colour
 
 
 def choose(text: str, now: Picture, before=(), normal=None) -> list[str]:
-    """auto：渡された物を使う見方。前の絵も良品も無い時だけ、一枚の中の色を見る　all：動かせる物を全部　名前を , で並べても選べる"""
+    """auto：渡された物を使う見方。前の絵も良品も無い時だけ、一枚の中を見る　all：動かせる物を全部　名前を , で並べても選べる"""
     can = able(now, before, normal)
     if text == "all":
         return can
     if text == "auto":
-        out = [m for m in can if m not in ("mirror", "base")] or [m for m in can if m == "base"]
-        if not out:
-            raise NothingToDo(phrase("比べる物が要ります。前の絵（--before）か、良品の台帳（--normal）を渡してください。左右がそろった物なら --mode mirror"))
-        return out
+        return [m for m in can if m not in ALONE] or [m for m in can if m != "mirror"]
     out = []
     for m in dict.fromkeys(q.strip() for q in text.split(",") if q.strip()):
         if m not in MODES:
-            raise NothingToDo(phrase("「{0}」という見方はありません。使えるのは {1}", m, "・".join(MODES)))
+            raise NothingToDo(phrase("「{0}」という調べ方はありません。使えるのは {1}", m, "・".join(MODES)))
         if m not in can:
-            raise NothingToDo(phrase("見方「{0}」には、{1} が要ります", phrase(MODES[m][0]), phrase(MODES[m][1])))
+            raise NothingToDo(phrase("調べ方「{0}」には、{1} が要ります", phrase(MODES[m][0]), phrase(MODES[m][1])))
         out.append(m)
     return out
 
@@ -109,7 +106,6 @@ def _touch(a, b) -> bool:
         return True
     p, q = (r["_where"] for r in (a, b))
     y0, y1, x0, x1 = max(0, x[1] - NEAR), x[1] + x[3] + NEAR, max(0, x[0] - NEAR), x[0] + x[2] + NEAR
-    import cv2
     return bool((cv2.dilate(np.uint8(p[y0:y1, x0:x1]), np.ones((2 * NEAR + 1,) * 2, np.uint8)) > 0)[q[y0:y1, x0:x1]].any())
 
 
@@ -119,6 +115,8 @@ def look(now: Picture, before=(), normal: Picture | None = None, mode: str = "au
     names = choose(mode, now, before, normal)
     told, rows, whole = {}, [], {}
     for m in names:
+        if m == "plain" and mode == "auto" and "sure" in told.get("peers", {}):              # 仲間が並んだ絵は、一つの面ではない。並んだ物が全部「まわりと違う所」になってしまう
+            continue
         try:
             if m in ("goods", "tint", "part"):
                 if "goods" not in whole:
@@ -134,6 +132,9 @@ def look(now: Picture, before=(), normal: Picture | None = None, mode: str = "au
                 many = _from_compare(got) if got["verdict"] != "比べられない" else []
             elif m == "mirror":
                 got = whole[m] = MI.compare(now, rules)
+                many = _from_compare(got) if got["verdict"] != "比べられない" else []
+            elif m in ON.WAYS:
+                got = whole[m] = ON.compare(now, rules, m)
                 many = _from_compare(got) if got["verdict"] != "比べられない" else []
             elif m == "line":
                 got = whole[m] = PL.together(before[-1], now)
@@ -171,9 +172,9 @@ def look(now: Picture, before=(), normal: Picture | None = None, mode: str = "au
         f["no"] = n
     failed = [m for m in told if "why_not" in told[m]]
     verdict = "比べられない" if len(failed) == len(told) else "違う所がある" if any(f["sure"] for f in found) else "違いは見つからない"
-    notes = [phrase("見方「{0}」では調べられなかった：{1}", phrase(MODES[m][0]), told[m]["why_not"]) for m in failed]
+    notes = [phrase("調べ方「{0}」では調べられなかった：{1}", phrase(MODES[m][0]), told[m]["why_not"]) for m in failed]
     if len(told) - len(failed) > 1:
         if set(told) & set(ALONE) and set(told) - set(ALONE):
-            notes.append(phrase("「左右の違い」と「下地と違う色」は、一枚の中だけを見るので、元からある模様も拾う。比べる絵がある時は、候補として下に並べた"))
-        notes.append(phrase("見方を足すほど、余計な知らせも増える。一つの見方でしか見えない物は、弱いという意味ではない（色だけ・太さだけが変わる傷もある）"))
+            notes.append(phrase("{0} は、一枚の中だけを見るので、元からある模様も拾う。比べる画像がある時は、候補として下に並べた", "・".join(phrase(MODES[m][0]) for m in told if m in ALONE)))
+        notes.append(phrase("調べ方を足すほど、余計な知らせも増える。一つの調べ方でしか見えない物は、弱いという意味ではない（色だけ・太さだけが変わる傷もある）"))
     return {"name": now.name, "verdict": verdict, "modes": told, "found": found, "notes": notes, "_": whole}

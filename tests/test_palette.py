@@ -58,7 +58,7 @@ def test_command(tmp_path, capsys):
     a[60:90, 80:120] = (60, 80, 130)
     cv2.imwrite(str(tmp_path / "a.png"), np.clip(a, 0, 255).astype(np.uint8))
     assert main(["--lang", "ja", "colour", str(tmp_path / "a.png"), "-o", str(tmp_path / "o")]) == 1
-    assert "の上に" in capsys.readouterr().out and (tmp_path / "o" / "色の答え.json").exists()
+    assert "の上に" in capsys.readouterr().out and (tmp_path / "o" / "色の結果データ.json").exists()
     assert main(["--lang", "en", "colour", str(tmp_path / "a.png"), "-o", str(tmp_path / "e")]) == 1
     out = capsys.readouterr().out
     assert " on " in out and not any("\u3040" <= c <= "\u30ff" for c in out)

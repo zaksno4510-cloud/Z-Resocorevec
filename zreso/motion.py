@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from scipy import ndimage
 
 from . import align as AL, base as B0, ends as EN, light as LI, noise as NO
 from .compare import CompareError, Rules
 from .read import Picture
 from .say import phrase
+from .work import median
 
 GRID = 16                    # px：升目の間
 WINDOW = 9.                  # px：窓の広さ（標準偏差）
@@ -40,7 +40,7 @@ def measure(ref: Picture, test: Picture, rules: Rules | None = None, still: np.n
         raise CompareError("色の持ち方（灰・色・透け）が違います")
     h, w = mb.shape
     if min(h, w) < 4 * GRID:
-        raise CompareError("絵が小さ過ぎて、動きの地図を作れません")
+        raise CompareError("画像が小さ過ぎて、動きの地図を作れません")
     laid = AL.align(a, b, ma, mb, vague=EN.vague(ref, test, rules))
     if laid.how == "確かめられない":
         raise CompareError("同じ形が見つからず、位置を合わせられません")
@@ -73,15 +73,18 @@ def measure(ref: Picture, test: Picture, rules: Rules | None = None, still: np.n
     size = np.hypot(move[..., 0], move[..., 1])
     e = np.sqrt((err ** 2 * move ** 2).sum(-1)) / np.maximum(size, 1e-9)
     moved = known & (size > SURE * np.maximum(e, 1e-9))
-    got = {"x": X, "y": Y, "whole": whole, "move": move, "error": err, "known": known, "moved": moved, "fit": fit}
+    lost = ~known & np.isfinite(err).all(-1) & (fit >= AGREE)      # 形はあるのに、二枚で合わない所：大きく動いたか、変わった
+    got = {"x": X, "y": Y, "whole": whole, "move": move, "error": err, "known": known, "moved": moved, "fit": fit, "lost": lost}
     stretch, wrong = _stretch(got)
     notes = []
     if known.mean() < .2:
-        notes.append(phrase("動きを測れたのは、絵の {0:.0%} だけ。残りは、手がかりになる形が無いか、二枚で絵が変わっていて分からない", known.mean()))
+        notes.append(phrase("動きを測れたのは、画像の {0:.0%} だけ。残りは、手がかりになる形が無いか、二枚で画像が変わっていて分からない", known.mean()))
     if still is None:
-        notes.append("一番多くの升目が乗る動きを、置き方の違いとみなして引いた。絵の大半がいっしょに動いた時は、分からない（動かない所を still で指定する）")
+        notes.append("一番多くの升目が乗る動きを、置き方の違いとみなして引いた。画像の大半がいっしょに動いた時は、分からない")
     got.update(size=[w, h], grid=GRID, unit=test.unit, spacing_mm=test.spacing, place={**laid.told, "matrix": [[round(float(v), 6) for v in q] for q in P]}, seen=round(float(known.mean()), 4), notes=notes, stretch=stretch, stretch_error=wrong)
-    got["parts"] = _parts(got)
+    got["parts"], got["unmatched"] = _parts(got), int(lost.sum())
+    if lost.any():
+        notes.append(phrase("形が合わず、動きを測れない所が {0} 升目ある（図の赤い枠）。およそ {1:g} px より大きく動いたか、物そのものが変わっている。大きな動きは「画像比較」で測れる", got["unmatched"], FAR))
     return got
 
 
@@ -161,7 +164,7 @@ def _once(a, b, ma, mb, laid, D, step, ref, test, rules, last=False):
     if rules.clip and rules.light == "fit":                   # 二枚とも振り切れた所は、本当の値が分からない。動きの手がかりにもしない
         clear = use & ~EN.blown(ref, test, now, ma, (h, w)).any(-1)
         use = clear if clear.sum() >= 400 else use
-    A0 = np.where(gone, np.median(A[use]), A)
+    A0 = np.where(gone, median(A[use]), A)
     fit = LI.match(A0, b, use, 1, B0.least(ref, test, A0))[0] if rules.light == "fit" else A0
     r = np.where(use, b - fit, 0).astype(np.float32)
     m = np.where(use, (b + fit) / 2, fit).astype(np.float32)
@@ -249,8 +252,7 @@ def _spread(d, trust, size, step) -> np.ndarray:
     t = np.minimum(t, 1 / LEAST ** 2) * LEAST ** 2
     for c in (0, 1):
         q = np.where(t > 0, v[..., c], np.nan)
-        mid = ndimage.generic_filter(q, lambda s: np.nanmedian(s) if np.isfinite(s).sum() > 2 else np.nan, 5, mode="nearest") if step > 1 else ndimage.generic_filter(q, _median, 3, mode="nearest")
-        far = ~(np.abs(q - mid) < .75 * step)
+        far = ~(np.abs(q - _middle(q, 5 if step > 1 else 3)) < .75 * step)
         t = np.where(far, 0, t)
     out = np.zeros_like(v)
     top = np.zeros(t.shape)
@@ -264,9 +266,12 @@ def _spread(d, trust, size, step) -> np.ndarray:
     return np.clip(np.dstack([cv2.remap(np.float32(out[..., c]), *np.meshgrid(x, y), cv2.INTER_LINEAR) for c in (0, 1)]), -FAR, FAR)
 
 
-def _median(s):
-    ok = np.isfinite(s)
-    return np.median(s[ok]) if ok.sum() > 2 else np.nan
+def _middle(q, size) -> np.ndarray:
+    """まわり size × size の中の、値のある所の真ん中の値。値が三つ以上ある所だけ（ほかは NaN）"""
+    w = np.sort(np.lib.stride_tricks.sliding_window_view(np.pad(np.float64(q), size // 2, mode="edge"), (size, size)).reshape(*q.shape, -1), -1)                # NaN は、最後に並ぶ
+    n = np.isfinite(w).sum(-1)
+    at = lambda i: np.take_along_axis(w, np.maximum(i, 0)[..., None], -1)[..., 0]             # noqa: E731
+    return np.where(n > 2, (at((n - 1) // 2) + at(n // 2)) / 2, np.nan).astype(q.dtype)
 
 
 def _whole(X, Y, whole, err, base):
@@ -280,7 +285,7 @@ def _whole(X, Y, whole, err, base):
     wide = np.inf
     for turn in range(40):
         off = np.hypot(*((q - G @ p) / e).T)
-        s = max(1., 1.4826 * float(np.median(off)) / 1.7)
+        s = max(1., 1.4826 * float(median(off)) / 1.7)
         wide = min(wide, s) if turn > 5 else s
         w = np.where(off < 5 * wide, (1 - (off / (5 * wide)) ** 2) ** 2, 0)[:, None] / e ** 2
         H = np.einsum("nki,nk,nkj->ij", G, w, G) + 1e-9 * np.eye(4)

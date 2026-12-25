@@ -170,6 +170,6 @@ def test_folders_from_the_command(tmp_path, capsys):
     assert main(["compare", str(tmp_path / "前"), str(tmp_path / "今"), "-o", str(out)]) == 1
     said = capsys.readouterr().out
     assert "断面" in said and "mm³" in said and (out / "違う断面.png").exists()
-    page = (out / "見る画面.html").read_text(encoding="utf-8")
+    page = (out / "結果を見る.html").read_text(encoding="utf-8")
     assert page.count('"ids"') >= 14 and "やわらかい所" in page
     assert main(["compare", str(tmp_path / "前"), str(tmp_path / "今"), "--leave", "x.png"]) == 2

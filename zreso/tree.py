@@ -17,6 +17,7 @@ from scipy import ndimage, optimize
 from . import align as AL, base as B0, compare as C, ends as EN, light as LI, noise as NO, things as T, windows as WI
 from .read import Picture
 from .say import phrase, phrases
+from .work import median
 
 LEVELS = 32                  # 切り出しで試す、濃さの段の数
 CLEAR = 4.                   # 縁の急さが、絵のふだんの急さの何倍なら「はっきりしている」か
@@ -30,8 +31,8 @@ REST = .3                    # px：物を合わせた後に残るずれの見�
 MANY = 8                     # 一つの物の上に、これより多く違いが残ったら、合っていないとみなす
 SAY = 3.                     # 誤差の何倍違えば、変わったと言うか
 BLURS = 4., 2., 1.
-UNCLEAR = "はっきりしない（片方の絵でしか切り出せない）"
-LOST = "合わせきれない（動き・太り・回りだけでは、前の形に重ならない）"
+UNCLEAR = "はっきりしない（片方の画像でしか切り出せない）"
+LOST = "合わせきれない（動き・太り・回転だけでは、前の形に重ならない）"
 NOT_LAID = "上は見ていない（小さい・端にかかる）"
 TURNS = 0., -12., 12.         # 度：回りを探し始める向き
 LOOSE = 2.5                  # 位置・大きさ・回りの ± にかける余裕（物の中や地の濃淡の違いの分。答えの分かる素材で合わせた値）
@@ -39,11 +40,11 @@ LOOSE = 2.5                  # 位置・大きさ・回りの ± にかける余
 
 def find(v: np.ndarray, use: np.ndarray) -> list[dict]:
     """縁が一周はっきりしている所を、全部（入れ子のまま）。[{m: 画素, px, sign, rim}]"""
-    s = cv2.GaussianBlur(np.where(use, v, np.median(v[use])).astype(np.float32), (0, 0), 1.)
+    s = cv2.GaussianBlur(np.where(use, v, median(v[use])).astype(np.float32), (0, 0), 1.)
     gx, gy = (cv2.Sobel(s, cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1)))
     steep = np.hypot(gx, gy)
     lo, hi = np.percentile(s[use], (.1, 99.9))
-    need = max(CLEAR * float(np.median(steep[use])), .004 * (hi - lo))
+    need = max(CLEAR * float(median(steep[use])), .004 * (hi - lo))
     steep = cv2.dilate(steep, np.ones((3, 3), np.uint8))      # 段を切る絵の縁は、元の縁から 1 px ほどずれる事がある
     got, cross = [], np.ones((3, 3), np.uint8)
     # そのままの絵だけだと、縁の近くの点から漏れて物が欠け、地の濃い所・薄い所にある物を落とす。点を消した絵と、地のゆるい濃淡を引いた絵でも切る
@@ -121,7 +122,8 @@ def _pair(old: list, now: list, to=lambda p: p) -> dict:
             if a["sign"] == b["sign"]:
                 far = np.hypot(*np.subtract(to(a["r"]["at"]), b["r"]["at"])) / (.5 * min(a["r"]["diameter"], b["r"]["diameter"]) + 2)
                 cost[i, j] = far + abs(np.log(a["r"]["size"] / b["r"]["size"]))
-    return {j: i for i, j in zip(*optimize.linear_sum_assignment(cost)) if cost[i, j] < 1.2}
+    # 組にできない相手は、どれだけ遠くても同じ重さ。遠さを足すと、一つ消えただけで、動いていない物どうしの組まで崩れる
+    return {j: i for i, j in zip(*optimize.linear_sum_assignment(np.minimum(cost, 1.2))) if cost[i, j] < 1.2}
 
 
 def _own(A: np.ndarray, B: np.ndarray, old: dict, now: dict, use: np.ndarray) -> dict:
@@ -171,6 +173,15 @@ def _own(A: np.ndarray, B: np.ndarray, old: dict, now: dict, use: np.ndarray) ->
     for blur in BLURS[1:]:
         p, H, sd, _ = settle(p, blur)
     err = np.sqrt(np.diag(np.linalg.inv(H)))
+
+    def left(p):
+        """p で合わせた後に残る違い。大きく外れた所は、数え過ぎない"""
+        u, w = place(p)
+        f = cv2.remap(A, np.float32(u + c[0]), np.float32(w + c[1]), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        e = ((B[box] - f - np.float32(p[4]) * inside)[every] / sd).astype(np.float64)
+        return float(np.mean(e ** 2 / (1 + (e / 3) ** 2)))
+    if left(np.zeros(5)) <= left(p):                          # 動かさない方が合う（小さい点では、回りや大きさがはっきりせず、答えが流れる）
+        p = np.zeros(5)
     u, w = place(p)
     grid = [np.zeros(A.shape, np.float32) for _ in range(2)]
     grid[0][box], grid[1][box] = u + np.float32(c[0]), w + np.float32(c[1])
@@ -228,7 +239,7 @@ def tree(ref: Picture, test: Picture, rules: C.Rules | None = None, normals: lis
     got = _tree(ref, test, rules)
     if normals:
         if len(normals) < 3:
-            raise C.CompareError("いつもの範囲を作るには、変わっていないと分かっている絵が 3 枚以上要ります")
+            raise C.CompareError("いつもの範囲を作るには、変わっていないと分かっている画像が 3 枚以上要ります")
         _usual(got, [_tree(ref, p, rules) for p in normals])
     return got
 
@@ -248,7 +259,7 @@ def _usual(got, calm) -> None:
             if len(v) < 3 or mine[0] is None:
                 continue
             x = np.float64([q[0] for q in v])
-            wide = max(3 * float(x.std(ddof=1)) * np.sqrt(1 + 1 / len(x)), 2 * float(np.hypot(mine[1], np.median([q[1] for q in v]))))
+            wide = max(3 * float(x.std(ddof=1)) * np.sqrt(1 + 1 / len(x)), 2 * float(np.hypot(mine[1], median([q[1] for q in v]))))
             lo, hi = float(x.mean() - wide), float(x.mean() + wide)
             n["usual"][key] = [round(lo, 3), round(hi, 3)]
             if not lo <= mine[0] <= hi:
@@ -264,12 +275,12 @@ def stage(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     a, b = a.mean(-1), b.mean(-1)
     laid = AL.align(a, b, ma, mb, vague=EN.vague(ref, test, rules))
     if laid.how == "確かめられない" and a.shape != b.shape:
-        raise C.CompareError("大きさの違う絵で、位置が合わせられません")
+        raise C.CompareError("大きさの違う画像で、位置が合わせられません")
     A, gone = AL.lay(a, ma, laid, mb.shape)
     use = ~(gone | mb)
     if use.sum() < 400:
         raise C.CompareError("重なる所が、ほとんどありません")
-    A, B = (np.where(use, v, np.median(v[use])).astype(np.float32) for v in (A, b))
+    A, B = (np.where(use, v, median(v[use])).astype(np.float32) for v in (A, b))
     light = None
     if rules.light == "fit":
         lost = EN.blown(ref, test, laid, ma, mb.shape).any(-1) & rules.clip                                           # 二枚とも振り切れた所は、明るさ合わせの手がかりにしない
@@ -318,7 +329,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
         left.append(D[m])
     if sheets:
         pool = np.concatenate(left)
-        sigma = max(NO.mad(pool), AL.LEAST * float(np.ptp(np.percentile(B[use], (.5, 99.5)))))                    # 雑音の無い絵でも、描き直し・縮小でこれくらいは合わない
+        sigma = max(NO.mad(pool), AL.LEAST * float(np.ptp(np.percentile(B[use], (.5, 99.5))))) or B0.least(ref, test, B)                    # 雑音の無い絵でも、描き直し・縮小でこれくらいは合わない
         rough = [[WI.apply(np.where(s["m"], s["D"] / np.sqrt(sigma ** 2 + s["slack"] ** 2), 0).astype(np.float32), k)[s["m"]] for s in sheets] for k in WI.KERNELS[:4]]
         unit = [max(NO.mad(np.concatenate(r)), 1.) for r in rough]
         for n, s in enumerate(sheets):                        # 透けて重なる絵では、物が動くと下の地の濃淡が残る。むらの多い物の上では、その分きびしく
@@ -330,7 +341,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     for i, g in enumerate(tops[0]):
         no += 1
         j = back.get(i)
-        n = _node(phrase("{0}", no), "物", "台紙", g["r"], tops[1][j]["r"] if j is not None else None)
+        n = _node(str(no), "物", "台紙", g["r"], tops[1][j]["r"] if j is not None else None)
         nodes.append(n)
         first[i] = n["id"]
         s = by.get((i, j))
@@ -355,7 +366,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
     for j, h in enumerate(tops[1]):
         if j not in pairs:
             no += 1
-            n = _node(phrase("{0}", no), "物", "台紙", None, h["r"])
+            n = _node(str(no), "物", "台紙", None, h["r"])
             n["history"] = [_still(h, B, A, "新しい")]
             source = next((k for k, g in enumerate(tops[0]) if (g["m"] & h["m"]).sum() > .6 * h["px"] and g["sign"] == h["sign"]), None)
             if n["history"] != ["新しい"]:
@@ -369,7 +380,7 @@ def _tree(ref: Picture, test: Picture, rules: C.Rules | None = None) -> dict:
         n["history"], n["into"] = ["くっついた"], first[i]
     for n in nodes[1:]:
         next(q for q in nodes if q["id"] == n["parent"])["children"].append(n["id"])
-    return {"nodes": nodes, "place": laid.told, "light": light, "threshold": round(K, 2) if sheets else None, "noise": round(sigma, 5) if sheets else None, "_": {"ref": A, "sheets": [s for s in sheets if "lost" not in s]}}
+    return {"nodes": nodes, "place": laid.told, "light": light, "threshold": round(K, 2) if sheets else None, "noise": B0.digits(sigma, 5) if sheets else None, "_": {"ref": A, "sheets": [s for s in sheets if "lost" not in s]}}
 
 
 def _still(g, own, other, word) -> str:
@@ -390,7 +401,7 @@ def _say_own(n, s, sigma) -> None:
     p, e = s["own"]["p"], np.hypot(LOOSE * s["own"]["err"], [.03, .03, .002, np.radians(.15), 0])
     turn = [round(float(np.degrees(p[3])), 2), round(float(np.degrees(e[3])), 2)]
     n["own"] = {"move": [[round(float(p[k]), 3), round(float(e[k]), 3)] for k in (0, 1)], "scale": [round(100 * float(np.expm1(p[2])), 2), round(100 * float(e[2]), 2)],
-                "turn": turn if turn[1] < 3 else [None, turn[1]], "tone": [round(float(p[4]), 4), round(float(e[4]), 4)]}
+                "turn": turn if turn[1] < 3 else [None, turn[1]], "tone": [B0.digits(p[4]), B0.digits(e[4])]}
     say = []
     if np.hypot(p[0], p[1]) > SAY * np.hypot(e[0], e[1]) / np.sqrt(2):
         say.append("動いた")
@@ -459,7 +470,7 @@ def _contrast(v, m, body) -> float:
     ring = (cv2.dilate(one, k, iterations=5) > 0) & (cv2.dilate(one, k, iterations=2) == 0) & body
     core = cv2.erode(one, k) > 0
     core = core if core.sum() >= 4 else m
-    return float(np.median(v[core]) - np.median(v[ring])) if ring.sum() >= 8 else 0.
+    return float(median(v[core]) - median(v[ring])) if ring.sum() >= 8 else 0.
 
 
 def _say_spot(spot, s, B, sigma) -> str:
@@ -470,7 +481,7 @@ def _say_spot(spot, s, B, sigma) -> str:
     core = (hull > 0) & ~(cv2.dilate(spot["m"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & s["m"]
     if core.sum() >= 6:                                       # 輪・三日月の形の違い：囲まれた所に前から物があれば、その縁が動いた
         ring = (cv2.dilate(hull, np.ones((3, 3), np.uint8), iterations=5) > 0) & (cv2.dilate(hull, np.ones((3, 3), np.uint8), iterations=2) == 0) & s["m"]
-        was = float(np.median(s["on"][core]) - np.median(s["on"][ring])) if ring.sum() >= 8 else 0.
+        was = float(median(s["on"][core]) - median(s["on"][ring])) if ring.sum() >= 8 else 0.
         if abs(was) > 1.5 * sigma:
             return "広がった" if was * spot["sign"] > 0 else "縮んだ"
     a, b = _contrast(s["on"], spot["m"], s["m"]), _contrast(B, spot["m"], s["m"])

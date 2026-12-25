@@ -83,5 +83,5 @@ def test_from_the_command(tmp_path, capsys):
     a, b = (str(tmp_path / f"{n}.png") for n in "ab")
     assert main(["motion", a, b, "-o", str(tmp_path / "out"), "--spacing", ".1"]) == 1
     said = capsys.readouterr().out
-    assert "右へ 1.5" in said and "mm" in said and {p.name for p in (tmp_path / "out").iterdir()} == {"動きの答え.json", "動きの地図.png"}
+    assert "右へ 1.5" in said and "mm" in said and {p.name for p in (tmp_path / "out").iterdir()} == {"動きの結果データ.json", "動きの地図.png"}
     assert main(["motion", a, b, "--still", "1,2"]) == 2

@@ -1,6 +1,6 @@
 {
   "name": "values",
-  "about": "値そのものに意味がある絵（CT の HU、温度、膜の厚さなど）。全体の値の違いも変化なので、明るさを合わせない",
+  "about": "値そのものに意味がある画像（CT の HU、温度、膜の厚さなど）。全体の値の違いも変化なので、明るさを合わせない",
   "false_per_picture": 0.05,
   "maybe_per_picture": 1.0,
   "least": null,

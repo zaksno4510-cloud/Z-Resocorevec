@@ -92,8 +92,8 @@ def test_from_the_command(tmp_path, capsys):
         cv2.imencode(".png", np.uint16(np.clip(p.stored, 0, 65535)))[1].tofile(tmp_path / f"{n}.png")
     a, b = (str(tmp_path / f"{n}.png") for n in "ab")
     assert main(["compare", a, b, "--cell", "25", "--things", "-o", str(tmp_path / "out")]) == 1
-    assert "シートの番号：E-9" in capsys.readouterr().out and (tmp_path / "out" / "シートの図.png").exists()
-    told = json.loads((tmp_path / "out" / "比べた答え.json").read_text(encoding="utf-8"))
+    assert "位置番号：E-9" in capsys.readouterr().out and (tmp_path / "out" / "位置番号の図.png").exists()
+    told = json.loads((tmp_path / "out" / "結果データ.json").read_text(encoding="utf-8"))
     assert told["sheet"]["cols"] == 16 and "things" in told["cells"][0] and told["changes"][0]["cells"] == ["E-9"]
-    assert "E-9" in (tmp_path / "out" / "見る画面.html").read_text(encoding="utf-8")
+    assert "E-9" in (tmp_path / "out" / "結果を見る.html").read_text(encoding="utf-8")
     assert main(["compare", a, b, "--cell", "1"]) == 2 and main(["compare", a, b, "--cell", "5000"]) == 2

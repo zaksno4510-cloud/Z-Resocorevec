@@ -1,0 +1,40 @@
+# Windows 版を組み、本物の Windows で「開く → 解析 → 結果を見る」まで動かす。手で始めるか、下の所が変わった時だけ
+name: Windows
+on:
+  workflow_dispatch:
+  push:
+    paths: ["zreso/**", "windows/**", ".github/workflows/windows.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1         # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0     # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: 組む
+        run: python windows/build.py built
+      - name: 動かして確かめる
+        run: |
+          python -m pip install playwright
+          python windows/check.py built/Z-Resocorevec-windows-x64.zip checked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: checked
+          path: |
+            checked/*.png
+            checked/*.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Z-Resocorevec-windows-x64
+          path: built/Z-Resocorevec-windows-x64.zip
+          compression-level: 0

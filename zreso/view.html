@@ -3,135 +3,104 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>違いを見る</title>
+<title>結果</title>
 <style>
-:root{--ground:#16191c;--panel:#1f2428;--line:#363e45;--ink:#e8ebed;--soft:#a3adb5;--pick:#f3f5f6}
+:root{--ground:#0f1214;--panel:#1c2125;--line:#30373d;--edge:#465059;--ink:#e9edf0;--soft:#9aa6ae;--pick:#eef2f4;--go:#3f9468}
 *{box-sizing:border-box}
-body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.6 "Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif;display:grid;grid-template-columns:minmax(0,1fr) 360px;height:100vh}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.55 system-ui,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif;display:grid;grid-template-columns:minmax(0,1fr) 320px;height:100vh;overflow:hidden}
+body.wide{grid-template-columns:minmax(0,1fr) minmax(320px,46vw)}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+button:disabled{color:#68727a;cursor:default}
+:focus-visible{outline:2px solid #7cc4ff;outline-offset:1px}
 #stage{position:relative;overflow:hidden;cursor:grab;touch-action:none}
 #stage.drag{cursor:grabbing}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%}
-aside{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:16px}
-h1{font-size:16px;margin:0 0 2px}
-h2{font-size:13px;color:var(--soft);margin:20px 0 6px;font-weight:600}
-.files,.note{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
-.note{margin:4px 0}
-.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
-.seg button{padding:7px 4px}
-.seg button+button{border-left:1px solid var(--line)}
-.seg button[aria-pressed=true]{background:var(--pick);color:#16191c;font-weight:600}
-:focus-visible{outline:2px solid #7cc4ff;outline-offset:-2px}
-label.k{display:flex;gap:8px;align-items:center;padding:2px 0}
-label.k span{color:var(--soft);margin-left:auto;font-variant-numeric:tabular-nums}
+.cap{position:absolute;top:12px;display:flex;gap:10px;align-items:baseline;pointer-events:none;white-space:nowrap;overflow:hidden}
+.cap b{font-size:15px;font-weight:600}.cap b::first-letter,#list .name::first-letter,dt::first-letter,dd::first-letter{text-transform:uppercase}.cap span{color:var(--soft);font-size:13px;overflow:hidden;text-overflow:ellipsis}
+#cap0{left:16px;width:calc(50% - 28px)}#cap1{left:calc(50% + 6px);width:calc(50% - 90px)}
+#fit{position:absolute;right:16px;top:9px;border:1px solid var(--edge);border-radius:7px;padding:2px 12px;font-size:13px;background:var(--panel)}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:9px;min-height:0;overflow:auto}
+.ends{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.quiet{color:var(--soft);font-size:13px}.quiet button,.foot button{color:#c4cdd3}.quiet button:hover,.foot button:hover{color:#fff;text-decoration:underline}
+#sum b{font-size:20px;margin-right:12px}
+#unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some{border-color:#f3c93b}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+.seg button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}
+.seg button[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}
+label{cursor:pointer}
+#sift{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}
+#sift button{border:1px solid var(--edge);border-radius:14px;padding:1px 10px}#sift button[aria-pressed=false]{opacity:.45}
+#sift select{background:var(--ground);border:1px solid var(--edge);border-radius:7px;padding:1px 4px;margin-left:auto}
+#list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);overflow:auto;flex:1 1 130px;min-height:130px}
+#list li{border-bottom:1px solid #262d32}#list li:last-child{border:0}
+#list button{display:flex;align-items:center;gap:8px;width:100%;padding:5px 6px;text-align:left}
+#list button[aria-current=true]{background:#2c3942;border-radius:7px}
+#list .name{flex:1;min-width:0;font-weight:600;line-height:1.35}#list em{font-style:normal;color:var(--soft);font-size:12px;white-space:nowrap}
+#list .sub button{padding-left:34px;font-size:13px}#list .sub .name{font-weight:400}
+#list .head{padding:5px 6px;font-size:13px;color:var(--soft)}
+.sign{width:14px;text-align:center;flex:none}
+.st{font-size:11px;border:1px solid var(--edge);border-radius:5px;padding:0 6px;white-space:nowrap;color:#d3dade}
+.st.ok,.st.seen{border-color:#3f9468;color:#8fd3ae}.st.again{background:#ffd34d;border-color:#ffd34d;color:#16191c;font-weight:700}
+#detail{font-size:14px;max-height:38vh;overflow:auto;flex:none}
+dl{display:grid;grid-template-columns:fit-content(42%) 1fr;gap:2px 12px;margin:0}dt{color:var(--soft)}dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+details{margin-top:6px}summary{cursor:pointer;color:#c4cdd3;font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}td{border-top:1px solid var(--line);padding:3px 6px 3px 0;vertical-align:top}td:first-child{width:20px;text-align:center;font-weight:700}td small{display:block;color:var(--soft);font-size:12px}
+.crops{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px}.crops figure{margin:0;font-size:11px;color:var(--soft);text-align:center}.crops canvas{width:100%;aspect-ratio:1;border:1px solid var(--line);border-radius:3px;display:block;background:#000}
+#states{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+#states button{border:1px solid var(--edge);border-radius:8px;padding:9px 0;font-weight:700;font-size:14px}
+#states [data-s=ok]:not(:disabled){background:#24513b;border-color:#3f9468}#states [data-s=again]:not(:disabled){background:#5c2a2a;border-color:#c75450}
+#states button[aria-pressed=true]{outline:2px solid #fff}
+#next{display:flex;justify-content:space-between;border:1px solid var(--edge);border-radius:8px;padding:8px 12px}#next span+span{color:var(--soft);font-size:13px}
+.foot{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
+.note{color:var(--soft);font-size:13px;margin:4px 0}
+input[type=range]{width:100%}
+#look{display:flex;flex-direction:column;gap:9px}
+#look h2,dialog h2{font-size:13px;color:var(--soft);margin:8px 0 0;font-weight:600}
+label.k{display:flex;gap:8px;align-items:center}label.k span{color:var(--soft);margin-left:auto}label.k small{display:block;color:var(--soft);font-size:12px;line-height:1.35}
 input[type=color]{width:20px;height:18px;padding:0;border:0;border-radius:3px;background:none;flex:none;cursor:pointer}
 i.hatch{width:20px;height:14px;border-radius:3px;flex:none;background:repeating-linear-gradient(45deg,#969696 0 2px,transparent 2px 5px)}
-input[type=range]{width:100%}
-.ends{display:flex;justify-content:space-between;color:var(--soft);font-size:12px}
-ol{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:6px;max-height:300px;overflow:auto}
-li+li{border-top:1px solid var(--line)}
-li button{display:flex;gap:8px;width:100%;padding:6px 10px;text-align:left;align-items:center}
-li button[aria-current=true]{background:#33404a}
-i.dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
-li button{white-space:nowrap;overflow:hidden}
-li small{margin-left:auto;padding-left:8px;color:var(--soft);white-space:normal;text-align:right;line-height:1.3}
-li small span{white-space:nowrap}
-li .name{flex:1 1 auto;min-width:0;white-space:normal;line-height:1.35}
-li.top{position:sticky;top:0;background:#2a3137;padding:5px 10px;font-size:13px;font-weight:600;display:flex;gap:8px;align-items:center}
-li.one{display:flex;align-items:center}
-li.one button{flex:1;min-width:0}
-#top{display:grid;grid-template-columns:3fr 2fr;gap:10px;margin-bottom:14px;font-size:13px}
-#top .seg button{padding:4px}
-body.easy .more,body:not(.easy) #less{display:none}
-#bar{position:sticky;top:-16px;z-index:2;background:var(--panel);margin:0 -16px 12px;padding:10px 16px;border-bottom:1px solid var(--line)}
-#states button:disabled{color:#68727a;cursor:default}
-em{white-space:nowrap;font-style:normal;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:10px;flex:none;width:66px;text-align:center;color:var(--soft)}
-em.again{background:#ffd34d;color:#16191c;font-weight:600}
-em.ok,em.seen{background:#38434b;color:var(--ink)}
-button.plain{border:1px solid var(--line);border-radius:6px;padding:4px 10px;margin-top:4px}
-li.done button{color:var(--soft)}
-b.sign{width:16px;text-align:center;flex:none;font-size:14px}
-#left{display:flex;align-items:center;gap:10px;margin:8px 0}
-#left b{font-variant-numeric:tabular-nums}
-#left button{margin-left:auto;border:1px solid var(--line);border-radius:6px;padding:4px 10px}
-#left button:disabled{color:var(--soft);cursor:default}
-label.k small{display:block;color:var(--soft);font-size:12px;line-height:1.35}
-dl{display:grid;grid-template-columns:fit-content(44%) 1fr;gap:3px 12px;margin:0}
-#gone{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#363e45;margin:0 0 2px}
-#did{margin:0 0 6px}
-#gone i{transition:width .2s}
-#gone .ok{background:#4fae7b}#gone .seen{background:#8fa3b2}#gone .again{background:#ffd34d}
-details{margin:6px 0;font-size:13px}summary{cursor:pointer;color:var(--soft)}
-details p{margin:4px 0}
-dialog{width:min(620px,94vw);max-height:90vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:20px 24px}
-dialog::backdrop{background:rgba(0,0,0,.6)}
-dialog h1{font-size:19px;margin-bottom:6px}
-dialog th{text-align:right;font-weight:600;color:var(--soft);padding:4px 6px}dialog th:first-child{text-align:left}
-dialog td,dialog td:first-child{text-align:right;width:auto;font-weight:400}dialog td:first-child{text-align:left}
-dialog .go{display:flex;flex-wrap:wrap;gap:6px}
-dt{color:var(--soft)}
-dd{margin:0;font-variant-numeric:tabular-nums}
-table{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}
-td{border-top:1px solid var(--line);padding:4px 6px 4px 0;vertical-align:top}
-td:first-child{width:22px;text-align:center;font-weight:700}
-td small{display:block;color:var(--soft);font-size:12px}
-.crops{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px}
-.crops figure{margin:0;font-size:11px;color:var(--soft);text-align:center}
-.crops canvas{width:100%;aspect-ratio:1;border:1px solid var(--line);border-radius:3px;display:block;background:#000}
-@media(max-width:760px){body{grid-template-columns:1fr;grid-template-rows:55vh auto;height:auto}#stage{height:55vh}aside{border-left:0;border-top:1px solid var(--line)}}
+dialog{width:min(640px,94vw);max-height:90vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:12px;padding:18px 22px}
+dialog::backdrop{background:rgba(0,0,0,.6)}dialog h1{font-size:18px;margin:0 0 6px}dialog p{margin:4px 0 8px}
+dialog th{text-align:right;font-weight:600;color:var(--soft);padding:4px 6px}dialog th:first-child{text-align:left}dialog #board td,dialog #board td:first-child{text-align:right;width:auto;font-weight:400}dialog #board td:first-child{text-align:left}
+.go{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.go button{border:1px solid var(--edge);border-radius:7px;padding:5px 14px}
+@media(max-width:820px){body{grid-template-columns:1fr;grid-template-rows:52vh auto;height:auto;overflow:auto}aside{border-left:0;border-top:1px solid var(--line);overflow:visible}#list{max-height:300px}}
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="c" aria-label="絵。ドラッグで動かし、ホイールで拡大"></canvas></div>
-<aside>
-<div id="top"><div class="seg" id="depth"></div><div class="seg" id="tongue"></div></div>
-<div id="bar">
- <div id="left"><span id="todo"></span><button id="next">次の未確認へ（N）</button></div>
- <div id="gone" role="progressbar" aria-valuemin="0"></div>
- <p class="note" id="did"></p>
- <div class="seg" id="states"></div>
-</div>
-<h1 id="head"></h1><div class="files" id="files"></div>
-<div id="deep" hidden>
- <h2>断面 <span id="slno"></span></h2>
- <input type="range" id="slice" min="0" value="0" aria-label="断面">
- <p class="note">上下の矢印キーでも送れます。違う所を選ぶと、その断面へ移ります。</p>
- <div class="seg" id="looks"></div>
-</div>
-<h2>見る絵</h2>
-<div class="seg" id="skin" hidden><button data-k="0">通常の検出</button><button data-k="1">色分け</button></div>
-<p class="note" id="skinnote" hidden>同じ質の群は、離れていても同じ色。前の絵と今の絵で、同じ色の割り当てです。色が変わって見える所は、質や形が変わった所です。違う所の中は種類の色で塗り、ほかは沈めています。違う所を選ぶと、その中の群の色が見えます。</p>
-<div class="seg" id="which"><button data-p="old"></button><button data-p="now"></button><button data-p="diff">差</button><button data-p="both">並べる</button></div>
-<label class="k" id="calmbox"><input type="checkbox" id="fade" checked>地の絵の色を抜き、違う所だけに色を付ける</label>
-<div class="more">
-<label class="k"><input type="checkbox" id="tidy" checked>重なった印をまとめる</label>
-<p class="note">まとめた印は「＋3」のように数を書きます。押すと拡大して、分かれます。</p>
-<label class="k" id="rawbox" hidden><input type="checkbox" id="raw">直す前を見る（位置だけ合わせた絵）</label>
-</div>
-<p class="note">スペースキーを押すたびに、<span id="swap"></span>が入れ替わります。</p>
-<h2>確かめる所（上から順に）</h2>
+<div id="stage"><canvas id="c" aria-label="画像。ドラッグで動かし、ホイールで拡大"></canvas>
+<div class="cap" id="cap0"><b></b><span></span></div><div class="cap" id="cap1"><b></b><span></span></div><button id="fit">全体</button></div>
+<aside id="panel">
+<div class="ends quiet"><button id="back" hidden>← 設定に戻る</button><span id="tongue"></span><button id="wide" aria-pressed="false">⇤ 広げる</button><button id="ask">？ ヘルプ</button></div>
+<div id="sum"><b id="many"></b><span class="quiet" id="found"></span></div>
+<div class="ends" id="unseen"><span>比べられなかった範囲</span><b id="miss"></b></div>
+<div id="judged" class="note" hidden></div>
+<div class="seg" id="show"><button data-v="mark">検出</button><button data-v="skin">色分け</button><button data-v="diff">差</button></div>
+<div id="deep" hidden><div class="ends quiet"><span>断面</span><span id="slno"></span></div><input type="range" id="slice" min="0" value="0" aria-label="断面"><div class="seg" id="looks"></div></div>
+<label class="ends" id="weakbox"><span><input type="checkbox" id="weak"> 弱い候補も出す</span><span id="weakmany"></span></label>
+<div id="sift"></div>
 <ol id="list"></ol>
-<p class="note" id="shown"></p>
-<details id="scale"><summary></summary><p></p><p></p><p></p></details>
-<button class="plain" id="total">まとめを見る</button>
-<button class="plain" id="record">確かめた記録を書き出す（CSV）</button>
-<h2>選んだ所</h2><div id="detail"></div>
-<p class="note" id="less">かんたんな見せ方です。灰色の所（正常変動の範囲）と、細かい設定は「くわしい」で出ます。</p>
-<div class="more">
-<h2>感度</h2>
-<input type="range" id="sense" aria-label="感度">
-<div class="ends"><span>確かな所だけ</span><span id="count"></span><span>弱い候補まで</span></div>
-<h2>色の付け方</h2>
-<div class="seg" id="mode"><button data-m="sort">種類</button><button data-m="group">変わり方</button></div>
-<div id="keys"></div>
-<label class="k"><b style="white-space:nowrap;font-weight:400">色の濃さ</b><input type="range" id="thick" min="0" max="100" value="70"></label>
-<p class="note">色の四角を押すと、好きな色に変えられます。</p>
-<h2>この比べ方</h2><div id="how"></div>
-</div>
+<div id="detail"></div>
+<div id="states"></div>
+<button id="next"><span></span><span></span></button>
+<div class="foot"><button id="open" hidden>保存先を開く</button><button id="record">確認の記録を書き出す</button><button id="total">まとめ</button><button id="tolook">表示の設定</button></div>
 </aside>
-<dialog id="sum"></dialog>
+<aside id="look" hidden>
+<div class="ends quiet"><button id="unlook">← 結果に戻る</button></div>
+<label class="k"><input type="checkbox" id="fade" checked>検出結果の地の色を抜く</label>
+<label class="k"><input type="checkbox" id="tidy" checked>重なった印をまとめる</label>
+<label class="k" id="rawbox" hidden><input type="checkbox" id="raw">前の画像を、直す前で見る</label>
+<h2>色の濃さ</h2><input type="range" id="thick" min="0" max="100" value="70" aria-label="色の濃さ">
+<h2>出す強さ</h2><input type="range" id="sense" aria-label="出す強さ"><div class="ends quiet"><span>はっきりした物だけ</span><span>全部</span></div>
+<h2>色の付け方</h2><div class="seg" id="mode"><button data-m="sort">種類</button><button data-m="group">変わり方</button></div>
+<div id="keys"></div>
+<h2>この比べ方</h2><div id="how"></div>
+</aside>
+<dialog id="box"></dialog>
 <script>
 const ALL = /*DATA*/null;                                // 答えは一つ。言葉だけが、言語ごとに入っている
+const HOST = (() => { try { return parent !== window && parent.zresoHost || null; } catch { return null; } })();      // アプリの中で開かれた時の、受け渡し口
 const LANG = ALL.say[location.hash.slice(1)] ? location.hash.slice(1) : ALL.lang, D = {...ALL.say[LANG], slices: ALL.slices};
 const t = (text, ...put) => ((ALL.page[LANG] || {})[text] ?? text).replace(/\{(\d+)\}/g, (_, n) => put[n]);
 const wrap = (...v) => LANG === 'ja' ? `（${v.join('')}）` : ` (${v.join('')})`;      // かっこ
@@ -146,49 +115,52 @@ const $ = id => document.getElementById(id), make = (tag, text = '', name = '') 
 const canvas = $('c'), pen = canvas.getContext('2d'), [W, H] = D.size, N = D.slices.length, cache = {};
 const NAMES = {
   sort: Object.fromEntries(Object.entries(D.sorts).map(([k, v]) => [k, v[0]])),
-  group: {new: t('新しく出た・増えた'), gone: t('消えた・減った'), shape: t('場所や形が変わった'), tone: t('濃さや色が変わった'), side: t('左右で違う'), round: t('正常（良品）の範囲の外')},
+  group: {new: t('新しく出た・増えた'), gone: t('消えた・減った'), shape: t('場所や形が変わった'), tone: t('濃さや色が変わった'), side: t('左右で違う'), round: t('良品の範囲の外')},
   rest: {eased: t('ずれ・ぼけを直したら合った所'), shade: t('明るさのむらを直したら合った所'), usual: t('縁や部品の、ふだんのばらつき'), dull: t('弱い傷を見落としやすい所'), faint: t('弱い差（傷とも、ばらつきとも言えない）'), blind: t('比べていない・測れない所')}};
 const LAYER = ['', 'usual', 'usual', 'usual', 'usual', 'shade', 'eased', 'eased', 'shade', 'usual', 'faint', 'blind', 'blind'];      // 灰色の理由の番号 → 層
-const on = {eased: 1, shade: 1, usual: 1, faint: 1, blind: 1, dull: 0};
-for (const k of [...Object.keys(NAMES.sort), ...Object.keys(NAMES.group)]) on[k] = 1;
-const ORDER = Object.keys(D.sorts), calm = D.calm.map((c, i) => ({ratio: 0, ...c, no: t('灰{0}', i + 1), kind: D.why[c.why], sort: 'usual', calm: true, sure: false}));
-D.rows.sort((a, b) => ORDER.indexOf(a.sort) - ORDER.indexOf(b.sort) || b.ratio - a.ratio);
-// 確かめた印：この絵の組ごとに、見る人のブラウザに覚える（絵や答えは外へ出ない）
-const KEEP = 'zreso ' + JSON.stringify([D.names, D.size, D.rows.map(r => r.at)]);
-const STATES = {ok: t('問題なし'), again: t('要再検査'), seen: t('確認済み')};         // 見る人の答え。ソフトは決めない
+const CALM = ['usual', 'eased', 'shade'], on = {eased: 0, shade: 0, usual: 0, faint: 1, blind: 1, dull: 0}, ORDER = Object.keys(D.sorts).filter(k => k !== 'usual');
+for (const k of [...ORDER, ...Object.keys(NAMES.group)]) on[k] = 1;
+/* 一覧の一つずつ（所）。同じ所の検出は、まとめて一つ。弱い候補は、その後ろ */
+const byno = Object.fromEntries(D.rows.map(r => [r.no, r])), items = [];
+for (const b of D.bundles) items.push({no: b.no, rows: b.rows.map(n => byno[n]), lead: byno[b.lead], sort: b.sort, name: b.name, weak: false});
+for (const r of D.rows) if (!r.sure) items.push({no: items.length + 1, rows: [r], lead: r, sort: r.sort, name: r.name || r.kind, weak: true});
+for (const q of items) { q.rows.forEach(r => r.item = q); q.ratio = Math.max(...q.rows.map(r => r.ratio)); const l = Math.min(...q.rows.map(r => r.box[0])), u = Math.min(...q.rows.map(r => r.box[1])); q.box = [l, u, Math.max(...q.rows.map(r => r.box[0] + r.box[2])) - l, Math.max(...q.rows.map(r => r.box[1] + r.box[3])) - u]; }
+const calm = D.calm.map((c, i) => ({ratio: 0, ...c, no: t('灰{0}', i + 1), name: D.why[c.why], calm: true}));
+/* 確認の答え：検出の番号ごとに覚える。アプリの中では結果のフォルダに、単独で開いた時はブラウザに */
+const KEEP = 'zreso ' + JSON.stringify([D.names, D.size, D.rows.map(r => r.at)]), STATES = {ok: t('問題なし'), again: t('要再検査'), seen: t('確認済み')};         // 見る人の答え。ソフトは決めない
 let done = new Map;
-try { done = new Map(JSON.parse(localStorage.getItem(KEEP) || '[]')); } catch { /* 覚えられないブラウザでは、開いている間だけ */ }
-function check(r, state) {                               // 同じ答えをもう一度押すと、未確認に戻る
-  if (!r || r.calm) return;
-  done.get(r.no) === state ? done.delete(r.no) : done.set(r.no, state);
-  try { localStorage.setItem(KEEP, JSON.stringify([...done])); } catch { /* 同上 */ }
-  draw(); list();
-  if (done.has(r.no) && !left().length) total();           // 最後の一つに答えたら、まとめを出す
+async function recall() { try { done = new Map(HOST ? await HOST.load() : JSON.parse(localStorage.getItem(KEEP) || '[]')); } catch { /* 覚えられない時は、開いている間だけ */ } }
+function keep() { try { HOST ? HOST.save([...done], wait().length) : localStorage.setItem(KEEP, JSON.stringify([...done])); } catch { /* 同上 */ } }
+const stateOf = q => { const s = q.rows.map(r => done.get(r.no)); return s.some(v => !v) ? '' : s.includes('again') ? 'again' : s.every(v => v === s[0]) ? s[0] : 'seen'; };
+const wait = weak => items.filter(q => (weak === undefined || q.weak === weak) && !stateOf(q));
+function check(state) {                                  // まとめた所に答えると、中の検出にも同じ答えが付く。中の一つを選んでいる時は、その一つだけ。同じ答えをもう一度押すと、未確認に戻る
+  if (!pick || pick.calm) return;
+  const rows = sub ? [sub] : pick.rows, off = rows.every(r => done.get(r.no) === state);
+  for (const r of rows) off ? done.delete(r.no) : done.set(r.no, state);
+  keep();
+  if (!off && !stateOf(pick)) { sub = pick.rows.find(r => !done.has(r.no)); paint(); }
+  else if (!off && wait().length) forward();             // 答えたら、次の未確認へ
+  else { paint(); if (!off) total(); }                    // 最後の一つに答えたら、まとめを出す
 }
-const left = () => D.rows.filter(r => !done.has(r.no));
-let easy = true;
-try { easy = localStorage.getItem('zreso easy') !== '0'; } catch { /* 同上 */ }
-const CALM = ['usual', 'eased', 'shade', 'dull'], lit = k => on[k] && !(easy && CALM.includes(k));       // かんたんでは、灰色の層を出さない（件数は出す）
-let skin = 0, mode = 'sort', pic = {}, slice = 0, tone = 0, thick = 178, show = 'now', pick = null, spot = null, view = null, ids = null;
+let mode = 'sort', show = 'mark', pic = {}, slice = 0, tone = 0, thick = 178, pick = null, sub = null, spot = null, view = null, ids = null, flip = false, only = '', near = false;
 const over = document.createElement('canvas');
-let edges = {};                                          // 違う所の番号 → 形そのままの輪郭（画素の境）
+let edges = {};                                          // 検出の番号 → 形そのままの輪郭（画素の境）
 over.width = W; over.height = H;
-
-const key = r => r[mode] || r.group, rgb = k => `rgb(${D.colours[k]})`;
+const key = r => mode === 'sort' ? r.item.sort : r.group, rgb = k => `rgb(${D.colours[k]})`;
 const weakest = Math.min(1, ...D.rows.map(r => r.ratio)), sense = $('sense');
 Object.assign(sense, {min: 0, max: 100, value: 100});
-const line = () => 1.6 - (1.6 - weakest + .001) * sense.value / 100;
-const seen = () => D.rows.filter(r => r.ratio >= line() && on[key(r)]), greys = () => mode === 'sort' ? calm.filter(c => lit(LAYER[c.why])) : [];
+const line = () => { const top = Math.max(1.6, ...D.rows.map(r => r.ratio)) * 1.001; return weakest * .999 * (top / weakest) ** (1 - sense.value / 100); };
+const seen = q => q === pick || (!q.weak || $('weak').checked) && q.ratio >= line() && (mode === 'sort' ? on[q.sort] : q.rows.some(r => on[r.group])) && (!near || inside(q)) && (!only || (only === 'none' ? !stateOf(q) : stateOf(q) === only));
+const inside = q => !view || q.box[0] * view.z + view.x < view.r.w && (q.box[0] + q.box[2]) * view.z + view.x > 0 && q.box[1] * view.z + view.y < view.r.h && (q.box[1] + q.box[3]) * view.z + view.y > 0;      // 今、画像の枠の中に見えているか
 const here = r => !r.deep || (slice >= r.deep[0] && slice < r.deep[0] + r.deep[1]);
-const picture = p => skin ? pic[(p === 'diff' ? 'now' : p) + '_g'] : $('raw').checked && pic[p + '0'] ? pic[p + '0'] : pic[p];
 
 function paint() {                                       // 色の層を作り直す
   if (!ids) return;
-  const o = over.getContext('2d'), im = o.createImageData(W, H), ok = {}, no = i => ids[4 * i] + 256 * ids[4 * i + 1];
+  const o = over.getContext('2d'), im = o.createImageData(W, H), ok = {}, no = i => ids[4 * i] + 256 * ids[4 * i + 1], skin = show === 'skin', plain = show === 'diff';
   edges = {};
-  seen().forEach(r => ok[r.no] = r);
+  for (const q of items) if (seen(q)) for (const r of q.rows) ok[r.no] = r;
   for (let i = 0; i < W * H; i++) {
-    const r = ok[ids[4 * i] + 256 * ids[4 * i + 1]], layer = LAYER[ids[4 * i + 2]], x = i % W, y = i / W | 0;
+    const r = ok[no(i)], layer = LAYER[ids[4 * i + 2]], x = i % W, y = i / W | 0;
     let c = null, a = 0;
     if (r) {
       const e = edges[r.no] ??= new Path2D, n = r.no;
@@ -197,142 +169,142 @@ function paint() {                                       // 色の層を作り�
       if (!y || no(i - W) !== n) { e.moveTo(x, y); e.lineTo(x + 1, y); }
       if (y === H - 1 || no(i + W) !== n) { e.moveTo(x, y + 1); e.lineTo(x + 1, y + 1); }
     }
-    if (skin) { if (!r) { c = [18, 21, 24]; a = 1.05 * thick; } else if (r !== pick) { c = D.colours[key(r)]; a = 1.3 * thick; } }      // 色分け：違う所の中は種類の色で塗り、ほかは沈める。選んだ物だけ、中の群の色を見せる
-    else if (r) { c = D.colours[key(r)]; a = (r === pick ? .7 : r.sure ? 1 : .75) * thick; }
-    else if (layer === 'blind' && on.blind && (x + y) % 8 < 2) { c = [150, 150, 150]; a = 255; }
-    else if (layer === 'faint' && on.faint) { c = D.colours.faint; a = .5 * thick; }                  // 理由の付かない差なので、かんたんでも見せる
-    else if (['eased', 'shade', 'usual'].includes(layer) && lit(layer)) { c = D.colours[layer]; a = .6 * thick; }
+    if (skin) { if (!r) { c = [18, 21, 24]; a = 1.05 * thick; } else if (r.item !== pick) { c = D.colours[key(r)]; a = 1.3 * thick; } }      // 色分け：ほかは沈める。選んだ所だけ、中の群の色を見せる
+    else if (layer === 'blind' && on.blind && !r) { if ((x + y) % 8 < 2) { c = [150, 150, 150]; a = 255; } }
+    else if (plain) { /* 差：印の色で塗らず、輪郭だけ */ }
+    else if (r) { c = D.colours[key(r)]; a = (r.item === pick ? .55 : r.sure ? 1 : .75) * thick; }
+    else if (layer === 'faint' && on.faint && $('weak').checked) { c = D.colours.faint; a = .5 * thick; }
+    else if (CALM.includes(layer) && on[layer]) { c = D.colours[layer]; a = .6 * thick; }
     if (c) { im.data[4 * i] = c[0]; im.data[4 * i + 1] = c[1]; im.data[4 * i + 2] = c[2]; im.data[4 * i + 3] = Math.min(255, a); }
   }
   o.putImageData(im, 0, 0);
   draw(); list();
 }
-function ground() {                                      // 最初に見せる範囲：比べた所（斜線でない所）が入る四角
-  let l = W, t = H, r = -1, b = -1;
-  if (ids) for (let i = 0; i < W * H; i++) if (LAYER[ids[4 * i + 2]] !== 'blind') { const x = i % W, y = i / W | 0; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
-  return r < 0 ? [0, 0, W, H] : [l, t, r - l + 1, b - t + 1];
-}
+/* 画像の枠：左右に一つずつ。設定の画面と同じ場所・同じ大きさ */
+const PAD = 16, GAP = 12, TOP = 44, LOW = 16, room = () => { const w = canvas.clientWidth, h = canvas.clientHeight; return {w: Math.max(40, (w - 2 * PAD - GAP) / 2), h: Math.max(40, h - TOP - LOW)}; };
+const fitted = () => { const r = room(), z = Math.min(r.w / W, r.h / H); return {z, x: (r.w - W * z) / 2, y: (r.h - H * z) / 2, fit: true, r}; };
 function draw() {
   if (!pic.now) return;
-  const k = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== w * k || canvas.height !== h * k) { canvas.width = w * k; canvas.height = h * k; }
-  if (!view) { const [x, y, a, b] = ground(), z = Math.min(wide() / a, h / b) * .94; view = {z, x: wide() / 2 - (x + a / 2) * z, y: h / 2 - (y + b / 2) * z}; }
+  const k = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight, r = room();
+  if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) { canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); }
+  if (!view || view.fit) view = fitted();
+  else if (view.r.w !== r.w || view.r.h !== r.h) { view.x += (r.w - view.r.w) / 2; view.y += (r.h - view.r.h) / 2; view.r = r; }      // 窓の大きさを変えても、見ている所と拡大はそのまま
   pen.setTransform(k, 0, 0, k, 0, 0); pen.clearRect(0, 0, w, h);
-  if (show !== 'both') { scene(show); return; }
-  for (const [i, p] of ['old', 'now'].entries()) {        // 並べる：左に前（正常）、右に今。動かす・拡大するは、いつも一緒
-    pen.save(); pen.beginPath(); pen.rect(i * w / 2, 0, w / 2, h); pen.clip(); pen.translate(i * w / 2, 0);
-    scene(p);
-    pen.font = '600 14px sans-serif'; pen.lineWidth = 4; pen.strokeStyle = '#16191c'; pen.strokeText(D.words[i], 12, 24); pen.fillStyle = '#fff'; pen.fillText(D.words[i], 12, 24);
-    pen.restore();
-  }
-  pen.fillStyle = '#a3adb5'; pen.fillRect(w / 2 - 1, 0, 2, h);
+  for (const i of [0, 1]) { pen.save(); pen.translate(PAD + i * (r.w + GAP), TOP); pen.beginPath(); pen.rect(0, 0, r.w, r.h); pen.clip(); i && !flip ? result() : before(); pen.restore(); }
 }
-const wide = () => canvas.clientWidth / (show === 'both' ? 2 : 1);
-function groups() {                                      // 絵の上で重なる印を、一番上の順の物にまとめる。拡大すれば分かれる
+const place = () => [view.x, view.y, W * view.z, H * view.z], left = () => D.alone ? 'now' : 'old';
+function before() {
+  pen.imageSmoothingEnabled = view.z < 2 && show !== 'skin';
+  pen.drawImage(show === 'skin' && pic[left() + '_g'] || $('raw').checked && pic.old0 && !D.alone && pic.old0 || pic[left()], ...place());
+  frame();
+}
+function frame() {                                       // 選んだ所の白い枠
+  const q = sub || pick; if (!q) return;
+  const [x, y, a, b] = q.box; if (sub && !here(sub)) return;
+  for (const [c, w] of [['#16191c', 5], ['#fff', 2.5]]) { pen.strokeStyle = c; pen.lineWidth = w; pen.strokeRect(view.x + x * view.z - 5, view.y + y * view.z - 5, a * view.z + 10, b * view.z + 10); }
+}
+function groups() {                                      // 画像の上で重なる印を、一番上の順の物にまとめる。拡大すれば分かれる
   const out = [];
-  for (const r of seen().filter(here)) {
-    const x = view.x + (r.box[0] + r.box[2] / 2) * view.z, y = view.y + (r.box[1] + r.box[3] / 2) * view.z;
-    const g = $('tidy').checked && r !== pick && out.find(q => Math.hypot(q.x - x, q.y - y) < 34);
-    g ? g.more.push(r) : out.push({r, x, y, more: []});
+  for (const q of items) {
+    if (!seen(q) || !q.rows.some(here)) continue;
+    const x = view.x + (q.box[0] + q.box[2] / 2) * view.z, y = view.y + (q.box[1] + q.box[3] / 2) * view.z;
+    const g = $('tidy').checked && q !== pick && out.find(o => Math.hypot(o.x - x, o.y - y) < 30);
+    g ? g.more.push(q) : out.push({q, x, y, more: []});
   }
   return out;
 }
-function scene(p) {
-  const place = [view.x, view.y, W * view.z, H * view.z];
-  pen.imageSmoothingEnabled = view.z < 2 && !skin;
-  pen.drawImage(picture(p), ...place);
-  if (!skin && p !== 'diff' && $('fade').checked) {        // 地の絵：色を抜いて少し沈める。色が付いているのは、違う所だけになる
-    pen.save(); pen.globalCompositeOperation = 'saturation'; pen.fillStyle = '#808080'; pen.fillRect(...place);
-    pen.globalCompositeOperation = 'source-over'; pen.fillStyle = 'rgba(18,21,24,.32)'; pen.fillRect(...place); pen.restore();
+function result() {
+  pen.imageSmoothingEnabled = view.z < 2 && show !== 'skin';
+  pen.drawImage(show === 'skin' ? pic.now_g || pic.now : show === 'diff' ? $('raw').checked && pic.diff0 || pic.diff : pic.now, ...place());
+  if (show === 'mark' && $('fade').checked) {              // 地の画像：色を抜いて少し沈める。色が付いているのは、違う所だけになる
+    pen.save(); pen.beginPath(); pen.rect(...place()); pen.clip(); pen.globalCompositeOperation = 'saturation'; pen.fillStyle = '#808080'; pen.fillRect(...place());
+    pen.globalCompositeOperation = 'source-over'; pen.fillStyle = 'rgba(18,21,24,.25)'; pen.fillRect(...place()); pen.restore();
   }
-  if (lit('dull') && pic.dull && !skin) pen.drawImage(pic.dull, ...place);
-  pen.drawImage(over, ...place);
+  if (on.dull && pic.dull && show === 'mark') pen.drawImage(pic.dull, ...place());
+  pen.drawImage(over, ...place());
   pen.save(); pen.translate(view.x, view.y); pen.scale(view.z, view.z); pen.lineCap = 'square';
-  for (const r of seen().filter(here).reverse()) if (edges[r.no]) {                                // 形そのままの縁：暗い線・白い線・種類の色の順に重ね、どんな地の色の上でも見えるように
-    const w = r === pick ? 1.6 : 1;
-    for (const [c, b] of [['#16191c', 5.6], ['#fff', 4], [rgb(key(r)), 2.2]]) { pen.strokeStyle = c; pen.lineWidth = b * w / view.z; pen.stroke(edges[r.no]); }
+  for (const [c, b] of show === 'diff' ? [['', 1.6]] : [['#16191c', 5], ['#fff', 3.4], ['', 2]]) for (const q of items) if (seen(q)) for (const r of q.rows) if (edges[r.no] && here(r)) {      // 形そのままの縁：暗い線・白い線・種類の色の順に重ね、どんな地の色の上でも見えるように
+    pen.strokeStyle = c || rgb(key(r)); pen.lineWidth = b * (q === pick ? 1.3 : 1) / view.z; pen.stroke(edges[r.no]);
   }
   pen.restore();
-  pen.font = '600 13px sans-serif';
-  for (const {r, more} of groups()) {
-    const [x, y, a, b] = r.box, R = Math.max(a, b) / 2 * view.z + 7, name = `${mode === 'sort' ? D.sorts[r.sort][1] : ''}${r.no}${done.has(r.no) ? done.get(r.no) === 'again' ? t('再') : '✓' : ''}${more.length ? ` ＋${more.length}` : ''}`, cx = view.x + (x + a / 2) * view.z, cy = view.y + (y + b / 2) * view.z;
-    pen.strokeStyle = rgb(key(r)); pen.lineWidth = r === pick ? 3 : 1.5; pen.setLineDash(r.sure ? [] : [4, 3]);
-    if (r === pick || more.length || Math.max(a, b) * view.z < 16) { pen.beginPath(); pen.arc(cx, cy, R, 0, 7); pen.stroke(); }      // 小さくて見落としそうな物と、まとめた物だけ、丸でも囲む
-    pen.setLineDash([]);
-    pen.lineWidth = 3; pen.strokeStyle = '#16191c'; pen.strokeText(name, cx + R * .75 + 2, cy - R * .75);
-    pen.fillStyle = '#fff'; pen.fillText(name, cx + R * .75 + 2, cy - R * .75);
+  frame();
+  const r = room(), put = [];
+  pen.font = '700 13px system-ui,sans-serif';
+  for (const {q, x, y, more} of groups()) {
+    const [bx, by, a, b] = q.box, R = Math.max(a, b) / 2 * view.z + 7, name = `${D.sorts[q.sort][1]} ${q.no}${stateOf(q) ? stateOf(q) === 'again' ? ' ' + t('再') : ' ✓' : ''}${more.length ? ` ＋${more.length}` : ''}`, wide = pen.measureText(name).width + 12;
+    if (Math.max(a, b) * view.z < 16 || more.length) { pen.strokeStyle = rgb(mode === 'sort' ? q.sort : q.lead.group); pen.lineWidth = 2; pen.beginPath(); pen.arc(x, y, R, 0, 7); pen.stroke(); }      // 小さくて見落としそうな物は、丸でも囲む
+    let tx = Math.min(Math.max(2, view.x + bx * view.z - 4), r.w - wide - 2), ty = view.y + by * view.z - 30;
+    if (ty < 2) ty = view.y + (by + b) * view.z + 9;
+    ty = Math.min(Math.max(2, ty), r.h - 24);
+    for (let n = 0; n < 8 && put.some(o => Math.abs(o[0] - tx) < Math.max(o[2], wide) && Math.abs(o[1] - ty) < 21); n++) ty = ty + 21 > r.h - 24 ? ty - 21 * (n + 1) : ty + 21;
+    put.push([tx, ty, wide]);
+    pen.fillStyle = q === pick ? '#eef2f4' : 'rgba(10,12,14,.88)'; pen.beginPath(); pen.roundRect(tx, ty, wide, 20, 5); pen.fill();
+    pen.fillStyle = q === pick ? '#14181b' : '#fff'; pen.fillText(name, tx + 6, ty + 15);
+    pen.fillStyle = rgb(mode === 'sort' ? q.sort : q.lead.group); pen.fillText(D.sorts[q.sort][1], tx + 6, ty + 15);
   }
-  if (pick && pick.calm) { const [x, y, a, b] = pick.box; pen.strokeStyle = '#fff'; pen.lineWidth = 2; pen.strokeRect(view.x + x * view.z - 4, view.y + y * view.z - 4, a * view.z + 8, b * view.z + 8); }
-  if (spot) {
-    const x = view.x + (spot.x + .5) * view.z, y = view.y + (spot.y + .5) * view.z;
-    pen.strokeStyle = '#fff'; pen.lineWidth = 1; pen.beginPath(); pen.moveTo(x - 8, y); pen.lineTo(x + 8, y); pen.moveTo(x, y - 8); pen.lineTo(x, y + 8); pen.stroke();
-  }
+  if (spot) { const x = view.x + (spot.x + .5) * view.z, y = view.y + (spot.y + .5) * view.z; pen.strokeStyle = '#fff'; pen.lineWidth = 1; pen.beginPath(); pen.moveTo(x - 8, y); pen.lineTo(x + 8, y); pen.moveTo(x, y - 8); pen.lineTo(x, y + 8); pen.stroke(); }
 }
 const num = v => Array.isArray(v) ? v.map(num).join(' / ') : (v > 0 ? '+' : '') + v, plain = v => Array.isArray(v) ? v.join(' / ') : v;
 const row = (dl, a, b) => dl.append(make('dt', a), make('dd', b));
 
 function list() {
-  const rows = seen();
-  for (const b of $('states').children) { b.disabled = !pick || !!pick.calm; b.setAttribute('aria-pressed', !!pick && !pick.calm && done.get(pick.no) === b.dataset.s); }
-  const item = r => {
-    const li = make('li', '', 'one' + (done.has(r.no) ? ' done' : '')), b = make('button'), i = make('b', mode === 'sort' ? D.sorts[r.sort][1] : '■', 'sign'), c = make('em', STATES[done.get(r.no)] || t('未確認'), done.get(r.no) || '');
-    i.style.color = rgb(key(r));
-    const name = make('span', `${r.no}. ${r.name || r.kind}`); name.className = 'name';
-    const more = make('small'); more.append(...(r.calm ? [r.ratio ? t('線の {0} 倍', r.ratio.toFixed(2)) : `${r.px} px`] : [...(r.often ? [make('span', t('良品でも出る')), ' '] : []), make('span', t('線の {0} 倍', r.ratio.toFixed(2)))])); b.append(i, name, more);
-    b.setAttribute('aria-current', r === pick); b.onclick = () => choose(r, true); if (r.calm) c.style.visibility = 'hidden';                // 灰色の所は、未確認の数に入れない
-    li.append(c, b);
-    return li;
-  }, out = [], all = [...rows, ...greys()];
-  for (const k of mode === 'sort' ? ORDER : ['']) {
-    const some = k ? all.filter(r => r.sort === k) : all;
-    if (k && some.length) { const li = make('li', '', 'top'), i = make('b', D.sorts[k][1], 'sign'); i.style.color = rgb(k); li.append(i, t('{0}　{1} 件', D.sorts[k][0], some.length)); out.push(li); }
-    out.push(...some.map(item));
+  const sure = items.filter(q => !q.weak), weak = items.filter(q => q.weak), shown = items.filter(seen), state = pick && !pick.calm ? sub ? done.get(sub.no) || '' : stateOf(pick) : '';
+  for (const b of $('states').children) { b.disabled = !pick || !!pick.calm; b.setAttribute('aria-pressed', !!state && state === b.dataset.s); }
+  const mark = s => make('span', STATES[s] || t('未確認'), 'st ' + s);
+  const button = (sign, colour, name, extra, s, now, go) => { const b = make('button'), i = make('span', sign, 'sign'); i.style.color = colour; b.append(i, make('span', name, 'name'), ...(extra ? [make('em', extra)] : []), ...(s === null ? [] : [mark(s)])); b.setAttribute('aria-current', now); b.onclick = go; return b; };
+  const out = [], add = (b, name) => { const li = make('li', '', name || ''); li.append(b); out.push(li); };
+  let was = false;
+  for (const q of shown) {
+    if (q.weak && !was) { was = true; out.push(make('li', t('弱い候補'), 'head')); }
+    add(button(D.sorts[q.sort][1], rgb(mode === 'sort' ? q.sort : q.lead.group), `${q.no}　${q.name}`, q.rows.length > 1 ? t('{0} 件', q.rows.length) : '', stateOf(q), q === pick && !sub, () => choose(q, true)));
+    if (q === pick && q.rows.length > 1) for (const r of q.rows) add(button(D.sorts[r.sort][1], rgb(r.sort), r.to || r.came_from ? r.kind : r.name || r.kind, '', done.get(r.no) || '', r === sub, () => choose(q, true, sub === r ? null : r)), 'sub');
   }
+  const grey = CALM.some(k => on[k]) ? calm.filter(c => on[LAYER[c.why]]) : [];
+  if (grey.length) { out.push(make('li', `${D.sorts.usual[1]} ${D.sorts.usual[0]}　${D.calm_all}`, 'head')); for (const c of grey) add(button('', rgb('usual'), c.name, '', null, c === pick, () => choose(c, true))); }
+  if (!out.length) out.push(make('li', t('表示する物がありません'), 'head'));
   const at = $('list').scrollTop; $('list').replaceChildren(...out); $('list').scrollTop = at;
-  $('count').textContent = rows.length + t(' か所');
-  const wait = left().length, bar = $('gone');
-  bar.replaceChildren(...Object.keys(STATES).map(k => { const i = make('i', '', k); i.style.width = 100 * D.rows.filter(r => done.get(r.no) === k).length / Math.max(1, D.rows.length) + '%'; return i; }));
-  $('did').textContent = D.rows.length ? t('確かめた所 {0} 件（{1} %）', D.rows.length - wait, Math.floor(100 * (D.rows.length - wait) / D.rows.length)) : '';
-  bar.setAttribute('aria-valuemax', D.rows.length); bar.setAttribute('aria-valuenow', D.rows.length - wait); bar.setAttribute('aria-label', t('確かめた所 {0} / {1} 件', D.rows.length - wait, D.rows.length)); bar.hidden = !D.rows.length;
-  $('todo').replaceChildren(t('未確認 '), make('b', t('{0} / {1} 件', wait, D.rows.length))); $('next').disabled = !wait;
-  $('shown').textContent = t('違う所は、{0} 件のうち {1} 件を表示中', D.rows.length, rows.length) + (D.calm_all ? t('。正常変動の範囲は {0} か所', D.calm_all) + (all.length > rows.length ? t('（一覧には、強い順に {0} か所）', all.length - rows.length) : mode === 'sort' ? t('（隠している）') : '') : '') + t('。隠しても、消えません。') + (D.more ? ' ' + t('違う所が多過ぎるので、強い順に取り出して途中で止めました。残りは灰色で見せています。') : '');
-  for (const k in {...NAMES.sort, ...NAMES.group}) { const s = $('n_' + k); if (s && k !== 'usual') s.textContent = D.rows.filter(r => key(r) === k).length; }
-  if ($('n_all')) $('n_all').textContent = D.calm_all ?? t('数えていない');
-  detail(rows);
+  $('many').textContent = sure.length ? t('変化 {0} か所', sure.length) : D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした');
+  $('found').textContent = [D.rows.filter(r => r.sure).length > sure.length ? t('検出 {0} 件', D.rows.filter(r => r.sure).length) : '', shown.length < sure.length + ($('weak').checked ? weak.length : 0) ? t('表示中 {0}', shown.length) : ''].filter(Boolean).join('　');
+  $('weakbox').hidden = !weak.length && !D.faint_all; $('weakmany').textContent = weak.length + (!weak.length && D.faint_all ? '　' + t('薄い差あり') : '') + (wait(true).length ? '　' + t('未確認 {0}', wait(true).length) : '');
+  const first = wait(false), rest = wait(true), [a, b] = $('next').children;
+  $('next').disabled = !first.length && !rest.length; $('next').hidden = $('states').hidden = !items.length;
+  a.textContent = first.length || !rest.length ? t('次の未確認へ') : t('弱い候補を確認する'); b.textContent = first.length || !rest.length ? t('残り {0} / {1}', first.length, sure.length || weak.length) : t('残り {0} / {1}', rest.length, weak.length);
+  detail();
 }
-function detail(rows) {
-  const E = $('detail'), dl = make('dl'), u = D.unit ? ' ' + D.unit : '', r = pick;
+function detail() {
+  const E = $('detail'), dl = make('dl'), u = D.unit ? ' ' + D.unit : '', r = pick && !pick.calm ? sub || pick.lead : pick;
   E.replaceChildren();
   if (!r && spot) {                                      // 印の無い所を押した：なぜ色が無いか・灰色か、どれだけ見えにくいか
-    row(dl, t('場所'), `${spot.x}, ${spot.y} px`);
-    row(dl, t('ここは'), D.why[spot.why] || t('違いは見つからない'));
+    row(dl, t('場所'), `${spot.x}, ${spot.y} px`); row(dl, t('ここは'), D.why[spot.why] || t('違いは見つからない'));
     if (spot.dull && LAYER[spot.why] !== 'blind') row(dl, t('見えにくさ'), spot.dull < 1.15 ? t('ふつうの所と同じくらい') : t('ふつうの所の {0} 倍の差が無いと見つからない', spot.dull.toFixed(1)));
-    E.append(dl);
-    return;
-  }
-  if (!r) { E.append(make('p', rows.length ? t('絵の印か、上の一覧を選ぶと、数値と根拠が出ます。印の無い所を押すと、その所の見えにくさと、灰色の理由が出ます。') : t('この感度では、違う所は見つかっていません。'), 'note')); return; }
-  if (r.calm) {
-    row(dl, t('種類'), `${D.sorts.usual[1]} ${D.sorts.usual[0]}`); row(dl, t('理由'), r.kind); if (r.alike) row(dl, t('良品では'), t('{1} 枚のうち {0} 枚にも、同じ所に似た違いがある', ...r.alike)); if (r.ratio) row(dl, t('根拠'), t('「違いがある」と言い始める線の {0} 倍', r.ratio.toFixed(2))); row(dl, t('場所'), `${r.at[0]}, ${r.at[1]} px`); row(dl, t('広さ'), `${r.px} px`);
     E.append(dl); return;
   }
-  row(dl, t('種類'), `${D.sorts[r.sort][1]} ${D.sorts[r.sort][0]}${wrap(D.sorts[r.sort][2])}`);
-  row(dl, t('変わり方'), r.kind + (r.to ? t('（{0} 番へ）', r.to) : r.came_from ? t('（{0} 番から）', r.came_from) : ''));
-  row(dl, t('場所'), `${r.at[0]}, ${r.at[1]} px` + (r.deep ? t('・断面 {0}〜{1}', r.deep[0] + 1, r.deep[0] + r.deep[1]) : ''));
-  row(dl, r.fine && r.fine.length ? t('色の付いた広さ') : t('広さ'), `${r.px} px` + (r.mm2 ? wrap(r.mm2, ' mm²') : r.mm3 ? wrap(r.mm3, ' mm³', r.diameter_mm ? t('、直径 {0} mm の球に相当', r.diameter_mm) : '') : ''));
-  for (const [k, v] of r.fine || []) row(dl, k, v);
-  row(dl, D.words[2] + t('（直す前）'), plain(r.was) + u); row(dl, D.words[3], plain(r.now) + u);
-  const share = !Array.isArray(r.now) && r.now - r.difference > 0 && !['HU', '℃', '度'].includes(D.unit) ? wrap((100 * r.difference / (r.now - r.difference)).toFixed(1), ' %') : '';
-  row(dl, t('残った差（位置・ぼけ・明るさの違いを直した後）'), num(r.difference) + u + share);
-  if (r.move && !(r.fine || []).some(f => f[0] === t('動いた量'))) row(dl, t('動き'), Math.hypot(...r.move).toFixed(1) + ' px');
-  row(dl, t('根拠'), t('「違いがある」と言い始める線の {0} 倍', r.ratio.toFixed(2)));
+  if (!r) return;
+  if (r.calm) {
+    row(dl, t('理由'), r.name); if (r.alike) row(dl, t('良品では'), t('{1} 枚のうち {0} 枚にも、同じ所に似た違いがある', ...r.alike)); row(dl, t('場所'), `${r.at[0]}, ${r.at[1]} px`); row(dl, t('広さ'), `${r.px} px`);
+    E.append(dl); return;
+  }
+  const fine = r.fine || [], main = fine.filter(f => f[2]), rest = fine.filter(f => !f[2]);      // main：名前・大きさ・動き。はじめから見せる
+  row(dl, t('種類'), `${D.sorts[pick.sort][1]} ${D.sorts[pick.sort][0]}`);
+  for (const [k, v] of main) row(dl, k, v);
+  if (!main.length) row(dl, t('広さ'), `${r.px} px`);
+  row(dl, t('理由'), r.doubt?.length ? t('ほかの説明もできる：{0}', r.doubt.join('・')) : D.sorts[r.sort][2]);
   E.append(dl);
-  if (!r.views || !r.views.length) E.append(make('p', t('撮り方の違いで説明できるかは、調べていません。'), 'note'));
+  const more = make('details'), all = make('dl'); more.append(make('summary', t('くわしく')), all); more.open = deepopen; more.ontoggle = () => { deepopen = more.open; };
+  row(all, t('検出の番号'), pick.rows.map(q => q.no).join('・'));
+  row(all, t('変わり方'), r.kind + (r.to ? t('（{0} 番へ）', r.to) : r.came_from ? t('（{0} 番から）', r.came_from) : ''));
+  row(all, t('場所'), `${r.at[0]}, ${r.at[1]} px` + (r.deep ? t('・断面 {0}〜{1}', r.deep[0] + 1, r.deep[0] + r.deep[1]) : ''));
+  row(all, t('色の付いた広さ'), `${r.px} px` + (r.mm2 ? wrap(r.mm2, ' mm²') : r.mm3 ? wrap(r.mm3, ' mm³', r.diameter_mm ? t('、直径 {0} mm の球に相当', r.diameter_mm) : '') : ''));
+  for (const [k, v] of rest) row(all, k, v);
+  row(all, D.words[2], plain(r.was) + u); row(all, D.words[3], plain(r.now) + u); row(all, t('差'), num(r.difference) + u);
+  if (r.move && !fine.some(f => f[0] === t('動いた量'))) row(all, t('動き'), Math.hypot(...r.move).toFixed(1) + ' px');
+  row(all, t('強さ'), t('検出の基準の {0} 倍', r.ratio.toFixed(2)));
   if (r.views && r.views.length) {
     const ways = make('table');
-    for (const [mark, name, why] of r.views) { const tr = make('tr'), td = make('td', name); if (why) td.append(make('small', why)); tr.append(make('td', mark), td); ways.append(tr); }
-    E.append(make('h2', t('見方ごとの答え')), ways);
+    for (const [sign, name, why] of r.views) { const tr = make('tr'), td = make('td', name); if (why) td.append(make('small', why)); tr.append(make('td', sign), td); ways.append(tr); }
+    more.append(ways);
   }
-  if (!r.deep || here(r)) {                              // 直す前・直した後・今・差を、同じ所で並べる
+  if (!r.deep || here(r)) {                              // 同じ所を並べる
     const box = make('div', '', 'crops'), [x, y, a, b] = r.box, side = Math.max(24, 2.2 * Math.max(a, b)), sx = x + a / 2 - side / 2, sy = y + b / 2 - side / 2;
     for (const [p, name] of [['old0', t('直す前')], ['old', D.words[0]], ['now', D.words[1]], ['diff', t('差')]]) {
       if (!pic[p]) continue;
@@ -340,44 +312,62 @@ function detail(rows) {
       c.width = c.height = 160; g.imageSmoothingEnabled = side > 160; g.drawImage(pic[p], sx, sy, side, side, 0, 0, 160, 160);
       f.append(c, name); box.append(f);
     }
-    E.append(box);
+    more.append(box);
   }
+  E.append(more);
 }
-function choose(r, go) {
-  pick = r; if (r) spot = null;
-  if (r && go && view) { view.z = Math.max(view.z, 3); view.x = wide() / 2 - r.at[0] * view.z; view.y = canvas.clientHeight / 2 - r.at[1] * view.z; }
-  if (r && go && r.deep) to(Math.round(r.at[2])); else paint();
+let deepopen = false;
+function choose(q, go, one = null) {
+  pick = q; sub = one; if (q) spot = null;
+  const f = one || q;
+  if (f && go && view) {
+    const [x, y, a, b] = f.box, r = room(), z = fitted().z, zoom = Math.min(12, Math.max(z, Math.min(r.w / (2.6 * a), r.h / (2.6 * b), Math.max(3, 2.5 * z))));
+    view = zoom <= z * 1.01 ? fitted() : {z: zoom, x: r.w / 2 - (x + a / 2) * zoom, y: r.h / 2 - (y + b / 2) * zoom, r};
+  }
+  const deep = q && !q.calm && (one || q.lead);
+  if (deep && go && deep.deep) to(Math.round(deep.at[2])); else paint();
+  document.querySelector('#list [aria-current=true]')?.scrollIntoView({block: 'nearest'});
 }
-function touch(x, y) {                                   // 絵の、印の無い所を押した
+function touch(x, y) {                                   // 画像の、印の無い所を押した
   x = Math.floor(x); y = Math.floor(y);
   if (x < 0 || y < 0 || x >= W || y >= H || !ids) { spot = null; return; }
   const a = pic.hard ? pic.hard.data[4 * (Math.min(pic.hard.height - 1, y * pic.hard.height / H | 0) * pic.hard.width + Math.min(pic.hard.width - 1, x * pic.hard.width / W | 0)) + 3] : null;
   spot = {x, y, why: ids[4 * (y * W + x) + 2], dull: a === null ? 0 : 1 + 3 * a / 255};
 }
-function swap(p) { if ((show === 'both') !== (p === 'both')) view = null; show = p; for (const b of $('which').children) b.setAttribute('aria-pressed', b.dataset.p === p); draw(); }
-function rowsOf() {                                      // 凡例の並び。灰色の三つの層は、「正常変動の範囲」の下にまとめる
-  const {usual, ...top} = NAMES[mode], rest = NAMES.rest;
-  return [...Object.entries(top), ['all', D.sorts.usual[0]], ...['usual', 'eased', 'shade'].map(k => [k, rest[k]]), ['faint', rest.faint + (D.faint_all === null ? '' : `　${D.faint_all}`)], ['dull', rest.dull], ['blind', rest.blind]];
+function forward() {                                     // まだ確認していない所へ。隠していた所にも行く
+  const some = wait(false).length ? wait(false) : wait(true), at = items.indexOf(pick), q = some.find(o => items.indexOf(o) > at) || some[0];
+  if (!q) return;
+  if (q.weak) $('weak').checked = true;
+  choose(q, true, q.rows.some(r => done.has(r.no)) ? q.rows.find(r => !done.has(r.no)) : null);
+}
+function sift() {                                        // 種類ごとの数。押すと、その種類を隠す・出す
+  const box = $('sift'); box.replaceChildren();
+  const has = ORDER.filter(k => items.some(q => !q.weak && q.sort === k));
+  for (const k of has) { const b = make('button'), i = make('span', D.sorts[k][1] + ' '); i.style.color = rgb(k); b.append(i, `${D.sorts[k][3]} ${items.filter(q => !q.weak && q.sort === k).length}`); b.title = D.sorts[k][0]; b.setAttribute('aria-pressed', !!on[k]); b.onclick = () => { on[k] = on[k] ? 0 : 1; if (pick && !pick.calm && !on[pick.sort]) pick = sub = null; sift(); legend(); paint(); }; box.append(b); }
+  if (items.length > 12) {
+    const s = make('select'); s.setAttribute('aria-label', t('確認の状態で絞る'));
+    for (const [v, name] of [['', t('全部')], ['none', t('未確認')], ...Object.entries(STATES)]) s.append(Object.assign(make('option', name), {value: v}));
+    const k = make('label'), i = Object.assign(make('input'), {type: 'checkbox', checked: near}); i.onchange = () => { near = i.checked; paint(); }; k.append(i, ' ' + t('見えている所だけ')); box.append(k);
+    s.value = only; s.onchange = () => { only = s.value; pick = sub = null; paint(); }; box.append(s);
+  }
+  box.hidden = !has.length;
 }
 function legend() {
   for (const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.m === mode);
   $('keys').replaceChildren();
-  for (const [k, name] of rowsOf()) {
+  const {usual, ...top} = NAMES[mode], rest = NAMES.rest;
+  for (const [k, name] of [...Object.entries(top), ...CALM.map(k => [k, rest[k]]), ['faint', rest.faint + (D.faint_all === null ? '' : `　${D.faint_all}`)], ['dull', rest.dull], ['blind', rest.blind]]) {
+    if (k === 'faint' && mode === 'sort' && k in top && name === top.faint) { if (!D.rows.some(r => r.sort === 'faint')) continue; }
     if ((k === 'side' || k === 'round') && !D.rows.some(r => r.group === k) || k === 'dull' && !D.slices.some(s => s.dull)) continue;
-    const l = make('label', '', 'k'), c = Object.assign(make('input'), {type: 'checkbox', checked: k === 'all' ? ['usual', 'eased', 'shade'].some(q => on[q]) : !!on[k]}), s = make('span');
-    c.onchange = () => { if (k === 'all') { on.usual = on.eased = on.shade = c.checked; legend(); } else on[k] = c.checked; if (['usual', 'eased', 'shade'].includes(k)) legend(); if (pick && !on[pick.calm ? LAYER[pick.why] : key(pick)]) pick = null; paint(); };
+    const l = make('label', '', 'k'), kind = mode === 'sort' && k in top && name === top[k], c = Object.assign(make('input'), {type: 'checkbox', checked: !!on[k]});
+    c.onchange = () => { on[k] = c.checked ? 1 : 0; if (pick && !pick.calm && !seen(pick)) pick = sub = null; sift(); paint(); };
     let mark = make('i', '', 'hatch');
-    if (['usual', 'eased', 'shade'].includes(k)) l.style.marginLeft = '24px';
-    if (k === 'all') { mark = make('b', D.sorts.usual[1], 'sign'); mark.style.cssText = `width:20px;color:${rgb('usual')}`; }
     if (k in D.colours && k !== 'dull') {
       mark = Object.assign(make('input'), {type: 'color', value: '#' + D.colours[k].map(v => v.toString(16).padStart(2, '0')).join('')});
       mark.setAttribute('aria-label', name + t('の色'));
-      mark.oninput = () => { D.colours[k] = [1, 3, 5].map(n => parseInt(mark.value.slice(n, n + 2), 16)); paint(); };
-    } else if (k === 'dull') { mark = make('i', '', 'dot'); mark.style.cssText = `width:20px;height:14px;border-radius:3px;background:${rgb('dull')}`; }
-    s.id = 'n_' + k;
-    const told = make('b', (mode === 'sort' && k in NAMES.sort && k !== 'usual' ? D.sorts[k][1] + ' ' : '') + name); told.style.fontWeight = 400;
-    if (k === 'all' || mode === 'sort' && k in NAMES.sort && k !== 'usual') told.append(make('small', D.sorts[k === 'all' ? 'usual' : k][2]));
-    l.append(c, mark, told, s); $('keys').append(l);
+      mark.oninput = () => { D.colours[k] = [1, 3, 5].map(n => parseInt(mark.value.slice(n, n + 2), 16)); sift(); paint(); };
+    } else if (k === 'dull') { mark = make('i'); mark.style.cssText = `width:20px;height:14px;border-radius:3px;background:${rgb('dull')}`; }
+    l.append(c, mark, make('b', (kind ? D.sorts[k][1] + ' ' : '') + name)); l.lastChild.style.fontWeight = 400; $('keys').append(l);
   }
 }
 async function get(k) {                                  // 断面ひとつ分。見た物だけを開く
@@ -398,120 +388,118 @@ async function to(k) {
   const old = Object.keys(cache);
   if (old.length > 40) for (const n of old) if (Math.abs(n - slice) > 15) delete cache[n];
 }
-
-// 操作
-function depth(simple) {                                 // かんたん：隠している種類や、感度のしぼりが残らないように、全部出してから切り替える
-  easy = simple; document.body.classList.toggle('easy', easy);
-  if (easy) { mode = 'sort'; sense.value = 100; $('tidy').checked = true; $('raw').checked = false; for (const k of ORDER) on[k] = 1; if (pick && pick.calm) pick = null; }
-  for (const b of $('depth').children) b.setAttribute('aria-pressed', (b.dataset.e === '1') === easy);
-  try { localStorage.setItem('zreso easy', easy ? '1' : '0'); } catch { /* 同上 */ }
-  legend(); if (ids) paint();
-}
-for (const [e, name] of [['1', t('かんたん')], ['0', t('くわしい')]]) { const b = make('button', name); b.dataset.e = e; b.onclick = () => depth(e === '1'); $('depth').append(b); }
-for (const k of Object.keys(ALL.say)) {
-  const b = make('button', {ja: '日本語', en: 'English'}[k] || k); b.setAttribute('aria-pressed', k === LANG);
-  b.onclick = () => { location.hash = k; location.reload(); }; $('tongue').append(b);
-}
-$('which').onclick = e => e.target.dataset.p && swap(e.target.dataset.p);
-$('mode').onclick = e => { if (e.target.dataset.m) { mode = e.target.dataset.m; pick = null; legend(); paint(); } };
-$('raw').onchange = $('tidy').onchange = $('fade').onchange = draw;
-function wear(k) { skin = k; for (const b of $('skin').children) b.setAttribute('aria-pressed', +b.dataset.k === k); $('skinnote').hidden = !k; $('which').children[2].disabled = !!k; if (k && show === 'diff') swap('now'); paint(); }
-$('skin').onclick = e => e.target.dataset.k && wear(+e.target.dataset.k);
-Object.entries(STATES).forEach(([k, name], i) => {
-  const b = make('button', name + wrap(i + 1)); b.dataset.s = k; b.onclick = () => check(pick, k); $('states').append(b);
-});
-$('record').onclick = () => {                            // 全部の所を書く。確かめていない所は「未確認」のまま残る
-  const cell = v => `"${String(v).replace(/"/g, '""')}"`, rows = [[t('番号'), t('種類'), t('変わり方'), t('横 px'), t('縦 px'), t('断面'), t('線の何倍'), t('見る人の答え')], ...D.rows.map(r => [r.no, D.sorts[r.sort][0], r.kind, r.at[0], r.at[1], r.deep ? Math.round(r.at[2]) + 1 : '', r.ratio, STATES[done.get(r.no)] || t('未確認')])];
-  const a = make('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [[D.names.join(' → ')], ...rows].map(q => q.map(cell).join(',')).join('\r\n')], {type: 'text/csv'})); a.download = t('確かめた記録.csv'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
+function wear(v) { show = v; for (const b of $('show').children) b.setAttribute('aria-pressed', b.dataset.v === v); paint(); }
+function dialog(...kids) { const E = $('box'), foot = make('div', '', 'go'), b = make('button', t('閉じる')); b.onclick = () => E.close(); foot.append(...kids.pop(), b); E.replaceChildren(...kids, foot); if (!E.open) E.showModal(); }
 function total() {                                       // まとめ：人の答えを数えるだけ。合否は決めない
-  const E = $('sum'), wait = left().length, close = make('button', t('閉じる'), 'plain'), again = D.rows.filter(r => done.get(r.no) === 'again');
-  const some = (k, s) => D.rows.filter(r => (!k || r.sort === k) && (s ? done.get(r.no) === s : !done.has(r.no))).length, ways = make('table'), put = (tag, v) => { const tr = make('tr'); tr.append(...v.map(q => make(tag, String(q)))); return tr; };
-  ways.append(put('th', [t('種類'), ...Object.values(STATES), t('未確認')]));
-  for (const k of ORDER.filter(k => D.sorts[k] && k !== 'usual')) ways.append(put('td', [`${D.sorts[k][1]} ${D.sorts[k][0]}`, ...Object.keys(STATES).map(s => some(k, s)), some(k)]));
-  ways.append(put('td', [t('合計'), ...Object.keys(STATES).map(s => some('', s)), some('')]));
-  E.replaceChildren(make('h1', !D.rows.length ? t('違いは見つからない') : wait ? t('まだ途中です：未確認 {0} 件', wait) : t('全部確かめました（{0} 件）', D.rows.length)), make('div', D.names.join(' → '), 'files'));
-  if (D.rows.length) E.append(ways);
-  if (again.length) {
-    const box = make('div', '', 'go');
-    for (const r of again) { const b = make('button', `${D.sorts[r.sort][1]} ${r.no}. ${r.name || r.kind}`, 'plain'); b.onclick = () => { E.close(); on[key(r)] = 1; if (r.ratio < line()) sense.value = 100; legend(); choose(r, true); }; box.append(b); }
-    E.append(make('h2', t('要再検査の所（押すと、その所へ）')), box);
-  }
+  const left = wait().length, again = items.filter(q => stateOf(q) === 'again'), ways = make('table'), put = (tag, v) => { const tr = make('tr'); tr.append(...v.map(q => make(tag, String(q)))); return tr; }, cols = [...Object.keys(STATES), ''], some = (k, s) => items.filter(q => (!k || q.sort === k) && stateOf(q) === s).length;
+  ways.id = 'board'; ways.append(put('th', [t('種類'), ...Object.values(STATES), t('未確認')]));
+  for (const k of ORDER) if (items.some(q => q.sort === k)) ways.append(put('td', [`${D.sorts[k][1]} ${D.sorts[k][0]}`, ...cols.map(s => some(k, s))]));
+  ways.append(put('td', [t('合計'), ...cols.map(s => some('', s))]));
+  const body = [make('h1', !items.length ? D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした') : left ? t('まだ途中です：未確認 {0} か所', left) : t('全部確認しました（{0} か所）', items.length)), make('p', D.names.join(' → '), 'note')];
+  if (items.length) body.push(ways);
+  if (again.length) { const box = make('div', '', 'go'); for (const q of again) { const b = make('button', `${D.sorts[q.sort][1]} ${q.no}　${q.name}`); b.onclick = () => { $('box').close(); if (q.weak) $('weak').checked = true; choose(q, true); }; box.append(b); } body.push(make('h2', t('要再検査の所')), box); }
   const dl = make('dl');
-  if (D.calm_all) {
-    const b = make('button', t('強い順に見る'), 'plain'); b.onclick = () => { E.close(); depth(false); mode = 'sort'; for (const k of CALM) on[k] = 1; legend(); choose(greys()[0], true); };
-    row(dl, t('一件ずつは確かめていない所'), t('正常変動の範囲 {0} か所', D.calm_all)); dl.lastChild.append(' ', b);
-  }
-  row(dl, t('比べた広さ'), (100 * D.seen).toFixed(1) + ' %' + (D.seen < .9995 ? wrap(t('残りの {0} % は見ていない', (100 - 100 * D.seen).toFixed(1))) : ''));
-  if (D.clipped) row(dl, t('振り切れ'), (100 * D.clipped).toFixed(1) + ' %');
+  if (D.calm_all) row(dl, t('正常変動の範囲'), t('{0} か所', D.calm_all));
+  row(dl, t('比べられなかった範囲'), missing());
+  if (D.clipped) row(dl, t('白飛び・黒つぶれ'), (100 * D.clipped).toFixed(1) + ' %');
   if (D.more) row(dl, t('途中で止めた'), t('違う所が多過ぎるので、強い順に取り出して途中で止めました。残りは灰色で見せています。'));
   for (const l of D.limit || []) row(dl, t('直径 {0} px', l.diameter_px), t('差 {0} より弱いと、見つからない事がある', l.least_difference));
-  close.onclick = () => E.close();
-  const csv = make('button', t('確かめた記録を書き出す（CSV）'), 'plain'), foot = make('div', '', 'go'); csv.onclick = () => $('record').click(); foot.append(csv, close);
-  E.append(make('h2', t('このまとめに入っていない事')), dl, make('p', t('これは、見た人の答えを数えた物です。合格・不合格は決めていません。'), 'note'), foot);
-  if (!E.open) E.showModal();
+  const csv = make('button', t('確認の記録を書き出す')); csv.onclick = record;
+  dialog(...body, make('h2', t('確認の対象に入っていない事')), dl, make('p', t('合格・不合格は決めていません。'), 'note'), [csv]);
 }
-$('total').onclick = total;
-$('next').onclick = () => {                              // 種類の順に、まだ確かめていない所へ。隠していた所なら、見えるようにする
-  const wait = left(), r = wait[(wait.indexOf(pick) + 1) % wait.length];
-  if (!r) return;
-  on[key(r)] = 1; if (r.ratio < line()) sense.value = 100;
-  legend(); choose(r, true);
-  document.querySelector('#list [aria-current=true]')?.scrollIntoView({block: 'nearest'});
-};
-sense.oninput = () => { if (pick && pick.ratio < line()) pick = null; paint(); };
+function record() {                                      // 検出の全部を書く。確認していない所は「未確認」のまま残る
+  const cell = v => `"${String(v).replace(/"/g, '""')}"`, rows = [[t('番号'), t('検出の番号'), t('種類'), t('変わり方'), t('横 px'), t('縦 px'), t('断面'), t('検出の基準の何倍'), t('見る人の答え')], ...items.flatMap(q => q.rows.map(r => [q.no, r.no, D.sorts[r.sort][0], r.kind, r.at[0], r.at[1], r.deep ? Math.round(r.at[2]) + 1 : '', r.ratio, STATES[done.get(r.no)] || t('未確認')]))];
+  const a = make('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [[D.names.join(' → ')], ...rows].map(q => q.map(cell).join(',')).join('\r\n')], {type: 'text/csv'})); a.download = t('確認の記録.csv'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function help() {
+  const body = [make('h1', t('結果の見方'))];
+  for (const [head, text] of [
+    [t('左と右'), t('左が前の画像（良品と比べた時は良品の平均、1枚だけの時は印の無い同じ画像）、右が検出結果です。ドラッグで動かし、ホイールで拡大します。左右はいつも一緒に動きます。スペースキーを押している間、右が左の画像に替わります。')],
+    [t('一覧と番号'), t('同じ所の検出は、一つにまとめて数えます。選ぶと中の検出が開きます。まとめて答えると中の全部に付き、中の一つを選んで答えると、その一つにだけ付きます。書き出した図の番号は「くわしく」の中の「検出の番号」です。')],
+    [t('問題なし・要再検査・確認済み'), t('見る人の答えです。ソフトは合否を決めません。答えると次の未確認へ進みます。同じ答えをもう一度押すと、未確認に戻ります。キーボードでは 1・2・3 と、次へ進む N が使えます。')],
+    [t('検出・色分け・差'), t('検出：違う所にだけ色を付けます。色分け：同じ質の部分は、離れていても同じ色です。色が変わって見える所は、質や形が変わった所です。差：同じ所を黒くして、違いだけを光らせます。強い違いほど明るくなります。')],
+    [t('弱い候補'), t('傷とも、偶然とも言い切れない弱い差です。はじめは隠していますが、消えてはいません。数と未確認の数はいつも出ます。出すと、候補より弱い差も薄い水色で見えます。')],
+    [t('比べられなかった範囲'), t('写っていない・重ならない・白飛びや黒つぶれの所です。画像には斜線が付きます。「変化なし」ではありません。')],
+    [t('強さ'), t('「違いがある」と言い始める基準の、何倍はっきりしているかです。1 倍より下は弱い候補です。傷の大きさや危なさを表す数ではありません。小さい数でも、大事な傷の事があります。')],
+    [t('印の無い所'), t('押すと、色が付かなかった理由と、弱い傷の見えにくさが出ます。色の無い所が「変化なし」とは限りません。')]]) body.push(make('h2', head), make('p', text));
+  body.push(make('h2', t('種類')), ...[...ORDER, 'usual'].map(k => { const p = make('p'), i = make('b', D.sorts[k][1] + ' ' + D.sorts[k][0] + '　'); i.style.color = rgb(k); p.append(i, D.sorts[k][2]); return p; }));
+  dialog(...body, []);
+}
+/* 操作 */
+const missing = () => { const v = 100 * (1 - D.seen); return (v > 0 && v < .1 ? t('0.1 未満') : v.toFixed(v < 10 && v >= .05 ? 1 : 0)) + ' %'; };
+Object.entries(STATES).forEach(([k, name]) => { const b = make('button', name); b.dataset.s = k; b.onclick = () => check(k); $('states').append(b); });
+$('show').onclick = e => e.target.dataset.v && wear(e.target.dataset.v);
+$('mode').onclick = e => { if (e.target.dataset.m) { mode = e.target.dataset.m; legend(); paint(); } };
+$('raw').onchange = $('tidy').onchange = $('fade').onchange = draw;
+$('weak').checked = !!D.alone;                           // 1枚だけの検査は「確か」と言える物が少ないので、弱い候補も初めから出す
+$('weak').onchange = () => { if (pick?.weak && !$('weak').checked) pick = sub = null; paint(); };
+$('fit').onclick = () => { view = null; draw(); };
+$('next').onclick = forward; $('record').onclick = record; $('total').onclick = total; $('ask').onclick = help;
+$('tolook').onclick = () => { $('panel').hidden = true; $('look').hidden = false; }; $('unlook').onclick = () => { $('panel').hidden = false; $('look').hidden = true; };
+$('wide').onclick = () => { const on = document.body.classList.toggle('wide'); $('wide').setAttribute('aria-pressed', on); $('wide').textContent = on ? t('⇥ 狭める') : t('⇤ 広げる'); draw(); };      // 長い理由や一覧を読む時だけ
+sense.oninput = () => { if (pick && !pick.calm && pick.ratio < line()) pick = sub = null; paint(); };
 $('thick').oninput = e => { thick = 255 * e.target.value / 100; paint(); };
-addEventListener('resize', () => { view = null; draw(); });
+if (HOST) {
+  $('back').hidden = $('open').hidden = false; $('back').onclick = () => HOST.back(); $('open').onclick = () => HOST.open();
+  if (HOST.judged) { $('judged').hidden = false; const d = make('details'), [a, ...b] = HOST.judged.trim().split('\n'); d.append(make('summary', a), ...b.map(l => make('p', l, 'note'))); $('judged').append(d); }
+} else for (const k of Object.keys(ALL.say)) if (k !== LANG) { const b = make('button', {ja: '日本語', en: 'English'}[k] || k); b.onclick = () => { location.hash = k; location.reload(); }; $('tongue').append(b); }
+addEventListener('resize', draw);
+let later = 0;
+for (const k of ['pointerup', 'wheel']) $('stage').addEventListener(k, () => { if (near) { clearTimeout(later); later = setTimeout(paint, 150); } });      // 動かし終えたら、見えている所の一覧に
 addEventListener('keydown', e => {
-  if ($('sum').open) return;
-  if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && !['checkbox', 'color'].includes(e.target.type)) { e.preventDefault(); swap(show === 'old' ? 'now' : 'old'); }
-  if (e.code === 'KeyN') $('next').click();
-  if (['1', '2', '3'].includes(e.key)) check(pick, Object.keys(STATES)[e.key - 1]);
-  if (N > 1 && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) { e.preventDefault(); to(slice + (e.code === 'ArrowUp' ? -1 : 1)); }
+  if ($('box').open || e.ctrlKey || e.metaKey || e.altKey) return;
+  const typing = ['INPUT', 'SELECT', 'BUTTON', 'SUMMARY'].includes(e.target.tagName);
+  if (e.code === 'Space' && !typing) { e.preventDefault(); if (!flip) { flip = true; draw(); } }
+  if (e.code === 'KeyN') forward();
+  if (['1', '2', '3'].includes(e.key)) check(Object.keys(STATES)[e.key - 1]);
+  if (N > 1 && !typing && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) { e.preventDefault(); to(slice + (e.code === 'ArrowUp' ? -1 : 1)); }
 });
-const stage = $('stage'), at = e => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) % wide(), e.clientY - b.top]; };
+addEventListener('keyup', e => { if (e.code === 'Space' && flip) { flip = false; draw(); } });
+addEventListener('blur', () => { if (flip) { flip = false; draw(); } });
+const stage = $('stage'), at = e => { const b = canvas.getBoundingClientRect(), r = room(), x = e.clientX - b.left - PAD; return [x > r.w + GAP / 2 ? x - r.w - GAP : x, e.clientY - b.top - TOP]; };
 let hold = null;
-stage.onpointerdown = e => { hold = {x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, far: 0}; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); };
+stage.onpointerdown = e => { if (e.target !== canvas || !view) return; hold = {x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, far: 0}; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); };
 stage.onpointermove = e => {
   if (!hold) return;
   const dx = e.clientX - hold.x, dy = e.clientY - hold.y;
-  hold.far = Math.max(hold.far, Math.hypot(dx, dy)); view.x = hold.vx + dx; view.y = hold.vy + dy; draw();
+  hold.far = Math.max(hold.far, Math.hypot(dx, dy)); if (hold.far < 4) return;
+  Object.assign(view, {x: hold.vx + dx, y: hold.vy + dy, fit: false, r: room()}); draw();
 };
 stage.onpointerup = e => {
   stage.classList.remove('drag');
   if (hold && hold.far < 4) {
-    const [px, py] = at(e), x = (px - view.x) / view.z, y = (py - view.y) / view.z;
-    const near = groups().map(({r}) => [Math.hypot(r.box[0] + r.box[2] / 2 - x, r.box[1] + r.box[3] / 2 - y) - Math.max(r.box[2], r.box[3]) / 2, r]);
-    const hit = near.filter(q => q[0] < 12 / Math.min(view.z, 1)).sort((a, b) => a[0] - b[0])[0];
-    if (!hit) touch(x, y);
-    choose(hit ? hit[1] : null, true);
+    const [px, py] = at(e), x = (px - view.x) / view.z, y = (py - view.y) / view.z, r = room();
+    if (px >= 0 && py >= 0 && px <= r.w && py <= r.h) {
+      const n = ids && x >= 0 && y >= 0 && x < W && y < H ? ids[4 * (Math.floor(y) * W + Math.floor(x))] + 256 * ids[4 * (Math.floor(y) * W + Math.floor(x)) + 1] : 0, on = n && byno[n] && seen(byno[n].item) ? byno[n].item : null;      // 印そのものの上なら、それを。無ければ、近い小さな印を
+      const near = groups().map(({q}) => [Math.hypot(q.box[0] + q.box[2] / 2 - x, q.box[1] + q.box[3] / 2 - y) - Math.min(q.box[2], q.box[3]) / 2, q]).filter(o => o[0] < 14 / view.z).sort((a, b) => a[0] - b[0])[0];
+      const hit = on || near && near[1];
+      if (!hit) touch(x, y);
+      choose(hit || null, !!hit && hit !== pick);
+    }
   }
   hold = null;
 };
+stage.onpointercancel = () => { hold = null; stage.classList.remove('drag'); };
 stage.addEventListener('wheel', e => {
-  e.preventDefault();
-  const [x, y] = at(e), z = Math.min(40, Math.max(.1, view.z * Math.exp(-e.deltaY * .0015)));
-  view.x = x - (x - view.x) * z / view.z; view.y = y - (y - view.y) * z / view.z; view.z = z; draw();
+  e.preventDefault(); if (!view) return;
+  const [x, y] = at(e), least = fitted().z * .5, z = Math.min(40, Math.max(least, view.z * Math.exp(-e.deltaY * .0015)));
+  view = {z, x: x - (x - view.x) * z / view.z, y: y - (y - view.y) * z / view.z, r: room()}; draw();
 }, {passive: false});
-
-// はじめの文字
-$('head').textContent = ORDER.filter(k => k !== 'usual').map(k => `${D.sorts[k][1]}${D.rows.filter(r => r.sort === k).length}`).join('　') + (D.calm_all === null ? '' : `　${D.sorts.usual[1]}${D.calm_all}`);
-$('files').textContent = `${D.names[0]} → ${D.names[1]}` + (D.place && Math.abs(D.place.turn || 0) > 20 ? t('　向きが {0} 度違っていたので、{1}を回して合わせた', Math.abs(D.place.turn).toFixed(0), D.words[0]) : '');
-$('which').children[0].textContent = D.words[0]; $('which').children[1].textContent = D.words[1];
-$('swap').textContent = t('「{0}」と「{1}」', D.words[0], D.words[1]);
-$('rawbox').hidden = !D.slices[0].old0; $('skin').hidden = !D.slices[0].now_g; $('skin').children[0].setAttribute('aria-pressed', true);
+/* はじめの文字 */
+$('cap0').children[0].textContent = D.words[0]; $('cap0').children[1].textContent = D.alone ? '' : D.names[0]; $('cap1').children[0].textContent = t('検出結果'); $('cap1').children[1].textContent = D.names[1];
+$('miss').textContent = missing(); $('unseen').classList.toggle('some', D.seen < .995);
+$('rawbox').hidden = !D.slices[0].old0 || D.alone; $('show').children[1].hidden = !D.slices[0].now_g;
 {
   const dl = make('dl'), p = D.place, how = $('how');
-  if (D.normals) row(dl, t('基準'), t('正常 {0} 枚', D.normals));
-  if (p) row(dl, t('位置合わせ'), p.how + (p.how !== t('重ねた') ? '' : p.shift_mm ? t('：ずれ {0} mm・傾き {1}°', p.shift_mm.map(v => v.toFixed(1)).join(', '), p.turn) : t('：ずれ {0} px・回り {1}°・大きさ {2} 倍', p.shift.map(v => v.toFixed(1)).join(', '), p.turn, p.size)));
+  if (D.normals) row(dl, t('良品'), t('{0} 枚', D.normals));
+  if (p) row(dl, t('位置合わせ'), p.how + (p.how !== t('重ねた') ? '' : p.shift_mm ? t('：ずれ {0} mm・傾き {1}°', p.shift_mm.map(v => v.toFixed(1)).join(', '), p.turn) : t('：ずれ {0} px・回転 {1}°・大きさ {2} 倍', p.shift.map(v => v.toFixed(1)).join(', '), p.turn, p.size)));
   if (p && p.bend_px) row(dl, t('なだらかなずれ'), t('最大 {0} px を直した', p.bend_px));
   if (p && p.error_px != null) row(dl, t('位置の誤差'), p.error_px + ' px');
-  if (D.focus) row(dl, t('ぼけ合わせ'), t('{0}の絵を {1} px ぼかした', D.focus.was_px ? D.words[0] : D.words[1], Math.max(D.focus.was_px, D.focus.now_px)));
+  if (D.focus) row(dl, t('ぼけ合わせ'), t('{0}を {1} px ぼかした', D.focus.was_px ? D.words[0] : D.words[1], Math.max(D.focus.was_px, D.focus.now_px)));
   if (D.light) row(dl, t('明るさ合わせ'), D.light.map(l => l.times + t(' 倍')).join(' / '));
-  row(dl, t('比べた広さ'), (100 * D.seen).toFixed(1) + ' %');
-  if (D.clipped) row(dl, t('振り切れ'), (100 * D.clipped).toFixed(1) + ' %');
+  if (D.clipped) row(dl, t('白飛び・黒つぶれ'), (100 * D.clipped).toFixed(1) + ' %');
   for (const l of D.limit || []) row(dl, t('直径 {0} px', l.diameter_px), t('差 {0} より弱いと、見つからない事がある', l.least_difference));
-  how.append(dl, ...D.notes.map(n => make('p', t('注意：') + n, 'note')), make('p', t('色の無い所が「変化なし」とは限りません。異常かどうかは、見る人が決めます。'), 'note'));
+  how.append(dl, ...D.notes.map(n => make('p', t('注意：') + n, 'note')));
 }
 if (N > 1) {
   $('deep').hidden = false; $('slice').max = N - 1; $('slice').oninput = e => to(+e.target.value);
@@ -522,14 +510,7 @@ if (N > 1) {
     $('looks').append(b);
   });
 }
-{
-  const box = $('scale'), top = D.rows.length ? D.rows[0].ratio.toFixed(2) : '2.00', [a, b, c] = box.querySelectorAll('p');
-  box.querySelector('summary').textContent = t('「線の {0} 倍」とは？', top);
-  a.textContent = t('「線」は、「違いがある」と言い始める強さの目安です。{0}、ふつうはここまで変わらない、という所に引いてあります。', D.normals ? t('この絵の雑音や、良品 {0} 枚どうしのばらつきだけでは', D.normals) : t('この絵の雑音だけでは'));
-  b.textContent = t('1 倍がちょうど線の上。{0} 倍なら、その {0} 倍はっきりした違いです。1 倍より下は、弱い候補です。', top);
-  c.textContent = t('傷の大きさや、危なさを表す数ではありません。小さい数でも、大事な傷の事があります。');
-}
-depth(easy); swap('now'); to(D.rows.length && D.rows[0].deep ? Math.round(D.rows[0].at[2]) : N >> 1);
+recall().then(() => { sift(); legend(); pick = items.find(q => !q.weak) || null; wear('mark'); return to(pick && pick.lead.deep ? Math.round(pick.lead.at[2]) : N >> 1); }).then(() => { document.body.dataset.ready = 1; HOST?.ready?.(); });
 </script>
 </body>
 </html>

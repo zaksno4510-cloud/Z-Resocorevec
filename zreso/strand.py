@@ -7,6 +7,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy import ndimage, spatial
+from .work import median
 
 EIGHT = np.ones((3, 3))
 STUB = 1.5                                # 太さの何倍より短い枝は、縁のでこぼこから出たひげとして芯から外す
@@ -86,7 +87,7 @@ def _breadth(depth, p) -> tuple[float, float] | None:
     if len(wide) < 3:
         return None
     w = np.float64(wide)
-    return float(np.median(w)), float(1.4826 * np.median(np.abs(w - np.median(w))) / np.sqrt(max(len(w) / 5, 1)) * 1.25)
+    return float(median(w)), float(1.4826 * median(np.abs(w - median(w))) / np.sqrt(max(len(w) / 5, 1)) * 1.25)
 
 
 def measure(mask: np.ndarray, depth: np.ndarray) -> tuple[list[dict], np.ndarray]:
@@ -200,7 +201,7 @@ def girth(cut: np.ndarray) -> tuple[float, float, float] | None:
         return None
     wide = (j - i) * .25                                      # 粗い幅が分かったら、そのすぐ外を下地として、引き直す
     a, b = max(0, int(k - 1.6 * wide / .25)), min(len(cut), int(k + 1.6 * wide / .25) + 1)
-    left, right = np.median(cut[a:max(i - int(.3 * wide / .25), a + 1)]), np.median(cut[min(j + int(.3 * wide / .25), b - 1):b])
+    left, right = median(cut[a:max(i - int(.3 * wide / .25), a + 1)]), median(cut[min(j + int(.3 * wide / .25), b - 1):b])
     c = cut - np.interp(np.arange(len(cut)), [i, j], [left, right])
     top, i, j = c[k], k, k
     while i > 0 and c[i] > .5 * top:
@@ -243,12 +244,12 @@ def follow(lines: list, here: np.ndarray, there: np.ndarray, at, size: float = 1
 def usual(rows: list) -> tuple[float, np.ndarray]:
     """(全体に共通の、太さの違い〔対数〕, 窓ごとの普段のゆれ)。ゆれは、近い太さの窓どうしの散らばり。変わった所が混じっても動きにくい、真ん中の値で"""
     r = np.array([np.log(q["wide"] / q["was"]) for q in rows])
-    all_, order = float(np.median(r)), np.argsort([q["was"] for q in rows])
+    all_, order = float(median(r)), np.argsort([q["was"] for q in rows])
     out, k = np.zeros(len(r)), max(40, len(r) // 5)
     for n, j in enumerate(order):
         lo = min(max(0, n - k // 2), max(0, len(r) - k))
         near = r[order[lo:lo + k]]
-        out[j] = 1.4826 * np.median(np.abs(near - np.median(near)))
+        out[j] = 1.4826 * median(np.abs(near - median(near)))
     return all_, np.maximum(out, .01)
 
 
@@ -267,9 +268,9 @@ def drift(rows: list) -> tuple[list[dict], dict]:
             top = max(chain, key=lambda c: abs(c[2]))
             q = [c[0] for c in chain]
             got.append({"line": q[0]["line"], "at": [round(float(top[0]["at"][1]), 1), round(float(top[0]["at"][0]), 1)], "length": WINDOW + STEPS * (len(chain) - 1),
-                        "before": round(float(np.median([c["was"] for c in q])) * float(np.exp(all_)), 2), "now": round(float(np.median([c["wide"] for c in q])), 2), "ratio": round(float(np.exp(np.median(v))), 3),
+                        "before": round(float(median([c["was"] for c in q])) * float(np.exp(all_)), 2), "now": round(float(median([c["wide"] for c in q])), 2), "ratio": round(float(np.exp(median(v))), 3),
                         "pm": round(float(top[3]), 3), "times": round(abs(float(top[2])), 1),
-                        "sure": WINDOW + STEPS * (len(chain) - 1) >= LONG and .5 < float(np.median([c["deep"] for c in q])) < 2., "_path": np.array([c["at"] for c in q])})
+                        "sure": WINDOW + STEPS * (len(chain) - 1) >= LONG and .5 < float(median([c["deep"] for c in q])) < 2., "_path": np.array([c["at"] for c in q])})
         chain.clear()
 
     last = None
@@ -285,7 +286,7 @@ def drift(rows: list) -> tuple[list[dict], dict]:
     close()
     got = [g for g in got if g["length"] > WINDOW]           # 隣の窓でも同じ向きに変わっている所だけ（一つの窓だけの跳ねは、偶然が多い）
     got.sort(key=lambda g: -g["times"])
-    return got, {"windows": len(known), "all": round(float(np.exp(all_)), 3), "shake": round(float(np.median(shake)), 3)}
+    return got, {"windows": len(known), "all": round(float(np.exp(all_)), 3), "shake": round(float(median(shake)), 3)}
 
 
 def lost(rows: list) -> list[dict]:
@@ -295,8 +296,8 @@ def lost(rows: list) -> list[dict]:
         if chain and (q is None or (q["line"], q["part"]) != (chain[-1]["line"], chain[-1]["part"]) or q["i"] - chain[-1]["i"] != STEPS or q["deep"] > GONE):
             if len(chain) > 1:
                 p = np.array([c["at"] for c in chain])
-                got.append({"line": chain[0]["line"], "at": [round(float(v), 1) for v in p[len(p) // 2][::-1]], "length": WINDOW + STEPS * (len(chain) - 1), "width": round(float(np.median([c["wide"] for c in chain])), 2),
-                            "left": round(max(float(np.median([c["deep"] for c in chain])), 0.), 2), "sure": WINDOW + STEPS * (len(chain) - 1) >= LONG, "_path": p})
+                got.append({"line": chain[0]["line"], "at": [round(float(v), 1) for v in p[len(p) // 2][::-1]], "length": WINDOW + STEPS * (len(chain) - 1), "width": round(float(median([c["wide"] for c in chain])), 2),
+                            "left": round(max(float(median([c["deep"] for c in chain])), 0.), 2), "sure": WINDOW + STEPS * (len(chain) - 1) >= LONG, "_path": p})
             chain = []
         if q is not None and q["deep"] <= GONE:
             chain.append(q)

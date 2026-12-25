@@ -2,6 +2,7 @@
 import cv2
 import numpy as np
 import pytest
+from scipy import ndimage
 
 from zreso import align as AL, focus as FO
 from zreso.compare import Rules, compare
@@ -113,7 +114,7 @@ def test_a_clipped_edge_is_not_read_as_blur():
     assert "focus" not in got and not got["changes"], got.get("focus")
 
 
-@pytest.mark.parametrize("seed", (4, 5))
+@pytest.mark.parametrize("seed", (4, 5, 9))
 def test_a_strong_change_is_not_read_as_a_bend(seed):
     """強い変化が、物の縁の片側に乗った時。そこだけ「なだらかにずれた」と読んで半分だけ直すと、残りの半分と、直し過ぎたまわりが、余計な知らせになる"""
     r = np.random.default_rng(seed)
@@ -128,7 +129,9 @@ def test_a_strong_change_is_not_read_as_a_bend(seed):
     now = v - 38 * noise * np.float32((x - at[0]) ** 2 + (y - at[1]) ** 2 <= 8 ** 2)
     M = cv2.getRotationMatrix2D((W / 2, H / 2), float(r.uniform(-.6, .6)), 1.)
     M[:, 2] += r.uniform(-4, 4, 2)
-    was = cv2.warpAffine(v, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    # cv2 の 3 次補間は、読む場所が最大 .048 px ずれる。素材にそのずれが入ると、本当に曲がった絵になるので、ずれの無い読み方で作る
+    back = cv2.invertAffineTransform(M)
+    was = ndimage.map_coordinates(v.astype(float), [back[1, 0] * x + back[1, 1] * y + back[1, 2], back[0, 0] * x + back[0, 1] * y + back[0, 2]], order=5, mode="nearest")
     got = compare(*(Picture(np.float32(q + r.normal(0, noise, q.shape))) for q in (was, now)))
     assert not got["place"].get("bend_px")
     assert len(got["changes"]) == 1 and np.hypot(got["changes"][0]["at"][0] - at[0], got["changes"][0]["at"][1] - at[1]) < 2

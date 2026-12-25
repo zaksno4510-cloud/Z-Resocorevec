@@ -10,8 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from . import dicom
-from .read import ReadError
+from .read import ReadError, npy, pages, read as flat_read
 from .say import phrase
+from .work import median
 
 
 @dataclass
@@ -26,24 +27,33 @@ class Volume:
 
 def _place(got):
     """断面の並ぶ向きに沿った位置（mm）"""
-    if not got["position"] or not got["orientation"] or len(got["orientation"]) != 6:
+    if len(got["position"] or ()) != 3 or len(got["orientation"] or ()) != 6:
         return None
     o = np.float64(got["orientation"])
-    return float(np.dot(np.cross(o[:3], o[3:]), got["position"]))
+    at = float(np.dot(np.cross(o[:3], o[3:]), got["position"]))
+    return at if np.isfinite(at) else None
 
 
 def read(path, spacing=None) -> Volume:
     path = Path(path)
     if path.is_file() and path.suffix.lower() == ".npy":
         try:
-            v = np.load(path, allow_pickle=False)
-        except (ValueError, OSError):
-            raise ReadError(phrase("{0}：npy として読めません", path.name)) from None
+            v = npy(path)
+        except ReadError as error:
+            raise ReadError(phrase("{0}：{1}", path.name, error.args[0])) from None
         if v.ndim != 3 or v.dtype.kind not in "iuf":
             raise ReadError(phrase("{0}：立体は（奥, たて, よこ）の数の並びです", path.name))
         v = v.astype(np.float32)
         bad = ~np.isfinite(v)
         out = Volume(np.where(bad, 0, v), missing=bad if bad.any() else None)
+    elif path.is_file() and path.suffix.lower() in (".tif", ".tiff"):      # 断面を順に入れた tif
+        got = [flat_read(path, k) for k in range(pages(path))]
+        if len(got) < 2:
+            raise ReadError(phrase("{0}：断面が 1 枚だけです", path.name))
+        if len({g.stored.shape for g in got}) > 1 or got[0].stored.ndim != 2:
+            raise ReadError(phrase("{0}：立体にできるのは、同じ大きさの白黒の断面だけです", path.name))
+        miss = np.stack([np.zeros(g.stored.shape, bool) if g.missing is None else g.missing for g in got])
+        out = Volume(np.stack([g.values for g in got]).astype(np.float32), unit=got[0].unit, missing=miss if miss.any() else None)
     else:
         files = sorted(p for p in path.iterdir() if p.is_file()) if path.is_dir() else [path] if path.is_file() else []
         got = []
@@ -59,12 +69,14 @@ def read(path, spacing=None) -> Volume:
         shapes = {g["stored"].shape[1:] for g in got}
         if len(shapes) > 1 or len(next(iter(shapes))) != 2:
             raise ReadError(phrase("{0}：大きさや向きの違う断面が混ざっています。一つの撮影だけにしてください", path.name))
-        notes, gap = [n for n in got[0]["notes"]], got[0]["between"]
+        if any((g["spacing"] is None) != (got[0]["spacing"] is None) or g["spacing"] and not np.allclose(g["spacing"], got[0]["spacing"], rtol=.001) for g in got):
+            raise ReadError(phrase("{0}：1 画素の大きさの違う断面が混ざっています。一つの撮影だけにしてください", path.name))
+        notes, gap = list(got[0]["notes"]), abs(got[0]["between"] or 0.) or None
         if len(got) > 1:
             at = [_place(g) for g in got]
             if None in at:
                 raise ReadError(phrase("{0}：断面の位置が書いていないので、並べる順番が決まりません", path.name))
-            if any(g["orientation"] != got[0]["orientation"] for g in got):
+            if any(not np.allclose(g["orientation"], got[0]["orientation"], atol=1e-3) for g in got):
                 raise ReadError(phrase("{0}：向きの違う断面が混ざっています", path.name))
             order = np.argsort(at)
             got, at = [got[k] for k in order], np.float64(at)[order]
@@ -83,6 +95,8 @@ def read(path, spacing=None) -> Volume:
         out = Volume(v, (gap, *flat) if gap and flat else None, got[0]["unit"], miss if miss.any() else None, notes=notes)
     if spacing is not None:
         out.spacing = tuple(float(q) for q in np.broadcast_to(spacing, 3))
+        if min(out.spacing) <= 0:
+            raise ReadError("1 画素の大きさは、0 より大きい数（mm）です")
     out.name = path.name
     return out
 
@@ -94,7 +108,7 @@ def shift(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, float]:
     w = 1.
     for k, n in enumerate(a.shape):
         w = w * np.hanning(n + 2)[1:-1].reshape([-1 if j == k else 1 for j in range(3)])
-    p, q = (np.float32((v - np.median(v)) * w) for v in (a, b))
+    p, q = (np.float32((v - median(v)) * w) for v in (a, b))
     c = np.fft.rfftn(p) * np.conj(np.fft.rfftn(q))
     r = np.fft.irfftn(c / (np.abs(c) + 1e-3 * np.abs(c).max() + 1e-30), a.shape, axes=(0, 1, 2))
     top = np.unravel_index(int(r.argmax()), r.shape)
@@ -114,7 +128,7 @@ def shift(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, float]:
         t = h[cut].ravel().astype(np.float64)
         base = np.linalg.lstsq(J[:, 3:], t, rcond=None)[0]
         e = t - J[:, 3:] @ base
-        sd = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-9
+        sd = 1.4826 * median(np.abs(e - median(e))) + 1e-9
         slack = max(.1, .6 ** turn)                                                       # px：縁のずれを、どこまで「まだ合っていないだけ」とみなすか
         wt = 1 / (1 + e * e / (9 * sd * sd + (3 * slack * base[0]) ** 2 * (J[:, :3] ** 2).sum(1))) ** 2     # 変わった所には、引っぱられない
         K = np.column_stack([J[:, :3] * base[0], J[:, 3:]])

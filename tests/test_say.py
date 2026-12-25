@@ -50,7 +50,7 @@ def test_say():
     assert a == "位置：重ねた（3 か所）" and W.to("ja", a) == a and W.to("en", a) == "Position: aligned (3 places)"
     assert W.to("en", pickle.loads(pickle.dumps(a))) == W.to("en", a)
     assert W.to("en", "正常が 4 枚と少ないので、場所ごとの揺れはまだ粗い") == "There are only 4 normal images, so the spread at each place is still rough"        # 台帳から読み戻した文
-    assert W.to("en", {"kind": "増えた", "name": "絵（1）.png", "v": [1, None]}) == {"kind": "added", "name": "絵（1）.png", "v": [1, None]}
+    assert W.to("en", {"kind": "増えた", "name": "画像（1）.png", "v": [1, None]}) == {"kind": "added", "name": "画像（1）.png", "v": [1, None]}
     assert W.ids({"changes": [{"kind": "増えた"}]}) == {"changes": [{"kind": "増えた", "kind_id": "added"}]}
     assert set(W.IDS) <= set(W.words("en"))
 
@@ -62,7 +62,7 @@ def test_the_answer_is_the_same_in_every_language(tmp_path, capsys):
     np.save(tmp_path / "a.npy", a)
     np.save(tmp_path / "b.npy", b)
     got = {}
-    for lang, name in (("ja", "比べた答え.json"), ("en", "comparison.json")):
+    for lang, name in (("ja", "結果データ.json"), ("en", "comparison.json")):
         assert main(["--lang", lang, "compare", str(tmp_path / "a.npy"), str(tmp_path / "b.npy"), "-o", str(tmp_path / lang)]) == 1
         got[lang] = json.loads((tmp_path / lang / name).read_text(encoding="utf-8"))
     said = capsys.readouterr().out
@@ -76,7 +76,7 @@ def test_the_answer_is_the_same_in_every_language(tmp_path, capsys):
     assert bare(got["ja"]) == bare(got["en"]) and got["en"]["verdict_id"] == "different" and got["en"]["changes"][0]["kind_id"] == "added"
     assert not JA.search(json.dumps(got["en"], ensure_ascii=False)) and not JA.search(said[said.index("Result"):])
     assert set(got["en"]["sorts"]) == set(R.SORTS) - {"usual"}
-    assert (tmp_path / "en/view.html").exists()
+    assert (tmp_path / "en/results.html").exists()
 
 
 def test_help_speaks_too(capsys):

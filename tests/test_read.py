@@ -6,7 +6,7 @@ import pytest
 
 from make import dicom
 from zreso import dicom as D, volume
-from zreso.read import ReadError, read
+from zreso.read import ReadError, pages, read
 
 
 def png(path, a):
@@ -52,6 +52,16 @@ def test_clipped(tmp_path):
     png(tmp_path / "a.png", a)
     c = read(tmp_path / "a.png").clipped
     assert c[:10, :10].all() and c.sum() == 100
+
+
+def test_a_tif_of_slices_can_be_a_solid(tmp_path):
+    slices = [np.full((20, 24), k * 1000, np.uint16) for k in range(3)]
+    cv2.imencodemulti(".tif", slices)[1].tofile(tmp_path / "m.tif")
+    got = volume.read(tmp_path / "m.tif", (2., 1., 1.))
+    assert pages(tmp_path / "m.tif") == 3 and got.values.shape == (3, 20, 24) and got.values[2, 5, 5] == 2000 and got.spacing == (2., 1., 1.)
+    cv2.imencodemulti(".tif", [np.dstack([s, s // 2, s // 3]) for s in slices])[1].tofile(tmp_path / "c.tif")
+    with pytest.raises(ReadError, match="白黒"):
+        volume.read(tmp_path / "c.tif")
 
 
 def test_many_pages_are_not_guessed(tmp_path):

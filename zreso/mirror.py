@@ -18,6 +18,7 @@ import numpy as np
 from . import align as AL, base as B0, compare as C, ends as EN, light as LI, normal as N, places as PC
 from .read import Picture
 from .say import phrase, phrases
+from .work import each, median
 
 LIKE = .6                # 返した絵との似かたがこれより低ければ、左右がそろった物とは言わない
 MATE = .3                # 向かい側の印と、これだけ重なれば、同じ組
@@ -26,7 +27,7 @@ FEW = 3                  # 正常な人の左右差は、これだけの人数�
 
 def flip(p: Picture) -> Picture:
     turn = lambda v: None if v is None else v[:, ::-1].copy()                              # noqa: E731
-    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, uneven=None, loose=False, count=1, name=phrase("{0}（左右を返した絵）", p.name), notes=[])
+    return replace(p, stored=turn(p.stored), missing=turn(p.missing), edges=turn(p.edges), spread=None, goods=None, gaps=None, uneven=None, loose=False, count=1, name=phrase("{0}（左右を返した画像）", p.name), notes=[])
 
 
 def _axis(p: Picture, leave=None) -> AL.Laid:
@@ -35,7 +36,7 @@ def _axis(p: Picture, leave=None) -> AL.Laid:
     off = mb if leave is None else mb | leave
     laid = AL.align(a, b, ma | (False if leave is None else leave[:, ::-1]), off, loose=True)
     if laid.how in ("確かめられない", "動かさない") or laid.agree < LIKE:
-        raise C.CompareError("左右に返しても、元の絵と重なりません。左右がそろった物（体の正面・左右対称の部品）の絵だけが比べられます")
+        raise C.CompareError("左右に返しても、元の画像と重なりません。左右がそろった物（体の正面・左右対称の部品）の画像だけが比べられます")
     w = b.shape[1]
     F = np.float64([[-1, 0, w - 1], [0, 1, 0], [0, 0, 1]])
     R = F @ np.vstack([laid.M, [0, 0, 1]])
@@ -66,7 +67,7 @@ def _gaps(p: Picture, rules) -> tuple[np.ndarray, np.ndarray]:
     laid = AL.bend(a, C._for_bend(a, b, ma, mb, laid, f, p, rules), ma, mb, laid, True)
     A, gone = AL.lay(a, ma, laid, mb.shape)
     A, gone = A.reshape(b.shape), gone | mb
-    out = [np.where(gone, 0, b[..., c] - LI.match(np.where(gone, np.median(A[..., c][~gone]), A[..., c]), np.where(mb, 0, b[..., c]), ~gone)[0]) for c in range(b.shape[2])]
+    out = [np.where(gone, 0, b[..., c] - LI.match(np.where(gone, median(A[..., c][~gone]), A[..., c]), np.where(mb, 0, b[..., c]), ~gone)[0]) for c in range(b.shape[2])]
     return np.dstack(out).astype(np.float32), gone
 
 
@@ -75,25 +76,27 @@ def learn(book: Picture, pictures: list[Picture], laids: list | None = None) -> 
     laids：もう分かっている、一人ずつの重ね方"""
     rules = C.Rules(loose=True, tilt=False)
     aim, off = B0.prepare(book)
-    out, odd = [], []
-    for k, p in enumerate(pictures):
+
+    def one(k):
+        """一人の左右差を、台帳の場所と明るさで。左右に返すと重ならない絵なら None"""
+        p = pictures[k]
         v, m = B0.prepare(p)
         try:
             d, gone = _gaps(p, rules)
         except C.CompareError:
-            odd.append(p.name)
-            continue
+            return None
         laid = laids[k] if laids else (N.onto(v, m, aim, off, p, book, rules) or [None, None])[1]
         if laid is None:
-            odd.append(p.name)
-            continue
+            return None
         times = _times(v, m, aim, off, laid, p, book)
         d, hole = AL.lay(d, gone, laid, off.shape)
         d = d.reshape(aim.shape) * times
         d[hole | off] = 0
-        out.append(d)
+        return d
+    got = each(one, range(len(pictures)), off.size)
+    out, odd = [d for d in got if d is not None], [p.name for p, d in zip(pictures, got) if d is None]
     if len(out) < FEW:
-        book.notes.append("左右に返しても重ならない絵なので、左右の比較（mirror）の台帳には使えない")
+        book.notes.append("左右に返しても重ならない画像なので、左右の比較（mirror）の良品データには使えない")
         return
     if odd:
         book.notes.append(phrase("{0} 枚（{1}{2}）は、左右に返すと重ならないので、左右差の範囲には使っていない", len(odd), phrases('、', odd[:3]), ' など' if len(odd) > 3 else ''))
@@ -105,7 +108,7 @@ def _times(v, m, aim, off, laid, one, goal) -> np.ndarray:
     A, gone = AL.lay(v, m, laid, off.shape)
     A, lost = A.reshape(aim.shape), EN.blown(one, goal, laid, m, off.shape)
     see = [q if (q := ~(gone | off | lost[..., c])).sum() >= 400 else ~(gone | off) for c in range(aim.shape[2])]
-    return np.float32([LI.match(np.where(s, A[..., c], np.median(A[..., c][s])), np.where(off, 0, aim[..., c]), s)[1]["times"] for c, s in enumerate(see)])
+    return np.float32([LI.match(np.where(s, A[..., c], median(A[..., c][s])), np.where(off, 0, aim[..., c]), s)[1]["times"] for c, s in enumerate(see)])
 
 
 def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None = None, normals: Picture | None = None) -> dict:
@@ -119,13 +122,13 @@ def compare(p: Picture, rules: C.Rules | None = None, leave: np.ndarray | None =
     goods = None
     if normals is not None:
         if normals.gaps is None:
-            raise C.CompareError("この台帳には、正常な人の左右差が入っていません。normal --people で作った台帳を渡してください")
+            raise C.CompareError("このデータには、正常な人の左右差が入っていません。normal --people で作った良品データを渡してください")
         (v, m), (b, mb) = B0.prepare(normals), B0.prepare(p)
         if v.shape[2] != b.shape[2]:
-            raise C.CompareError("正常な人たちの絵と、色の持ち方（灰・色）が違います")
+            raise C.CompareError("正常な人たちの画像と、色の持ち方（灰・色）が違います")
         on = N.onto(v, m, b, mb, normals, p, rules)
         if on is None:
-            raise C.CompareError("正常な人たちの絵と、位置を合わせられません")
+            raise C.CompareError("正常な人たちの画像と、位置を合わせられません")
         times = _times(v, m, b, mb, on[1], normals, p)
         goods = np.stack([AL.lay(g, m, on[1], mb.shape)[0].reshape(b.shape) * times for g in normals.gaps])
     got = C.compare(flip(p), p, rules, leave, laid, goods)
@@ -163,7 +166,7 @@ def _pairs(got, h, w) -> None:
             mates = [int(k) for k in np.flatnonzero(here) if k and k not in used and here[k] >= MATE * min(all_[k], on.sum())]
             used.update(mates)
             c["_on"], c["_mates"] = on, mates
-            c["side"] = "絵の右" if mid[on].mean() > .5 else "絵の左"
+            c["side"] = "画像の右" if mid[on].mean() > .5 else "画像の左"
             ys, xs = np.nonzero(far)
             c["mirror"] = {"at": [round(float(xs.mean()), 1), round(float(ys.mean()), 1)], "box": PC.box(far)}
             c["kind"] = "左右で違う"

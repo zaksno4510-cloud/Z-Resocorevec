@@ -55,3 +55,19 @@ def test_what_was_taken_out_is_never_dropped_in_silence():
     for ref, test in ((shot(0), shot(spots)), (normal.build(goods), shot(spots + 14 * np.exp(-((x - 150) ** 2 + (y - 100) ** 2) / 9)))):
         got = compare(ref, test)["_"]
         assert (got["picked"] > 0).any() and not ((got["picked"] > 0) & (got["marks"] == 0) & (got["why"] == 0)).any()
+
+
+def test_a_picture_wide_change_does_not_hide_a_small_one():
+    """画像の全体に広がった弱い変化が、その中の小さく強い変化を塗りつぶさない"""
+    from types import SimpleNamespace
+    from zreso import places as PC, size as Z0, trait as TR
+    a, wide, dot = np.zeros((80, 100, 1), np.float32), np.ones((80, 100), bool), np.zeros((80, 100), bool)
+    dot[30:36, 40:46] = True
+    b, numbers = a + .2 + 30 * dot[..., None], np.zeros((80, 100), np.int32)
+    rows = [{"where": dot, "strength": 20., "diff": np.float32([30.]), "at": (33, 43)}, {"where": wide, "strength": 6., "diff": np.float32([.2]), "at": (5, 5)}]
+    out = PC.places(rows, a, a, b, b - a, np.ones_like(a), wide, SimpleNamespace(spacing=None), numbers)
+    assert (numbers[dot] == out[0]["no"]).all() and (numbers[~dot] == out[1]["no"]).all()
+    assert TR.of(wide, a, b, [.2]) is None
+    sizes = object.__new__(Z0.Sizes)
+    sizes.numbers = np.where(dot, 1, 2)
+    assert "area" not in sizes._one({"no": 2, "px": wide.sum(), "difference": [.2]})

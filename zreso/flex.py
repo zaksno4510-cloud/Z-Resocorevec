@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage, sparse
 from scipy.sparse.linalg import LinearOperator, cg
+from .work import median
 
 KNOT = 16.               # 画素（よこ）：節の間
 SPLIT = 24               # 一番長い辺を、これより細かくは分けない
@@ -175,10 +176,10 @@ def bend(ref, test, off_ref, off_test, M, plus, gr, gt) -> tuple[Flex | None, di
                 return None, {}
             W, g = _sample(a, y), np.stack([_sample(v, y) for v in G])
             e0, g2 = T[ok] - W, (g ** 2).sum(0)
-            near, c = max(1., blur / 2) * flat * max(.1, .5 ** turn), float(np.median(e0))
+            near, c = max(1., blur / 2) * flat * max(.1, .5 ** turn), float(median(e0))
             for _ in range(3):
                 e = e0 - c
-                s = 1.4826 * float(np.median(np.abs(e - np.median(e)))) + 1e-9
+                s = 1.4826 * float(median(np.abs(e - median(e)))) + 1e-9
                 wt = 1 / (1 + e * e / (9 * s * s + 9 * g2 * near ** 2)) ** 2
                 c = float((wt * e0).sum() / (wt.sum() + 1e-30))
             clue = np.clip(1 - 2 * FLAT * (s / soft) ** 2 / np.maximum(_sample(steep, y), 1e-30), 0, 1)       # のっぺりした所の傾きは、雑音が作った物。手がかりに数えない
@@ -192,12 +193,12 @@ def bend(ref, test, off_ref, off_test, M, plus, gr, gt) -> tuple[Flex | None, di
     x = np.stack([base, base + out.at(p) / gr[:, None]])
     ok = ((x >= 1) & (x <= edge[None])).all((0, 1))
     e0, e1 = (T[ok] - _sample(a, v[:, ok] / sr[:, None]) for v in x)
-    e0, e1 = e0 - np.median(e0), e1 - np.median(e1)
-    s = max(1.4826 * float(np.median(np.abs(e1))), 1e-9)
+    e0, e1 = e0 - median(e0), e1 - median(e1)
+    s = max(1.4826 * float(median(np.abs(e1))), 1e-9)
     better = float(((np.log1p((e0 / s) ** 2 / 9) - np.log1p((e1 / s) ** 2 / 9)) * 9 / 2 * share[ok]).sum())
     seen = out.at(p[:, ok])
     most = float(np.sqrt((seen ** 2).sum(0)).max())
-    told = {"most_mm": round(most, 2), "middle_mm": round(float(np.median(np.sqrt((seen ** 2).sum(0)))), 2), "better": round(better, 1)}
+    told = {"most_mm": round(most, 2), "middle_mm": round(float(median(np.sqrt((seen ** 2).sum(0)))), 2), "better": round(better, 1)}
     if most < BENT * flat or better < 3 * net.count:
         return None, told
     return out, told

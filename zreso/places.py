@@ -6,7 +6,8 @@ import numpy as np
 from scipy import ndimage
 
 from . import trait as TR, windows as WI
-from .say import phrase
+from .base import BROAD, digits
+from .work import median
 
 NEARBY = 4.                              # 大きさの何倍までの近さなら、同じ物が動いたとみなすか
 JOIN = 10.                               # px：切れ端どうしのすき間が、長さの半分（ただしここまで）なら、一つの物
@@ -33,7 +34,7 @@ def box(m) -> list:
 
 def limits(sig, use, unit, K, test, habits=()) -> list:
     """この絵で 9 割見つかるはずの、一番弱い差（値の単位で）。丸い傷・真ん中の雑音の所で。"""
-    s = float(np.median(np.sqrt((sig[use] ** 2).mean(-1))))
+    s = float(median(np.sqrt((sig[use] ** 2).mean(-1))))
     out = []
     for d in TELL:
         r = int(np.ceil(d)) + 1
@@ -44,7 +45,9 @@ def limits(sig, use, unit, K, test, habits=()) -> list:
             big = max(k.shape[0], disc.shape[0])
             pad = lambda v: np.pad(v, (big - v.shape[0]) // 2)                       # noqa: E731
             gain = max(gain, (min(h.seen(k, disc) for h in habits) if habits else float((pad(k) * pad(disc)).sum())) / u)
-        row = {"diameter_px": d, "least_difference": float(phrase("{0:.3g}", (K + 1.28) / gain * s))}
+        if not gain > 0:                                      # 値が大き過ぎる・小さ過ぎて、計算に乗らない
+            continue
+        row = {"diameter_px": d, "least_difference": float(f"{(K + 1.28) / gain * s:.3g}")}
         if test.spacing:
             row["diameter_mm"] = round(d * float(np.mean(test.spacing)), 3)
         out.append(row)
@@ -63,12 +66,12 @@ def name_of(m, A, B, see, busy) -> str:
     s = float(d @ d) + 1e-30
     a, b = ((cv2.GaussianBlur(v[big], (0, 0), .8).reshape(*inside.shape, -1) @ d) / s for v in (A, B))      # 差の大きさを 1 とした目盛り
     on = inside > 0
-    old, new = float(np.median(a[on])), float(np.median(b[on]))
+    old, new = float(median(a[on])), float(median(b[on]))
     if new - old > .5:                                        # まわりの片側が前の値、反対側が今の値なら、境が動いた（物が太った・やせた・ずれた）
         like_old, like_new = (float((np.abs(b[ring] - v) < .3).mean()) for v in (old, new))
         if min(like_old, like_new) > .35:
             return "形が変わった"
-    was, now = old - float(np.median(a[ring])), new - float(np.median(b[ring]))
+    was, now = old - float(median(a[ring])), new - float(median(b[ring]))
     return "増えた" if abs(was) < .35 and now > .65 else "消えた" if abs(now) < .35 and was < -.65 else "変わった"
 
 
@@ -106,7 +109,7 @@ def _joined(rows) -> list:
 
 def levels(m, A, B) -> dict:
     """その場所の、過去の値（今の位置に重ねただけで、明るさは合わせていない）と今の値"""
-    one = lambda v: [round(float(q), 4) for q in np.median(v[m], 0)]                       # noqa: E731
+    one = lambda v: [digits(q) for q in np.median(v[m], 0)]                                # noqa: E731
     was, now = one(A), one(B)
     return {"was": was[0] if len(was) == 1 else was, "now": now[0] if len(now) == 1 else now}
 
@@ -188,25 +191,26 @@ def places(rows, A, first, B, R, sig, see, test, numbers, loose=False) -> list:
         ys, xs = np.nonzero(m)
         y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
         no = len(out) + 1
-        numbers[m] = no
+        numbers[m & (numbers == 0) if m.sum() > BROAD * m.size else m] = no                  # 画像の半分より広い変化で、その中の小さい（先に見つけた、もっと強い）物を塗りつぶさない
         lead = max(g, key=lambda r: r.get("rank", r["strength"]))
         d = lead["diff"]
         kind = OUTSIDE if loose else PART[g[0]["part"]["what"]] if "part" in g[0] else name_of(m, first, B, see, lay)
         cy, cx = float(ys.mean()), float(xs.mean())
         row = {"no": no, "kind": kind, "at": [round(cx, 1), round(cy, 1)], "box": [x0, y0, x1 - x0, y1 - y0], "px": int(m.sum()), "strength": lead["strength"],
-               "difference": round(float(d[0]), 4) if len(d) == 1 else [round(float(v), 4) for v in d]}
+               "difference": digits(d[0]) if len(d) == 1 else [digits(v) for v in d]}
         if any("beyond" in r for r in g):
             row["times_goods"] = round(max(r["beyond"] for r in g if "beyond" in r), 1)
         if any(r.get("near") for r in g):
             row["times_near"] = round(max(r.get("near") or 0 for r in g), 1)
         if any("rate" in r for r in g):
-            row["rarity"] = float(phrase("{0:.2g}", min(r['rate'] for r in g if 'rate' in r)))
+            row["rarity"] = float(f"{min(r['rate'] for r in g if 'rate' in r):.2g}")
         if any("form" in r for r in g):
             row["form"] = max((r for r in g if "form" in r), key=lambda r: r.get("rank", r["strength"]))["form"]
         if any("tint" in r for r in g):
             row["tint"] = {**max((r["tint"] for r in g if "tint" in r), key=lambda q: q["times_goods"]), "alone": all(r.get("tint", {}).get("alone", False) for r in g)}
         if "part" in g[0]:
             row["part"] = g[0]["part"]
+        row.update(lead.get("more", {}))
         if near := [r["close"] for r in g if "close" in r]:
             row["close"] = max(near, key=lambda q: q["times"])
         line = TR.of(m, first, B, d, loose)
@@ -233,7 +237,7 @@ def moved(rows, A, B, numbers) -> list:
     for i, p in enumerate(may):
         for q in may[:i]:
             u, v = size(p), size(q)
-            if max(u[0], v[0]) < 1.4 * min(u[0], v[0]) and np.linalg.norm(u[1:] + v[1:]) < .25 * np.linalg.norm(v[1:]) \
+            if p.get("peer") == q.get("peer") and max(u[0], v[0]) < 1.4 * min(u[0], v[0]) and np.linalg.norm(u[1:] + v[1:]) < .25 * np.linalg.norm(v[1:]) \
                     and (lump(p, q) or all(abs(x - y) <= max(2, .25 * max(x, y)) for x, y in zip(p["box"][2:], q["box"][2:]))) \
                     and np.hypot(*np.subtract(p["at"], q["at"])) < NEARBY * max(*p["box"][2:], *q["box"][2:]):
                 fits.setdefault(p["no"], []).append(q)
@@ -243,7 +247,8 @@ def moved(rows, A, B, numbers) -> list:
             continue
         q = fits[p["no"]][0]
         both = np.isin(numbers, (p["no"], q["no"])).astype(np.uint8)
-        around = (cv2.dilate(both, np.ones((15, 15), np.uint8)) > 0) & (cv2.dilate(both, np.ones((7, 7), np.uint8)) == 0) & (numbers == 0)
+        hull = cv2.fillConvexPoly(np.zeros_like(both), cv2.convexHull(cv2.findNonZero(both)), 1)                     # 少しだけ動いた物は、二つの三日月の間に、物の中身がある。まわりは、二つを包んだ外側だけで見る
+        around = (cv2.dilate(hull, np.ones((15, 15), np.uint8)) > 0) & (cv2.dilate(hull, np.ones((7, 7), np.uint8)) == 0) & (numbers == 0)
         if around.sum() < 8:
             continue
         ground = np.median(B[around], 0)                      # 今の絵で、まわりと同じになった方が、元の所
@@ -253,3 +258,14 @@ def moved(rows, A, B, numbers) -> list:
         old.update(kind="動いた（元の所）", to=new["no"], move=step, trait={"what": "shift"})
         new.update(kind="動いた（来た所）", came_from=old["no"], move=step, trait={"what": "shift"})
     return rows
+
+
+def spots(boxes, near) -> list[int]:
+    """すぐとなりどうしの所（細かく切れて見つかった一本のひび・二つの物にまたがる欠けなど）を、一か所と数えるための番号。boxes は (左, 上, 右, 下)、near px まで離れていてよい"""
+    out = list(range(len(boxes)))
+    for i, a in enumerate(boxes):
+        for j, b in enumerate(boxes[:i]):
+            if a[0] - near <= b[2] and b[0] - near <= a[2] and a[1] - near <= b[3] and b[1] - near <= a[3]:
+                old, new = out[i], out[j]
+                out = [new if q == old else q for q in out]
+    return out

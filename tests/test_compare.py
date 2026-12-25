@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from make import balls
+from zreso.base import CompareError
 from zreso.cli import rules
 from zreso.compare import Rules, compare
 from zreso.light import match
@@ -160,7 +161,8 @@ def test_blank_pictures():
     got = compare(P(z), P(b))
     assert len(got["changes"]) == 1 and got["changes"][0]["box"] == [40, 40, 10, 10]
     one = np.full((5, 5), 7, np.uint8)
-    assert compare(P(one), P(one + 1))["verdict"] == "比べられない"
+    with pytest.raises(CompareError, match="画像が小さ過ぎます"):
+        compare(P(one), P(one + 1))
 
 
 def test_bright_places_have_their_own_noise():
@@ -185,7 +187,8 @@ def test_strong_change_does_not_hide_itself():
 
 
 def test_weak_one_is_shown_as_maybe_and_coloured():
-    from zreso.report import colour_picture, say_changes
+    from zreso.draw import colour_picture
+    from zreso.report import say_changes
     v = scene()
     v[150:156, 100:106] += 10                                # 言い切れない弱さ
     v[40:50, 300:310] -= 200

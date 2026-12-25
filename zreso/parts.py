@@ -16,7 +16,8 @@ import cv2
 import numpy as np
 
 from .groups import _space
-from .work import each
+from .kit import disc, soft
+from .work import each, median
 
 FEW = 5                                   # 良品がこれより少なければ、見ない
 VIEW = 8                                  # 半分の細かさの画素：区画の幅（元の絵で 17 px）
@@ -31,10 +32,6 @@ GONE = 20.                                # 無くなった・現れたと言う
 LEAST = 25                                # px：これより狭い所は、部品の答えにしない
 
 
-def _soft(v, s):
-    return cv2.GaussianBlur(np.float32(v), (0, 0), s)
-
-
 def _box(v, n):
     return cv2.boxFilter(np.float32(v), -1, (n, n), borderType=cv2.BORDER_CONSTANT)
 
@@ -43,7 +40,7 @@ def _views(now, goods, see):
     """区画ごとの、一番似た良品との遠さ。良品の番では、自分を除いた残りと比べる：(今の絵, [良品…])"""
     h, w = see.shape
     half = lambda v: cv2.resize(np.float32(v), ((w + 1) // 2, (h + 1) // 2), interpolation=cv2.INTER_AREA)       # noqa: E731
-    put = lambda v: half(np.float32(_soft(np.where(see[..., None], v, 0), .8) @ (TURN.T if v.shape[-1] == 3 else np.eye(v.shape[-1], dtype=np.float32))))           # noqa: E731
+    put = lambda v: half(np.float32(soft(np.where(see[..., None], v, 0), .8) @ (TURN.T if v.shape[-1] == 3 else np.eye(v.shape[-1], dtype=np.float32))))           # noqa: E731
     on = half(see)
     n = np.maximum(_box(on, VIEW + 1), .15)
     all_ = [*map(put, goods), put(now)]                       # 最後が、今の絵
@@ -71,10 +68,10 @@ def _steps(v, see, wide):
     """段差の性質 5 つ。どれも対数か割合なので、明るさが少し違っても同じ値になる"""
     v = np.float32(v)
     g = np.dstack([v.mean(-1), v[..., 0] - v[..., 1], v[..., 2] - v[..., 1]]) if v.shape[-1] == 3 else v
-    n = np.maximum(_soft(see, wide), .05)
-    even = lambda q: _soft(q * see, wide) / n                                                             # noqa: E731
+    n = np.maximum(soft(see, wide), .05)
+    even = lambda q: soft(q * see, wide) / n                                                             # noqa: E731
     deep = lambda q: q if q.ndim == 3 else q[..., None]                                                   # noqa: E731
-    s = [deep(g), *(deep(_soft(g, k)) for k in (.7, 1.4, 2.8))]
+    s = [deep(g), *(deep(soft(g, k)) for k in (.7, 1.4, 2.8))]
     fine, middle, broad = (even(((a - b) ** 2).sum(-1)) for a, b in zip(s, s[1:]))
     gx, gy = (deep(cv2.Sobel(s[1], cv2.CV_32F, *o, scale=1 / 8)) for o in ((1, 0), (0, 1)))
     xx, yy, xy = (even((p * q).sum(-1)) for p, q in ((gx, gx), (gy, gy), (gx, gy)))
@@ -90,7 +87,7 @@ def _rough(now, goods, see, core):
     x, F, k = F[0], F[1:], len(goods)
     mid = F.mean(0)
     apart = (F - mid) ** 2
-    blur = lambda q: np.stack([_soft(v, 2.) for v in q])                                                  # noqa: E731
+    blur = lambda q: np.stack([soft(v, 2.) for v in q])                                                  # noqa: E731
     total = blur(apart.sum(0))
     usual = np.median(total[:, core], 1)[:, None, None] / (k - 1)
     far = lambda f, m, v, n: np.sqrt(((f - m) ** 2 / ((v + PRIOR * usual) / (n + PRIOR) * (1 + 1 / n))).mean(0))       # noqa: E731
@@ -101,13 +98,13 @@ def _against(now, goods, core):
     """良品の一枚抜きで、その場所のまわりに出た一番大きい値の、何倍か：(今の絵, [良品を、残りの良品の一番大きい値で割った物…])"""
     G = np.stack(goods) * core
     near = np.stack([cv2.dilate(g, np.ones((9, 9), np.uint8)) for g in G])
-    tops = lambda q: np.maximum(top := q.max(0), np.median(top[core]))                                    # noqa: E731
+    tops = lambda q: np.maximum(top := q.max(0), median(top[core]))                                    # noqa: E731
     return now * core / tops(near), [g / tops(np.delete(near, i, 0)) for i, g in enumerate(G)]
 
 
 def _border(v, see):
     """(境目の線だけに細らせた、段の強さ, 段の強さ)"""
-    s = _soft(_space(np.where(see[..., None], v, 0)), 1.)
+    s = soft(_space(np.where(see[..., None], v, 0)), 1.)
     s = s if s.ndim == 3 else s[..., None]
     gx, gy = (cv2.Sobel(s, cv2.CV_32F, *o, scale=1 / 8).reshape(s.shape) for o in ((1, 0), (0, 1)))
     xx, yy, xy = (gx ** 2).sum(-1), (gy ** 2).sum(-1), (gx * gy).sum(-1)
@@ -115,23 +112,19 @@ def _border(v, see):
     way = .5 * np.arctan2(2 * xy, xx - yy)
     y, x = np.mgrid[:g.shape[0], :g.shape[1]].astype(np.float32)
     beside = lambda k: cv2.remap(g, np.float32(x + k * np.cos(way)), np.float32(y + k * np.sin(way)), cv2.INTER_LINEAR)       # noqa: E731
-    return g * ((g >= beside(1)) & (g >= beside(-1))) * cv2.erode(np.uint8(see), _disc(3)), g
-
-
-def _disc(r):
-    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    return g * ((g >= beside(1)) & (g >= beside(-1))) * cv2.erode(np.uint8(see), disc(3)), g
 
 
 def _broken(now, goods, see, core):
     """群が割れた（良品のどれにも無い所の新しい境目）・形が変わった（良品の全部にある境目が消えた）：良品の一枚抜きの何倍か：(今の絵, [良品…])"""
-    n = np.maximum(_soft(see, 3.), .1)
+    n = np.maximum(soft(see, 3.), .1)
     lines, steps = (np.stack(q) for q in zip(*each(lambda v: _border(v, see), [now, *goods])))
-    wide, tight = (np.stack([cv2.dilate(q, _disc(k)) for q in steps]) for k in (2, 1))
+    wide, tight = (np.stack([cv2.dilate(q, disc(k)) for q in steps]) for k in (2, 1))
 
     def seen(i, others):
         new = np.maximum(lines[i] - wide[others].max(0) - STEP, 0)
         gone = np.maximum(tight[others].min(0) - wide[i] - STEP, 0) * (np.median(lines[others], 0) > 0)
-        return np.stack([_soft(np.minimum(q, 30), 3.) / n for q in (new, gone)]) * core
+        return np.stack([soft(np.minimum(q, 30), 3.) / n for q in (new, gone)]) * core
     k = np.arange(1, len(goods) + 1)
     own = np.stack([seen(i, np.delete(k, i - 1)) for i in k])
     near = np.stack([[cv2.dilate(q, np.ones((9, 9), np.uint8)) for q in two] for two in own])
@@ -181,9 +174,9 @@ def presence(now, goods, use) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
     違う所を、そのまわりの変わっていない所（台・下地）の色と比べる。良品の側だけが下地と違えば「あるはずの物が無い」、
     今の絵の側だけが下地と違えば「無いはずの物がある」、両方が違えば「物はあるが、様子が違う」"""
-    mean, soft = _soft(np.median(goods, 0), .7), _soft(now, .7)
-    kin = [_soft(g, .7) for g in goods]
-    lost, come = _nowhere(mean, [soft]), np.min(each(lambda g: _nowhere(soft, [g]), kin), 0)
+    mean, mine = soft(np.median(goods, 0), .7), soft(now, .7)
+    kin = [soft(g, .7) for g in goods]
+    lost, come = _nowhere(mean, [mine]), np.min(each(lambda g: _nowhere(mine, [g]), kin), 0)
     usual = np.max(each(lambda i: _nowhere(mean, [kin[i]]), range(len(kin))), 0)                           # 良品でも、これくらいは動く所
     lost = np.where(lost > usual + 6, lost, 0)
     hot = (np.maximum(lost, come) > GONE) & use
@@ -205,7 +198,7 @@ def presence(now, goods, use) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         def off(v):
             d = np.sqrt(((v[:, None] - book[None]) ** 2).sum(-1))
             return np.partition(d, few, 1)[:, :few].mean(1)
-        was, is_ = off(mean[cut][m]), off(soft[cut][m])
+        was, is_ = off(mean[cut][m]), off(mine[cut][m])
         a, b = np.zeros(m.shape, bool), np.zeros(m.shape, bool)
         a[m], b[m] = was > SAME * is_, is_ > SAME * was
         gone[cut] |= a
@@ -260,7 +253,7 @@ def whole(seen: dict) -> dict:
     goods_most：良品どうしでも、一番外れた一枚はここまで行く。by：見方ごと。
 
     times は眺めと段差の強い方だけ。割れ・形まで入れて強い方を取ると、見分けは悪くなった（場所の答えには使う）"""
-    base = {k: max(.5, float(np.median(s["heights"]))) for k, s in seen.items()}
+    base = {k: max(.5, float(median(s["heights"]))) for k, s in seen.items()}
     by = {k: round(float(s["times"].max()) / base[k], 3) for k, s in seen.items()}
     return {"times": max(by["view"], by["texture"]), "goods_most": round(max(float(seen[k]["heights"][0]) / base[k] for k in ("view", "texture")), 3), "by": by}
 
@@ -274,7 +267,7 @@ def tell(now: np.ndarray, goods: np.ndarray, use: np.ndarray, seen: dict | None 
     seen = seen or look(now, goods, use)
     if seen is None:
         return []
-    line = {k: (max(1., float(s["heights"][0])), max(.5, float(np.median(s["heights"])))) for k, s in seen.items()}
+    line = {k: (max(1., float(s["heights"][0])), max(.5, float(median(s["heights"])))) for k, s in seen.items()}
     rows = places(now, goods, use, seen)
     rows += _unnamed(seen, line, rows, use)
     for r in rows:

@@ -39,7 +39,13 @@ def test_wrong_rules_are_refused():
         with pytest.raises(CompareError):
             J.check(rule)
     with pytest.raises(CompareError):
-        J.judge({"verdict": "違う所がある", "changes": [], "shrunk": .4}, {"most": {"length": 9}})
+        J.judge([LONG], RULE)
+
+
+def test_a_rule_in_pixels_means_the_pixels_of_the_given_picture():
+    """縮めた台帳で比べた答えも、渡された絵の画素で言う。だから、px の基準がそのまま使える"""
+    rows = [{"no": 1, "size": {"length": [12., .5]}}]
+    assert J.judge({"verdict": "違う所がある", "changes": rows, "seen": 1., "shrunk": .4}, {"most": {"length": 9}})["verdict"] == J.OVER
 
 
 @pytest.mark.parametrize("lang", ("ja", "en"))

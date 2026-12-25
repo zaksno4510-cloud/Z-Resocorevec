@@ -29,8 +29,8 @@ def test_auto_picks_what_the_given_pictures_allow():
     a, b = scene(1), scene(2)
     assert LO.choose("auto", b, [a]) == ["before", "line"]
     assert LO.choose("auto", b, [a, a]) == ["before", "past", "line"]
-    assert LO.choose("auto", b) == ["base"]
-    assert set(LO.choose("all", b, [a])) == {"before", "line", "mirror", "base"}
+    assert LO.choose("auto", b) == ["peers", "plain", "base"] and LO.choose("auto", Picture(b.stored[..., 0])) == ["peers", "plain"]
+    assert set(LO.choose("all", b, [a])) == {"before", "line", "peers", "plain", "mirror", "base"}
 
 
 def test_what_cannot_run_says_what_it_needs():
@@ -38,8 +38,6 @@ def test_what_cannot_run_says_what_it_needs():
     for mode in ("goods", "before", "base", "nothing"):
         with pytest.raises(CompareError):
             LO.choose(mode, grey)
-    with pytest.raises(CompareError):
-        LO.choose("auto", grey)
 
 
 def test_each_find_tells_which_ways_saw_it():

@@ -114,7 +114,7 @@ def test_from_the_command(tmp_path, capsys):
     assert main(["past", *names, "--when", "2024-01-05", "2024-03-01", "2024-07-01", "2025-01-10", "-o", str(tmp_path / "out")]) == 1
     said = capsys.readouterr().out
     assert "3 枚目（2.png）から" in said and "371 日目" in said
-    assert {p.name for p in (tmp_path / "out").iterdir()} == {"流れの答え.json", "シートの図.png", "差の色.png", "流れの図.png", "見る画面.html"}
+    assert {p.name for p in (tmp_path / "out").iterdir()} == {"経年変化の結果データ.json", "位置番号の図.png", "変化した所.png", "経年変化の図.png", "結果を見る.html"}
     hide = np.zeros((*series(n=1)[0].stored.shape[:2],), np.uint8)
     hide[45:76, 105:136] = 255                               # 比べない範囲に入れた物は、知らせない
     cv2.imencode(".png", hide)[1].tofile(tmp_path / "隠す.png")

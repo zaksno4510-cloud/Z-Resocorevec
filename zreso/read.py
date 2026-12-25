@@ -5,7 +5,11 @@
 """
 from __future__ import annotations
 
+import io
+import re
 import struct
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -47,6 +51,7 @@ class Picture:
 
     whole: np.ndarray | None = None          # 縮めた絵の時だけ：元の大きさの写真（0〜255 の色）
     ratio: float = 1.                        # 縮めた絵の時だけ：元の大きさの何倍か
+    full: tuple | None = None                # 縮めて比べる時だけ：答えを、この大きさ（高さ, 幅）の絵の画素で返す
     fine: np.ndarray | None = None           # 良品の台帳の時だけ：元の大きさの良品を、台帳の場所へ置いた物（枚, 高さ, 幅, 色）
     fine_gone: np.ndarray | None = None      # 同：どれかの良品が写っていない所
     fine_most: np.ndarray | None = None      # 同：良品を一枚ずつ抜いて近くで見た時の、質問ごとの一番大きい値（枚, 質問）
@@ -60,6 +65,11 @@ class Picture:
         if self.missing is not None and self.missing.any():
             v[self.missing] = np.nan
         return v
+
+    @property
+    def zoom(self) -> float:
+        """今の画素で言った長さを、答えに書く画素に直すための倍"""
+        return 1 / self.ratio if self.full else 1.
 
     @property
     def step(self) -> float:
@@ -76,7 +86,7 @@ class Picture:
         s, out = self.stored, np.zeros(self.stored.shape, np.int8)
         if self.limits is None or self.colours == "色と透け":
             return out
-        lo, hi = int(s.min()), int(s.max())
+        lo, hi = np.fmin.reduce(s, axis=None), np.fmax.reduce(s, axis=None)                     # 読めなかった所（NaN）は、端ではない
         tops = {self.limits[1], *((1 << b) - 1 for b in (8, 10, 12, 14, 16))} if self.limits[0] == 0 else {self.limits[1]}      # 12 bit を 16 bit の入れ物に入れた物も
         for edge, mark in ([(hi, 1)] if hi in tops else []) + ([(lo, -1)] if lo == self.limits[0] and lo < hi else []):
             at = s == edge
@@ -91,16 +101,60 @@ class Picture:
         return e if e.ndim == 2 else e.any(-1)
 
 
+def npy(file) -> np.ndarray:
+    """npy の中身。壊れた物は、壊れた所によっていろいろな失敗になるので、まとめて受ける"""
+    try:
+        got = np.load(file, allow_pickle=False)
+    except MemoryError:
+        raise
+    except Exception:                                         # noqa: BLE001
+        got = None
+    if not isinstance(got, np.ndarray):                       # 名前だけ npy の、別の入れ物も
+        raise ReadError("npy として読めません")
+    return got
+
+
+def holes(a: np.ndarray) -> np.ndarray | None:
+    """値の無い所（NaN・無限大）。無ければ None"""
+    if a.dtype.kind != "f":
+        return None
+    bad = ~np.isfinite(a)
+    bad = bad.any(-1) if bad.ndim == 3 else bad
+    return bad if bad.any() else None
+
+
 def shrink(p: Picture, ratio: float) -> Picture:
     """縮めた絵。色の写真（0〜255）なら、元の大きさの写真も持たせておき、怪しい所を後で近くから見られるようにする。値は小数のまま持つ"""
     if not .1 <= ratio < 1:
         raise ReadError("縮める大きさは、0.1 以上 1 未満です")
-    small = replace(p, stored=cv2.resize(p.stored.astype(np.float32), None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA), limits=p.limits, notes=list(p.notes),
-                    spacing=tuple(v / ratio for v in p.spacing) if p.spacing else None, missing=None)
-    if p.missing is not None and p.missing.any():
-        small.missing = cv2.resize(np.float32(p.missing), small.stored.shape[1::-1], interpolation=cv2.INTER_AREA) > .01
-    small.ratio, small.whole = ratio, p.stored if p.stored.dtype == np.uint8 and p.stored.ndim == 3 and p.stored.shape[2] == 3 else None
+    less = lambda v: None if v is None else cv2.resize(np.float32(v), None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)              # noqa: E731
+    clean = np.where(np.isfinite(p.stored), p.stored, 0)
+    small = replace(p, stored=less(clean), notes=list(p.notes), spacing=tuple(v / ratio for v in p.spacing) if p.spacing else None,
+                    missing=less(p.missing) > .01 if p.missing is not None and p.missing.any() else None, edges=less(p.edges))
+    photo = clean.ndim == 3 and clean.shape[2] == 3 and (clean.dtype == np.uint8 or p.limits == (0, 255))              # 8 bit の色の写真か、それを何枚か重ねた物
+    small.ratio, small.whole = ratio, np.uint8(np.clip(np.rint(clean), 0, 255)) if photo else None
     return small
+
+
+_hush = {"lock": threading.Lock(), "in": 0, "was": 0}
+
+
+@contextmanager
+def _quietly():
+    """壊れたファイルを開いた時に OpenCV が自分で出す英語の文を、読む間だけ止める（知らせるのは、こちらの短い文）"""
+    log = cv2.utils.logging
+    with _hush["lock"]:                                       # 何本かで同時に読んでいる時は、最初に止めて、最後に戻す
+        if not _hush["in"]:
+            _hush["was"] = log.getLogLevel()
+            log.setLogLevel(log.LOG_LEVEL_SILENT)
+        _hush["in"] += 1
+    try:
+        yield
+    finally:
+        with _hush["lock"]:
+            _hush["in"] -= 1
+            if not _hush["in"]:
+                log.setLogLevel(_hush["was"])
 
 
 def _tiff_pages(raw: bytes) -> int:
@@ -118,11 +172,23 @@ def _tiff_pages(raw: bytes) -> int:
     return max(n, 1)
 
 
+def pages(path) -> int:
+    """一つのファイルに入っている、平らな画像の枚数"""
+    path = Path(path)
+    data = np.fromfile(path, np.uint8).tobytes()
+    if dicom.is_dicom(data[:132]):
+        return len(dicom.read(data)["stored"])
+    if path.suffix.lower() == ".npy":
+        a = npy(io.BytesIO(data))
+        return len(a) if a.ndim == 3 and a.shape[-1] not in (3, 4) else 1
+    return _tiff_pages(data) if path.suffix.lower() in (".tif", ".tiff") else 1
+
+
 def _dicom(raw: bytes, page: int | None) -> Picture:
     got = dicom.read(raw)
     a = got["stored"]
     if len(a) > 1 and page is None:
-        raise ReadError(phrase("一つのファイルに {0} 枚入っています。何枚目かを page（0 から）で選んでください", len(a)))
+        raise ReadError(phrase("一つのファイルに {0} 枚入っています。「名前#3」（三枚目）か、page（0 から）で選んでください", len(a)))
     if not 0 <= (page or 0) < len(a):
         raise ReadError(phrase("{0} 枚目はありません（0〜{1}）", page, len(a) - 1))
     a = a[page or 0]
@@ -136,9 +202,39 @@ def _dicom(raw: bytes, page: int | None) -> Picture:
     return Picture(a, got["slope"], got["intercept"], got["unit"], got["spacing"], limits, miss, "色" if a.ndim == 3 else "灰", got["inverted"], notes=got["notes"])
 
 
+def _facing(data: bytes) -> int:
+    """JPEG に書いてある、写真の向き（1〜8。1 はそのまま）。スマートフォンは、横向きのまま保存して「見せる時は回す」と印を付ける。目次（Exif）だけをたどる"""
+    at = 2
+    while at + 4 <= len(data) and data[at] == 0xFF and data[at + 1] not in (0xD9, 0xDA):       # 絵の中身が始まる前まで
+        size = struct.unpack_from(">H", data, at + 2)[0]
+        if data[at + 1] == 0xE1 and data[at + 4:at + 10] == b"Exif\0\0":
+            t = data[at + 10:at + 2 + size]
+            end = {b"II": "<", b"MM": ">"}.get(t[:2])
+            if end is None:
+                return 1
+            rows = struct.unpack_from(end + "I", t, 4)[0]
+            for k in range(struct.unpack_from(end + "H", t, rows)[0]):
+                if struct.unpack_from(end + "H", t, rows + 2 + 12 * k)[0] == 0x0112:
+                    said = struct.unpack_from(end + "H", t, rows + 10 + 12 * k)[0]
+                    return said if 1 <= said <= 8 else 1
+            return 1
+        at += 2 + size
+    return 1
+
+
+def _face(a: np.ndarray, way: int) -> np.ndarray:
+    """向きの印のとおりに、返す・回す（人が写真を見る時と同じ向きに）"""
+    a = a.swapaxes(0, 1) if way > 4 else a                    # 5〜8：たてとよこが入れ替わっている
+    a = a[::-1] if way in (3, 4, 7, 8) else a
+    return a[:, ::-1] if way in (2, 3, 6, 7) else a
+
+
 def read(path, page: int | None = None, spacing: float | tuple | None = None, unit: str | None = None) -> Picture:
-    """spacing（mm）と unit は、ファイルに書いていない時に、人が知っている値を渡す。"""
+    """spacing（mm）と unit は、ファイルに書いていない時に、人が知っている値を渡す。写真に向きの印があれば、回した後の絵を返す（場所の数は、見えるとおりの絵で言う）。何枚も入ったファイルは「名前.tif#3」で、三枚目を選べる"""
     path = Path(path)
+    name = path.name
+    if page is None and not path.exists() and (which := re.fullmatch(r"(.+)#([1-9]\d*)", name)):
+        path, page = path.with_name(which[1]), int(which[2]) - 1
     try:
         raw = np.fromfile(path, np.uint8)
     except OSError as error:
@@ -151,15 +247,19 @@ def read(path, page: int | None = None, spacing: float | tuple | None = None, un
             raise ReadError(phrase("読める形は {0} です", phrases('・', (s[1:] for s in FLAT))))
         else:
             pic = _flat(path, raw, data, page)
-    except (dicom.DicomError, ReadError, struct.error, IndexError) as error:
-        raise ReadError(phrase("{0}：{1}", path.name, error)) from None
-    pic.name = path.name
+    except (dicom.DicomError, ReadError) as error:
+        raise ReadError(phrase("{0}：{1}", path.name, error.args[0])) from None
+    except (struct.error, IndexError, cv2.error):
+        raise ReadError(phrase("{0}：{1}", path.name, "開けません（壊れているか、まだ読めない形です）")) from None
+    except MemoryError:
+        raise ReadError(phrase("{0}：{1}", path.name, "画像が大き過ぎて、この機械の記憶に入りません")) from None
+    pic.name = name
     if spacing is not None:
         said = tuple(float(v) for v in np.broadcast_to(spacing, 2))
         if min(said) <= 0:
-            raise ReadError("画素の間隔は、0 より大きい数（mm）です")
+            raise ReadError("1 画素の大きさは、0 より大きい数（mm）です")
         if pic.spacing and not np.allclose(said, pic.spacing, rtol=.001):
-            pic.notes.append(phrase("画素の間隔は、ファイルでは {0:g} mm。渡された {1:g} mm を使う", pic.spacing[0], said[0]))
+            pic.notes.append(phrase("1 画素の大きさは、ファイルでは {0:g} mm。渡された {1:g} mm を使う", pic.spacing[0], said[0]))
         pic.spacing = said
     pic.unit = unit or pic.unit
     return pic
@@ -168,11 +268,7 @@ def read(path, page: int | None = None, spacing: float | tuple | None = None, un
 def _flat(path: Path, raw: np.ndarray, data: bytes, page: int | None) -> Picture:
     end, notes = path.suffix.lower(), []
     if end == ".npy":
-        import io
-        try:
-            a = np.load(io.BytesIO(data), allow_pickle=False)
-        except (ValueError, OSError):
-            raise ReadError("npy として読めません") from None
+        a = npy(io.BytesIO(data))
         count = len(a) if a.ndim == 3 and a.shape[-1] not in (3, 4) else 1
         many = a if count > 1 else [a]
     elif end in (".tif", ".tiff") and (count := _tiff_pages(data)) > 1:
@@ -180,27 +276,34 @@ def _flat(path: Path, raw: np.ndarray, data: bytes, page: int | None) -> Picture
     else:
         count, many = 1, None
     if count > 1 and page is None:
-        raise ReadError(phrase("一つのファイルに {0} 枚入っています。何枚目かを page（0 から）で選んでください", count))
+        raise ReadError(phrase("一つのファイルに {0} 枚入っています。「名前#3」（三枚目）か、page（0 から）で選んでください", count))
     if not 0 <= (page or 0) < count:
         raise ReadError(phrase("{0} 枚目はありません（0〜{1}）", page, count - 1))
     if many is not None:
         a = np.asarray(many[page or 0])
     elif count > 1:
-        ok, got = cv2.imdecodemulti(raw, cv2.IMREAD_UNCHANGED)
+        with _quietly():
+            ok, got = cv2.imdecodemulti(raw, cv2.IMREAD_UNCHANGED)
         if not ok or len(got) != count:
             raise ReadError(phrase("{0} 枚のはずが、全部は開けません", count))
         a = got[page or 0]
     else:
-        a = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED) if len(raw) else None
+        with _quietly():
+            a = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED) if len(raw) else None
         if a is None:
             raise ReadError("開けません（壊れているか、まだ読めない形です）")
+        if data[:2] == b"\xff\xd8":
+            try:
+                a = _face(a, _facing(data))
+            except struct.error:                              # 目次だけが壊れている。絵は開けているので、そのままの向きで見る
+                pass
     if a.dtype.kind not in "iuf" or a.ndim not in (2, 3) or min(a.shape[:2]) < 1:
-        raise ReadError(phrase("値の種類 {0}・形 {1} は、絵として読めません", a.dtype, a.shape))
+        raise ReadError(phrase("値の種類 {0}・形 {1} は、画像として読めません", a.dtype, a.shape))
     colours = "灰"
     if a.ndim == 3:
         n = a.shape[2]
         if n not in (1, 2, 3, 4):
-            raise ReadError(phrase("1 画素に {0} 種の値がある絵は、まだ読めません", n))
+            raise ReadError(phrase("1 画素に {0} 種の値がある画像は、まだ読めません", n))
         if end != ".npy" and n >= 3:
             a = a[..., [2, 1, 0, 3][:n]]                     # 青緑赤の順で来る
         if n in (2, 4):
@@ -214,10 +317,5 @@ def _flat(path: Path, raw: np.ndarray, data: bytes, page: int | None) -> Picture
             colours = "色"
     if end in (".jpg", ".jpeg", ".webp"):
         notes.append("圧縮で値が変わっている形式。弱い差は、圧縮の跡かもしれない")
-    miss = None
-    if a.dtype.kind == "f":
-        bad = ~np.isfinite(a)
-        bad = bad.any(-1) if bad.ndim == 3 else bad
-        miss = bad if bad.any() else None
     limits = None if a.dtype.kind == "f" else (int(np.iinfo(a.dtype).min), int(np.iinfo(a.dtype).max))
-    return Picture(np.ascontiguousarray(a), limits=limits, missing=miss, colours=colours, notes=notes)
+    return Picture(np.ascontiguousarray(a), limits=limits, missing=holes(a), colours=colours, notes=notes)

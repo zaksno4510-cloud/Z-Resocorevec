@@ -21,15 +21,17 @@ def pile(pictures: list[Picture]) -> Picture:
     first = pictures[0]
     if len(pictures) < 2:
         return first
+    if any(p.colours == "色と透け" for p in pictures):
+        raise CompareError("透けのある画像は、まだ重ねられません")
     raw = [B0.prepare(p) for p in pictures]
     if len({v.shape for v, _ in raw}) > 1:
-        raise CompareError("続けて撮った絵の大きさか、色の持ち方がそろっていません")
+        raise CompareError("続けて撮った画像の大きさか、色の持ち方がそろっていません")
     aim, off = raw[0]
     stack, ends = [np.where(off[..., None], np.nan, aim).astype(np.float32)], [np.atleast_3d(first.ends)]
     for k, (v, m) in enumerate(raw[1:], 1):
         got = onto(v, m, aim, off, pictures[k], first, Rules())
         if got is None:
-            raise CompareError(phrase("続けて撮った絵の {0} 枚目（{1}）は、1 枚目と位置を合わせられません", k + 1, pictures[k].name))
+            raise CompareError(phrase("続けて撮った画像の {0} 枚目（{1}）は、1 枚目と位置を合わせられません", k + 1, pictures[k].name))
         stack.append(got[0])
         ends.append(_ends_on(pictures[k], got[1], m, off.shape))
     S = np.stack(stack)
@@ -38,5 +40,6 @@ def pile(pictures: list[Picture]) -> Picture:
         mean = np.nanmean(S, 0)
     miss = ~np.isfinite(mean).all(-1)
     mean = np.where(miss[..., None], 0, mean)
-    return Picture(np.float32(mean if mean.shape[2] > 1 else mean[..., 0]), unit=first.unit, spacing=first.spacing, missing=miss if miss.any() else None, colours=first.colours, inverted=first.inverted,
+    ends_at = first.limits if all(p.limits == first.limits for p in pictures) else None
+    return Picture(np.float32(mean if mean.shape[2] > 1 else mean[..., 0]), unit=first.unit, spacing=first.spacing, limits=ends_at, missing=miss if miss.any() else None, colours=first.colours, inverted=first.inverted,
                    name=phrase("{0} ほか {1} 枚の平均", first.name, len(raw) - 1), notes=list(first.notes), edges=_share(ends))

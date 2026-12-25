@@ -75,7 +75,7 @@ def test_the_words_reach_the_answer_and_the_screen_order():
     see = lambda v: Picture(np.float32(v + r.normal(0, 2, v.shape)))                                      # noqa: E731
     got = compare(see(_wall()), see(_wall(crack=True)), Rules())
     assert [c["trait"]["what"] for c in got["changes"]] == ["streak"] and R.sorts(got)["clear"] == [1]
-    assert R.heading(got["changes"][0], short=True) == "元の絵に無い筋"
+    assert R.heading(got["changes"][0], short=True) == "新しい筋"
     v, plate = _wall(), np.s_[56:104, 86:156]
     v[plate] = _wall(plate=2.)[plate]                         # 板だけがずれた。壁と目地は動いていない
     got = compare(see(_wall()), see(v), Rules())
@@ -95,3 +95,16 @@ def test_a_small_shift_of_one_plate_is_not_smoothed_away():
     for move in (1., 1.5):
         got = [c for c in _one_plate(move) if (c.get("trait") or {}).get("what") == "shift"]
         assert len(got) == 1 and abs(got[0]["move"][0] - move) < .15 and abs(got[0]["move"][1]) < .15
+
+
+def test_a_gone_part_with_letters_is_not_a_gone_line():
+    """文字の所だけが抜けた、広い板。穴の縁まで長さに足して「筋」と言わない"""
+    m = np.zeros((160, 200), np.uint8)
+    m[30:120, 60:124] = 1
+    cv2.putText(m, "R4", (70, 84), cv2.FONT_HERSHEY_SIMPLEX, 1., 0, 3)
+    far, wide = T.slim(m > 0)
+    assert far < T.SLIM * wide
+    ring = np.zeros((160, 200), np.uint8)
+    cv2.circle(ring, (100, 80), 50, 1, 3)                     # 輪になったひびは、筋のまま
+    far, wide = T.slim(ring > 0)
+    assert far > 100 and far > T.SLIM * wide

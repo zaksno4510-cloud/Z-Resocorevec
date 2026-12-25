@@ -11,7 +11,9 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy import fft, ndimage
+from .kit import disc
 from .say import phrase
+from .work import median
 
 WIDE = 256                               # px：窓の効き方を計算する升目
 TILE = 64                                # px：升目。これより長い周期のむらは、位置と明るさの合わせに任せる
@@ -45,7 +47,7 @@ def _usual(P):
     f = np.hypot(np.fft.fftfreq(TILE)[:, None], np.fft.fftfreq(TILE))
     ring = np.minimum((f * TILE).astype(int), TILE // 2)
     n = np.arange(1, TILE // 2 + 1)
-    p = np.array([np.median(P[ring == k]) for k in n])                                   # 輪ごとの中央値：線や点の飛び出しは、ここで落ちる
+    p = np.array([median(P[ring == k]) for k in n])                                   # 輪ごとの中央値：線や点の飛び出しは、ここで落ちる
     r, p, best = np.array([f[ring == k].mean() for k in n]), p + LEAST * p.max(), (np.inf,)
     for s in np.linspace(0, 3, 61):
         for c in (LEAST, .003, .01, .03):
@@ -81,7 +83,7 @@ def _name(P, usual) -> str:
     k = np.unravel_index(int(np.argmax(more)), more.shape)
     if f[k] < 3.1 / TILE:
         return "ゆるいむら"
-    if np.median(more[np.abs(f - f[k]) < 1 / TILE]) > .2 * more[k]:                       # くり返しなら、強さは周波数の点に集まる。輪に沿って広がっていれば、そろわない粒
+    if median(more[np.abs(f - f[k]) < 1 / TILE]) > .2 * more[k]:                       # くり返しなら、強さは周波数の点に集まる。輪に沿って広がっていれば、そろわない粒
         return "ざらつき（粒のそろわない模様）"
     return phrase("約 {0:.1f} px ごとのくり返し", 1 / f[k])
 
@@ -125,9 +127,9 @@ def find(z: np.ndarray, use: np.ndarray, line: float, scene: np.ndarray | None =
     """差 z（雑音の何倍か）の中の、くせ。line：これを超える所は傷とみなして隠す高さ。くせが無ければ None。
     scene：絵そのもの（z と同じ目盛り）。渡すと、絵の模様が SLIP px ずれただけで出る分は、くせに数えない（まだ細かく重ねていない時に使う）
     odd：くせでないと、もう分かっている所。そこからは、くせを読まず、引くのも、まわりから続く分だけ"""
-    middle = float(np.median(z[use]))
+    middle = float(median(z[use]))
     z = np.where(use, z - middle, 0).astype(np.float32)                                    # 全体の値の違いは、くせではない
-    if not np.median(np.abs(z[use])) > 1e-6:                                               # 雑音の無い絵（塗り絵・2 値）に、くせは無い
+    if not median(np.abs(z[use])) > 1e-6:                                               # 雑音の無い絵（塗り絵・2 値）に、くせは無い
         return None
     P = _strength(z, use)
     if P is None:
@@ -135,7 +137,7 @@ def find(z: np.ndarray, use: np.ndarray, line: float, scene: np.ndarray | None =
     model, f = _usual(P), np.hypot(np.fft.fftfreq(TILE)[:, None], np.fft.fftfreq(TILE))
     usual = model(f)
     if scene is not None:
-        P = np.maximum(P - (2 * np.pi * SLIP * f) ** 2 * _strength(np.where(use, scene - np.median(scene[use]), 0), use), usual)
+        P = np.maximum(P - (2 * np.pi * SLIP * f) ** 2 * _strength(np.where(use, scene - median(scene[use]), 0), use), usual)
     part = np.where(P > FAR * usual, usual / P, 1.)                                       # 残す割合
     gain = _gain(P, part)
     if gain < WORTH:
@@ -170,10 +172,10 @@ def find(z: np.ndarray, use: np.ndarray, line: float, scene: np.ndarray | None =
         for s in SIZES:
             f = np.abs(_blob(np.where(keep, rest, 0).astype(np.float32), s))
             q = f[keep]
-            m = max(1.4826 * float(np.median(q)), 1e-6)
+            m = max(1.4826 * float(median(q)), 1e-6)
             m *= float(np.clip(np.quantile(q, .99) / m / 2.576, 1, 1.4))
             keep &= cv2.dilate((f > line * m).astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
-        hide = cv2.morphologyEx(np.pad((use & ~keep).astype(np.uint8), 4), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))[4:-4, 4:-4] > 0
+        hide = cv2.morphologyEx(np.pad((use & ~keep).astype(np.uint8), 4), cv2.MORPH_CLOSE, disc(3))[4:-4, 4:-4] > 0
         return use & ~ndimage.binary_fill_holes(hide)                                     # 傷の一部だけが残ると、その行の左右に影が出る
     clear = hidden(z)                                                                # 強い傷は、最初から隠す
     for _ in range(8):

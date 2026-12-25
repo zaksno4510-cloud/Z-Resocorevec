@@ -9,7 +9,8 @@ from scipy import ndimage
 
 from . import align as AL
 from . import tilt as TL
-from .work import each
+from .kit import soft
+from .work import each, median
 
 FEW = 5                                  # 良品がこれより少ないと、幅が分からない
 MOST = 22                                # 当たりは、地図ごとにこの数まで
@@ -20,10 +21,6 @@ OVER = 12.                               # 良品のどの一枚の色からも�
 JOINED = .1                              # 縁のこの割合が、同じ色の元からある群に触れていれば「つながっている」
 ASKED = ("size", "length", "off", "buzz")          # 良品の値を覚えておく質問
 LINED = [0, 3]                           # そのうち、線に使う物。長さ・色の外れも足すと、良品での余計が 2 倍になった
-
-
-def _blur(v, s=1.):
-    return cv2.GaussianBlur(np.float32(v), (0, 0), s)
 
 
 def _wide(v, r):
@@ -44,14 +41,14 @@ def _down(v, size):
 
 def rough(v) -> np.ndarray:
     """画素の段差のざらつき"""
-    return np.sqrt(_blur((v - _blur(v, 1.5)) ** 2, 1.5)).mean(-1)
+    return np.sqrt(soft((v - soft(v, 1.5)) ** 2, 1.5)).mean(-1)
 
 
 def buzz(v) -> np.ndarray:
     """並びの乱れ（ざわつき）：線にそった向きにも、明暗が跳ねている量。線を横切る跳ねは数えない"""
-    g = _blur(_grey(v), .7)
+    g = soft(_grey(v), .7)
     x, y = (cv2.Sobel(g, cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1)))
-    a, b, c = _blur(x * x, 2.5), _blur(y * y, 2.5), _blur(x * y, 2.5)
+    a, b, c = soft(x * x, 2.5), soft(y * y, 2.5), soft(x * y, 2.5)
     return np.sqrt(np.maximum(0, (a + b) / 2 - np.sqrt(((a - b) / 2) ** 2 + c * c)))
 
 
@@ -66,8 +63,8 @@ def place(whole: np.ndarray, laid, size: tuple, ratio: float) -> tuple[np.ndarra
 
 def doubts(x, goods, use) -> list:
     """当たり：怪しい所（たて, よこ。縮めた絵の場所）。その場所の良品の幅からの外れ・良品のどれにも無い色・ざらつきの三つの地図から、順番に取る"""
-    m, more, X, g = goods.mean(0), len(goods) / (len(goods) - 1), _blur(x), [_blur(v) for v in goods]
-    M = _blur(m)
+    m, more, X, g = goods.mean(0), len(goods) / (len(goods) - 1), soft(x), [soft(v) for v in goods]
+    M = soft(m)
     span = np.max([_wide(np.abs(v - M).max(-1), 1) for v in g], 0) * more
     low, high = np.min([_thin(v, 1) for v in g], 0), np.max([_wide(v, 1) for v in g], 0)
     maps = (np.abs(X - M).max(-1) / (span + 6), np.maximum(low - X, X - high).max(-1) / 10, rough(x) / (np.max([_wide(rough(v), 1) for v in goods], 0) + 2))
@@ -89,14 +86,14 @@ def _light(v, m, keep):
     out = np.empty_like(v)
     for c in range(3):
         a, b = v[..., c][keep], m[..., c][keep]
-        out[..., c] = (v[..., c] - np.median(a)) * np.clip(np.std(b) / max(np.std(a), 1), .7, 1.4) + np.median(b)
+        out[..., c] = (v[..., c] - median(a)) * np.clip(np.std(b) / max(np.std(a), 1), .7, 1.4) + median(b)
     return out
 
 
 def _fit(v, m, keep):
     """その場で合わせ直す（動きと回転だけ）。怪しい所は、合わせる手がかりに使わない（使うと、ずれた物を元へ戻してしまう）"""
     try:
-        _, M = cv2.findTransformECC(_blur(_grey(m)), _blur(_grey(v)), np.eye(2, 3, dtype=np.float32), cv2.MOTION_EUCLIDEAN, (3, 40, 1e-4), np.uint8(keep) * 255, 3)
+        _, M = cv2.findTransformECC(soft(_grey(m)), soft(_grey(v)), np.eye(2, 3, dtype=np.float32), cv2.MOTION_EUCLIDEAN, (3, 40, 1e-4), np.uint8(keep) * 255, 3)
     except cv2.error:
         return v
     mid = np.array([v.shape[1] / 2, v.shape[0] / 2])
@@ -106,7 +103,7 @@ def _fit(v, m, keep):
 
 def _follow(v, m, most=14):
     """部品そのものに合わせる：先端や縁の場所をそろえ、同じ順番の画素どうしを見比べられるようにする"""
-    a, b = (_blur(np.hypot(*(cv2.Sobel(_blur(_grey(q)), cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1))))) for q in (v, m))
+    a, b = (soft(np.hypot(*(cv2.Sobel(soft(_grey(q)), cv2.CV_32F, *o, scale=1 / 8) for o in ((1, 0), (0, 1))))) for q in (v, m))
     s = cv2.matchTemplate(np.pad(a, most, mode="edge"), b, cv2.TM_CCOEFF_NORMED)
     y, x = np.mgrid[-most:most + 1, -most:most + 1]
     j = np.unravel_index((s - .004 * np.hypot(y, x)).argmax(), s.shape)
@@ -130,7 +127,7 @@ def ask(x, goods, y, x0) -> tuple | None:
     for _ in range(2):                                        # 一度合わせると、手本（良品の真ん中）がくっきりする。もう一度合わせる
         m = np.median(all_[1:], 0)
         all_ = [_light(_fit(_light(v, m, keep), m, keep), m, keep) for v in all_]
-    X, g = _blur(all_[0], .8), [_blur(v, .8) for v in all_[1:]]
+    X, g = soft(all_[0], .8), [soft(v, .8) for v in all_[1:]]
     off = np.maximum(0, np.maximum(np.min([_thin(v, 2) for v in g], 0) - X, X - np.max([_wide(v, 2) for v in g], 0))).max(-1)
     lab, _ = ndimage.label(off > OVER, np.ones((3, 3)))
     near = np.unique(lab[spot & (lab > 0)])
@@ -146,9 +143,9 @@ def ask(x, goods, y, x0) -> tuple | None:
     spread = float(np.percentile(cv2.distanceTransform(np.uint8(~(same & ~on)), cv2.DIST_L2, 3)[on], 90)) if joined >= JOINED else 0.
     around, dark = (_wide(on, 7) > 0) & (_wide(on, 2) == 0), (X - m).mean(-1)
     way = np.floor((np.arctan2(yy - top - ys.mean(), xx - left - xs.mean()) + np.pi) / (np.pi / 4)).astype(int) % 8
-    shade = max((-float(np.median(dark[q])) for k in range(8) if (q := around & (way == k)).sum() >= 5), default=0.)
+    shade = max((-float(median(dark[q])) for k in range(8) if (q := around & (way == k)).sum() >= 5), default=0.)
     m = np.median(all_[1:], 0)
-    calm = [float(np.median(buzz(_follow(v, m))[spot])) for v in all_]
+    calm = [float(median(buzz(_follow(v, m))[spot])) for v in all_]
     strong = float(np.sort(off[on])[-25:].mean())
     return {"px": len(ys), "length": round(float(length), 1), "width": round(float(width), 1), "off": round(strong, 1), "size": round(strong * len(ys) ** .5, 1), "joined": round(joined, 2),
             "spread": round(spread, 1), "shadow": round(max(shade, 0.), 1), "buzz": round(calm[0] / (max(calm[1:]) + .5), 2)}, cut, on
