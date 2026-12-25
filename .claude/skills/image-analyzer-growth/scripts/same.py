@@ -25,6 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIELDS = ("xray", "ct", "surface", "cel", "photon", "thermal", "colour", "weave")
+RULES = {"xray": "xray", "ct": "values", "cel": "cel", "thermal": "values"}                  # 素材の種類 → 渡す決まりの名前。ほかは general
 
 
 def make(root: Path) -> None:
@@ -63,10 +64,30 @@ def make(root: Path) -> None:
         put(f"物{t}.tif", (balls((200, 210), items) + r.normal(0, 1.5, (200, 210))).astype(np.float32))
     for t in range(2):
         np.save(root / f"球{t}.npy", (balls((28, 60, 60), [((14, 20, 20), 7 + .4 * t, 400), ((14, 42, 40), 9, 700)], 0.) + r.normal(0, 8, (28, 60, 60))).astype(np.float32))
+    _alone(root)
     off = np.zeros(cv2.imdecode(np.fromfile(next((root / "pairs").glob("xray_01_test.png")), np.uint8), -1).shape[:2], np.uint8)
     off[:, : off.shape[1] // 5] = 255
     cv2.imencode(".png", off)[1].tofile(root / "見ない所.png")
     print(f"素材 → {root}（{sum(f.is_file() for f in root.rglob('*'))} 個）")
+
+
+def _alone(root: Path) -> None:
+    """1 枚だけの検査の素材：同じ物の並び（一つに筋）と、面（筋と点）"""
+    import cv2
+    import numpy as np
+    r, (y, x) = np.random.default_rng(7), np.mgrid[:420, :560].astype(np.float32)
+    v = np.full(x.shape, 60., np.float32)
+    for k in range(20):
+        cy, cx = 55 + 102 * (k // 5) + r.uniform(-3, 3), 60 + 110 * (k % 5) + r.uniform(-3, 3)
+        far = np.hypot(y - cy, x - cx)
+        v += 110 / (1 + np.exp((far - 34) * 2.5)) - 95 / (1 + np.exp((far - 13) * 2.5))
+        if k == 12:
+            v -= 45 * np.exp(-((y - cy - 22 - .4 * (x - cx)) ** 2) / 2.5) * (np.abs(x - cx) < 12)
+    put = lambda name, v, s: cv2.imencode(".png", np.uint8(np.clip(cv2.GaussianBlur(np.float32(v), (0, 0), .8) + r.normal(0, s, v.shape), 0, 255)))[1].tofile(root / name)      # noqa: E731
+    put("並び.png", v, 2.)
+    v = 140 + 12 * x / 560 + cv2.GaussianBlur(np.float32(r.normal(0, 1, x.shape)), (0, 0), 1.5) * 12
+    v += 16 * np.exp(-((y - 90 - .25 * x) ** 2) / 4) * ((x > 180) & (x < 330)) - 40 * np.exp(-((y - 300) ** 2 + (x - 420) ** 2) / 14)
+    put("面.png", v, 1.5)
 
 
 def cases(d: Path) -> dict:
@@ -75,7 +96,7 @@ def cases(d: Path) -> dict:
     every = {f: sorted((d / "pairs").glob(f"{f}_*_ref.*")) for f in FIELDS}
     for f, refs in every.items():
         for k in (0, len(refs) // 2):
-            out[f"compare_{f}_{k}"] = [["compare", str(refs[k]), str(refs[k]).replace("_ref.", "_test."), "--field", f if f in ("xray", "ct", "cel", "thermal") else "general", "-o", "{o}"]]
+            out[f"compare_{f}_{k}"] = [["compare", str(refs[k]), str(refs[k]).replace("_ref.", "_test."), "--field", RULES.get(f, "general"), "-o", "{o}"]]
     out["compare_決まりなし"] = [["compare", *p("pairs/xray_01_ref.png", "pairs/xray_01_test.png"), "--leave", *p("見ない所.png"), "--cell", "40", "--things", "--spacing", ".1", "-o", "{o}"]]
     for q in sorted((d / "tilt").glob("*_ref.png")):
         out[f"compare_斜め_{q.name[:-8]}"] = [["compare", str(q), str(q).replace("_ref.", "_test."), "-o", "{o}"]]
@@ -92,7 +113,7 @@ def cases(d: Path) -> dict:
         out[f"past_{f}"] = [["past", *map(str, many), "--when", *map(str, days[:len(many)]), "-o", "{o}"]]
     for q in sorted((d / "motion").glob("*_0[13]_ref.png")):
         out[f"motion_{q.name[:-8]}"] = [["motion", str(q), str(q).replace("_ref.", "_test."), "-o", "{o}"]]
-    out["motion_基準点"] = [["motion", *p("motion/xray_01_ref.png", "motion/xray_01_test.png"), "--still", "0,0,160,160", "-o", "{o}"]]
+    out["motion_基準点"] = [["motion", *p("motion/xray_01_ref.png", "motion/xray_01_test.png"), "--still", "256,0,256,512", "-o", "{o}"]]
     for k in range(2):
         out[f"tree_{k}"] = [["tree", *p(f"nest/{k:02d}_old.png", f"nest/{k:02d}_now.png"), "-o", "{o}"]]
     for q in sorted((d / "gap").glob("*_00_old.png")):
@@ -103,12 +124,14 @@ def cases(d: Path) -> dict:
     out["compare_何枚も"] = [learn, ["compare", "{o}/台帳.npz", *p("板5.png"), "--more", *p("板4.png"), "-o", "{o}"]]
     out["colour"] = [["colour", *p("板5.png"), "-o", "{o}"]]
     out["colour_前と"] = [["colour", *p("板5.png"), "--before", *p("板0.png"), "-o", "{o}"]]
+    out["alone_並び"] = [["alone", *p("並び.png"), "-o", "{o}"]]
+    out["alone_面"] = [["alone", *p("面.png"), "-o", "{o}"]]
     out["things"] = [["things", *p("物2.tif"), "-o", "{o}"]]
     out["things_立体"] = [["things", *p("球1.npy"), "--solid", "-o", "{o}"]]
     out["follow"] = [["follow", *p("物0.tif", "物1.tif", "物2.tif"), "-o", "{o}"]]
     out["follow_立体"] = [["follow", *p("球0.npy", "球1.npy"), "--solid", "-o", "{o}"]]
     for q in sorted((d / "breath").glob("*_ref.npy"))[:2]:
-        out[f"solid_{q.name[:-8]}"] = [["compare", str(q), str(q).replace("_ref.", "_test."), "--solid", "--field", "ct", "--spacing", "1", "-o", "{o}"]]
+        out[f"solid_{q.name[:-8]}"] = [["compare", str(q), str(q).replace("_ref.", "_test."), "--solid", "--field", "values", "--spacing", "1", "-o", "{o}"]]
     return out
 
 
@@ -133,7 +156,7 @@ def _one(job):
 def run(root: Path, home: Path, out: Path, jobs: int, only: str) -> None:
     if out.exists():
         raise SystemExit(f"{out} は、もうあります。別の名前にしてください")
-    todo = {n: q for n, q in cases(root.resolve()).items() if only in n}
+    todo = {n: q for n, q in cases(root.resolve()).items() if any(w in n for w in only.split(","))}
     t, times = time.perf_counter(), {}
     with ProcessPoolExecutor(jobs, max_tasks_per_child=1) as ex:
         for name, s in ex.map(_one, [(n, q, str(home.resolve()), out.resolve() / n) for n, q in todo.items()]):
@@ -159,11 +182,18 @@ def _walk(a, b, near, at=""):
         yield at, a, b
 
 
+def _stopped(out: Path) -> bool:
+    """頼み方が違う・思いがけない失敗で終わった組か。両方の版で同じように止まると、何も比べていないのに「同じ」に見える"""
+    return any(re.search(r"終わりの番号 (?![01]$)", q) for q in (out / "画面の文.txt").read_text(encoding="utf-8").splitlines())
+
+
 def check(old: Path, new: Path, near: float) -> int:
     import cv2
     import numpy as np
     bad, before, after = 0, *(json.loads((q / "秒.json").read_text(encoding="utf-8")) for q in (old, new))
     names = [n for n in before if n in after]
+    void = [n for n in names if _stopped(new / n) or _stopped(old / n)]
+    names = [n for n in names if n not in void]
     for name in names:
         said, files = [], {str(f.relative_to(q / name)) for q in (old, new) for f in (q / name).rglob("*") if f.is_file()}
         for f in sorted(files):
@@ -195,10 +225,12 @@ def check(old: Path, new: Path, near: float) -> int:
             print(f"✗ {name}")
             for q in said:
                 print(f"    {q}")
+    if void:
+        print(f"✗ 比べる前に止まって、試験になっていない組 {len(void)}：" + "・".join(void))
     print(f"同じ {len(names) - bad}/{len(names)}　秒の合計 {sum(before[n] for n in names):.0f} → {sum(after[n] for n in names):.0f}")
     slow = sorted(names, key=lambda n: after[n] - before[n])
     print("速くなった " + "・".join(f"{n} {before[n]}→{after[n]}" for n in slow[:3]) + "　遅くなった " + "・".join(f"{n} {before[n]}→{after[n]}" for n in slow[::-1][:3]))
-    return int(bad > 0)
+    return int(bad > 0 or bool(void))
 
 
 if __name__ == "__main__":
