@@ -28,10 +28,12 @@ def command(root: Path, *words, want=(0,)) -> str:
 
 def screen(root: Path, out: Path) -> None:
     from playwright.sync_api import sync_playwright
-    home = out / "使う人の 置き場"
+    user = out / "使う人の 置き場"
+    user.mkdir()
     log = out / "画面の窓.txt"
     with open(log, "wb") as f:
-        desk = subprocess.Popen([str(root / "python" / "python.exe"), "-X", "utf8", "-m", "zreso", "--lang", "ja", "app", "--no-open", "--home", str(home)], stdout=f, stderr=subprocess.STDOUT, cwd=root)
+        # ダブルクリックと同じ：.bat をそのまま動かす。結果の置き場だけ、確かめ用の「使う人のフォルダ」にする
+        desk = subprocess.Popen(["cmd", "/c", str(root / f"{NAME}.bat")], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, env={**os.environ, "USERPROFILE": str(user), "PYTHONUNBUFFERED": "1"})
     try:
         for _ in range(120):
             url = next((w for w in log.read_text(encoding="utf-8", errors="replace").replace("：", " ").split() if w.startswith("http")), None)
@@ -45,6 +47,7 @@ def screen(root: Path, out: Path) -> None:
             page = edge.new_page(viewport={"width": 1400, "height": 800})
             wrong = []
             page.on("pageerror", lambda e: wrong.append(str(e)))
+            page.add_init_script("localStorage.setItem('zreso_lang','ja')")
             page.goto(url)
             page.wait_for_selector("#run")
             page.screenshot(path=out / "1_開いた所.png")
@@ -53,15 +56,21 @@ def screen(root: Path, out: Path) -> None:
             page.wait_for_timeout(800)
             page.screenshot(path=out / "2_結果.png")
             said = next(f for f in page.frames if "/answers/" in f.url).inner_text("body")
+            page.evaluate("window.zresoHost.back()")
+            page.get_by_role("button", name="終わる").click()
+            try:
+                desk.wait(20)                                 # 画面の「終わる」で、黒い窓も閉じる
+            except subprocess.TimeoutExpired:
+                wrong.append("「終わる」を押しても終わらない")
             edge.close()
         if wrong or "4 か所" not in said:
             raise SystemExit(f"結果の画面がおかしい：{wrong}\n{said[:800]}")
-        if not list(home.rglob("結果データ.json")):
+        if not list(user.rglob("結果データ.json")):
             raise SystemExit("結果が保存されていない")
-        print("画面：開く → 見本 → 結果（変化 4 か所）")
+        print(f"画面：{NAME}.bat → 見本 → 結果（変化 4 か所）→ 終わる")
     finally:
-        desk.terminate()
-        desk.wait(20)
+        if desk.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(desk.pid)], capture_output=True)
 
 
 def main(pack: Path, out: Path) -> None:
