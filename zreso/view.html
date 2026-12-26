@@ -25,7 +25,7 @@ aside{background:var(--panel);border-left:1px solid var(--line);padding:12px 14p
 .ends{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .quiet{color:var(--soft);font-size:13px}.quiet button,.foot button{color:#c4cdd3}.quiet button:hover,.foot button:hover{color:#fff;text-decoration:underline}
 #sum b{font-size:20px;margin-right:12px}
-#unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some,#heed{border-color:#f3c93b}#heed{border:1px solid #f3c93b;border-radius:7px;padding:3px 10px;font-size:13px}#heed[hidden]{display:none}
+#unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some,#heed{border-color:#f3c93b}#heed{border:1px solid #f3c93b;border-radius:7px;padding:3px 10px;font-size:13px}#heed[hidden],#faintly[hidden]{display:none}#faintly{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}
 #blink{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}#blink[hidden],#hues[hidden]{display:none}#blink[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}#hues{font-size:13px}#hues i{font-style:normal}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
 .seg button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}#show button{padding:6px 1px;font-size:14px;white-space:nowrap}
@@ -77,6 +77,7 @@ dialog th{text-align:right;font-weight:600;color:var(--soft);padding:4px 6px}dia
 <div id="sum"><b id="many"></b><span class="quiet" id="found"></span></div>
 <div class="ends" id="unseen"><span>比べられなかった範囲</span><b id="miss"></b></div>
 <button id="heed" class="ends" hidden><span></span><span>読む</span></button>
+<button id="faintly" class="ends" hidden><span></span><span>見る</span></button>
 <div id="judged" class="note" hidden></div>
 <div class="seg" id="show"><button data-v="mark">検出</button><button data-v="skin">色分け</button><button data-v="diff">差</button><button data-v="lift">浮かせる</button></div>
 <div id="hues" class="quiet" hidden></div>
@@ -510,6 +511,7 @@ stage.addEventListener('wheel', e => {
 /* はじめの文字 */
 caps();
 $('heed').hidden = !D.notes.length; $('heed').children[0].textContent = t('注意 {0} 件', D.notes.length); $('heed').onclick = () => dialog(...heed(), []);
+$('faintly').hidden = !D.lifted || items.some(q => !q.weak); $('faintly').children[0].textContent = t('淡い影かもしれない所 {0} か所', D.lifted); $('faintly').onclick = () => wear('lift');      // 「変化なし」の時だけ：浮かせる表示を見ないまま終わらないように
 $('miss').textContent = missing(); $('unseen').classList.toggle('some', D.seen < .995);
 $('rawbox').hidden = !D.slices[0].old0 || D.alone; $('show').children[1].hidden = !D.slices[0].now_g; $('show').children[3].hidden = !D.slices[0].lift; $('blink').hidden = D.alone;
 for (const [k, name] of [['up', t('明るい影')], ['down', t('暗い影')], ['hue', t('色だけの違い')]]) { const i = make('i', '■'); i.style.color = `rgb(${D.lift[k]})`; $('hues').append(i, ' ' + name + '　'); }

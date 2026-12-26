@@ -78,6 +78,6 @@ def test_a_large_picture_shows_the_shadow_as_well_as_a_small_one():
     see[:, :200] = False
     v = np.float32(100 + d[..., 0])
     for x in ({"see": see, "diff": d}, {"see": see, "diff": d, "small": {"see": see[::2, ::2], "diff": d[::2, ::2]}}):          # そのまま比べた時と、縮めて比べた時
-        up, tint = L.layer(x, v, 0., 255.)
-        assert up.shape == v.shape and tint.shape == (*v.shape, 4) and spot(up - v, 1100, 700, 40) > 3 and tint[700, 1100, 3] > 0 and np.array_equal(up[:, :200], v[:, :200])
+        up, tint, many = L.layer(x, v, 0., 255.)
+        assert up.shape == v.shape and tint.shape == (*v.shape, 4) and spot(up - v, 1100, 700, 40) > 3 and tint[700, 1100, 3] > 0 and 1 <= many < 12 and np.array_equal(up[:, :200], v[:, :200])
     assert L.layer({"see": see}, v, 0., 255.) is None

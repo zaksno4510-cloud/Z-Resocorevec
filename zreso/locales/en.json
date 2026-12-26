@@ -1067,5 +1067,7 @@
 "色だけの違い": "Colour only",
 "右の画像が、前の画像と検査した画像に、0.7 秒ごとに替わります。全体の明るさを先に合わせるので、変わった所だけが、ちらついて見えます。「浮かせる」の時は、元の画像と浮かせた画像が替わります。もう一度押すと止まります。": "The right picture switches between the previous image and the inspected image every 0.7 seconds. Overall brightness is matched first, so only the places that changed appear to flicker. In “Lift”, it switches between the original and the lifted image. Press again to stop.",
 "比べて残った差を、影の大きさにならし、その分だけを検査した画像に足します。淡くて広い影が見やすくなります。写っていない物を描き足す事はありません。見やすくするための表示で、検出ではありません。色の付いた所が、影でない事もあります。色の無い所に、影が無いとも限りません。左は、手を加えていない検査した画像です。": "The difference left after comparing is averaged at the size of a shadow, and only that amount is added to the inspected image. Faint, broad shadows become easier to see. Nothing that was not recorded is drawn in. This is a viewing aid, not a detection: a coloured place may not be a shadow, and an uncoloured place is not proof that there is none. The left side is the inspected image, untouched.",
-"明るさを合わせた物": "brightness matched"
+"明るさを合わせた物": "brightness matched",
+"見る": "View",
+"淡い影かもしれない所 {0} か所": "Possible faint shadows: {0}"
 }

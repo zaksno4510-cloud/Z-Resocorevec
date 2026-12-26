@@ -98,16 +98,17 @@ def _shrunk(d: np.ndarray, see: np.ndarray, own: np.ndarray | None) -> tuple:
     return part(d), share > .5, None if own is None else np.stack([part(g) for g in own])
 
 
-def layer(x: dict, values: np.ndarray, lo: float, hi: float, inverted: bool = False) -> tuple[np.ndarray, np.ndarray] | None:
-    """見る画面のための、(影を持ち上げた値, 影の色)。x：比べた答えの "_"。小さい絵で見つけて、元の大きさに広げる"""
+def layer(x: dict, values: np.ndarray, lo: float, hi: float, inverted: bool = False) -> tuple[np.ndarray, np.ndarray, int] | None:
+    """見る画面のための、(影を持ち上げた値, 影の色, 色の付いた所の数)。x：比べた答えの "_"。小さい絵で見つけて、元の大きさに広げる"""
     small, see = x.get("small", x), x["see"]
     if "diff" not in small or small["diff"].ndim != 3 or values.size != see.size * small["diff"].shape[2]:
         return None
     best, times = every(*_shrunk(small["diff"], small["see"], small.get("own")))
+    many = count(times)
     if times.shape != see.shape:
         wide = lambda v: cv2.resize(v, see.shape[::-1], interpolation=cv2.INTER_LINEAR)                         # noqa: E731
         best, times = wide(best).reshape(*see.shape, -1) * see[..., None], wide(times) * see
-    return raised(values, best, times, hi - lo), tint(best, times, inverted)
+    return raised(values, best, times, hi - lo), tint(best, times, inverted), many
 
 
 def count(times: np.ndarray, least: int = 12) -> int:
