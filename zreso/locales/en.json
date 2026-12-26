@@ -1084,5 +1084,6 @@
 "断面の確認": "Slices viewed",
 "画像全体の拡大確認": "Whole image viewed enlarged",
 "{0} / {1} か所": "{0} / {1}",
-"まだ開いていない断面があります。": "some slices have not been opened yet."
+"まだ開いていない断面があります。": "some slices have not been opened yet.",
+"形が合ったのは、形のある所の {0:.0%} だけ。別の物の画像か、位置が違うかもしれないので、同じ物の画像か確かめてください": "Only {0:.0%} of the areas with visible structure match. This may be a different object, or the position may be wrong. Please check that both images show the same object"
 }

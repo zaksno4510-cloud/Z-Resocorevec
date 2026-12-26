@@ -37,6 +37,7 @@ LOST_LOOSE = 5.          # px：別の物どうしの時の、その上限。形
 STRIP = .08              # 別の物どうしで、模様の変わり方が弱い向きの強さが、強い向きのこれより小さければ「帯」。実測：溶接の帯 .01〜.03、胸 .2〜.25、鋳物 .7 以上
 LEAST = .004             # 値の幅の 0.4 %：雑音の無い絵でも、描き直し・縮小・圧縮で、これくらいは合わない
 SEEN = .9                # 重なりがこれより減る答えを選ぶ前に、動かさなくても一か所を除いて合うかを確かめる
+HIDDEN = .02             # 動かすと画面の外に出る形が、全体のこれより少なければ、動かしても何も隠れない
 PARTS = 8                # 誤差を出す時に、絵を 8×8 の区画に分ける
 SLACK = .1               # px
 LIVELY = 10.             # W の変化（2 乗）が、雑音（2 乗）のこの倍より小さい所では、場所ごとの倍を信じない
@@ -47,6 +48,7 @@ NEAR = 20.               # 度：ふつうに探す回りの幅
 MARKS = 1500             # 目印の数
 AGREED = 12              # 同じ動きだと言う目印が、これより少なければ使わない
 TORN = .05               # 動かさない方がよく合う分が、絵の値の動き全体のこれより多ければ、はっきりしている
+FITS = .55               # 形のある場所のうち、同じ形だった割合。これより低ければ、別の物かもしれない（実測：正しい組は .65 以上、別の人物どうしは 24 組のうち 18 組がこれより下）
 LIKE = .35               # 重ねても形の似かたがこれより低ければ、合ったとは言わない
 
 
@@ -470,13 +472,13 @@ class _Search:
         return (abs(turn) < NEAR and .8 < size < 1.25) or (self.far and .4 < size < 2.5)
 
     def _marked(self):
-        """目印の動きから出した始め方（四つの数。もとの大きさの絵で）。無ければ None"""
+        """目印の動きから出した始め方（四つの数。もとの大きさの絵で）。無ければ None。多くの目印が同じ動きだと言っているので、探す範囲（_within）では落とさない"""
         M = _marks(self.a, self.b)
         if M is None:
             return None
         q = np.float64([M[0, 0], M[1, 0]])
         c, d = (np.float64([(v.shape[1] - 1) / 2, (v.shape[0] - 1) / 2]) for v in (self.b, self.a))
-        return np.concatenate([q, M[:, :2] @ c + M[:, 2] - d]) if self._within(np.degrees(np.arctan2(q[1], q[0])), float(np.hypot(*q)) / self.still[0]) else None
+        return np.concatenate([q, M[:, :2] @ c + M[:, 2] - d])
 
     def _best(self, tries, *how):
         """始め方を一つずつ詰めて、一番よく似た答え"""
@@ -553,8 +555,21 @@ class _Search:
         動かさなくても合わない所が一か所だけなら、動かさない。変わった所を、黙って画面の外へ追い出さないため"""
         if not self.same or self.strip or _seen(self.done[pick][0], *self.now[1:]) >= SEEN:
             return None
+        if self._hides(self.done[pick][0]) < HIDDEN:
+            return None
         stay = _refine(*self.now, self.still, 1, SHIFT)
         return stay[2] if stay[1] is not None and _one_place(*self.now, (self.still,), None, max(self.sd, FINE)) else None
+
+    def _hides(self, p) -> float:
+        """その重ね方で、相手の画面の外に出て比べられなくなる形の割合（二枚のうち多い方）。まわりが一色の絵では、大きく縮めても、何も隠れない"""
+        ra, tb, oa, ob = self.now
+        M, out = _matrix(p, tb.shape, ra.shape), []
+        for v, own, other, flag in ((tb, ob, oa, cv2.WARP_INVERSE_MAP), (ra, oa > .99, np.float32(ob), 0)):
+            gx, gy = cv2.Sobel(v, cv2.CV_32F, 1, 0, scale=1 / 8), cv2.Sobel(v, cv2.CV_32F, 0, 1, scale=1 / 8)
+            clue = np.maximum(gx * gx + gy * gy - max(self.sd, LEAST) ** 2, 0) * own
+            seen = cv2.warpAffine(other, M, v.shape[::-1], flags=cv2.INTER_LINEAR | flag, borderValue=0.) > .5
+            out.append(float(clue[~seen].sum() / max(clue.sum(), 1e-12)))
+        return max(out)
 
     def finish(self, pick, vague) -> tuple:
         """最後の詰め：照明のむらを引き、振り切れた所とその縁を見ない。→ (四つの数, 共分散, 似かた, 見ない事にした所)"""
@@ -615,6 +630,24 @@ def lay(v: np.ndarray, miss: np.ndarray, laid: Laid, size: tuple, how: int = cv2
     out = cv2.warpAffine(fill, laid.M, (w, h), flags=how | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
     gone = cv2.warpAffine(cv2.dilate(hole, np.ones((3, 3), np.uint8)), laid.M, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=1.) > .01
     return out, gone
+
+
+def fits(ref: np.ndarray, test: np.ndarray, miss_ref: np.ndarray, miss_test: np.ndarray, laid: Laid) -> float | None:
+    """重ねた後、形のある場所のうち何割で、同じ形が見えるか（0〜1）。形のある場所が足りなければ None。
+
+    全体の似かた（agree）では、別の人物どうしの .94 と、同じ金属表面の .78 が逆になる。場所ごとに見て、どこにでもある雑音の分は引いてから数える"""
+    a, b = (cv2.GaussianBlur(one_tone(v, m), (0, 0), 1.) for v, m in ((ref, miss_ref), (test, miss_test)))
+    a, gone = lay(a, miss_ref, laid, b.shape, cv2.INTER_CUBIC)
+    see = np.float32(~(gone | miss_test))
+    mean = lambda v: cv2.GaussianBlur(np.nan_to_num(v) * see, (0, 0), max(3., max(b.shape) / 60))                                  # noqa: E731
+    n = np.maximum(mean(np.ones_like(see)), 1e-3)
+    u, v = mean(a) / n, mean(b) / n
+    uu, vv, uv = np.maximum(mean(a * a) / n - u * u, 0), np.maximum(mean(b * b) / n - v * v, 0), mean(a * b) / n - u * v
+    most = np.maximum(uu, vv)                                 # 形の強い方の値の動きと、そのうち、もう片方で説明できない分
+    left = most - np.maximum(uv, 0) ** 2 / np.maximum(np.minimum(uu, vv), 1e-12)
+    floor = max(float(np.percentile(left[n > .5], 25)), .01 ** 2) if (n > .5).any() else np.inf
+    form = (n > .5) & (most > 6 * floor)
+    return float((np.maximum(left - floor, 0) < .5 * (most - floor))[form].mean()) if form.sum() >= 50 else None
 
 
 def back(laid: Laid) -> Laid:

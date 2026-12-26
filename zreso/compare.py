@@ -452,6 +452,11 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None, sift=None) -> 
         if not _formless(a, b, ma, use):
             return cannot("同じ形が見つからず、位置を合わせられません", place_matters=True)
         base["notes"].append("位置を確かめる手がかりが無い画像。ずれていないものとして比べた")
+    if not rules.loose and laid.how in ("重ねた", "そのまま", "大きさだけ合わせた"):
+        same = AL.fits(a, b, ma, mb | leave, laid)
+        base["place"]["fits"] = same and round(same, 3)
+        if same is not None and same < AL.FITS:
+            base["notes"].insert(0, phrase("形が合ったのは、形のある所の {0:.0%} だけ。別の物の画像か、位置が違うかもしれないので、同じ物の画像か確かめてください", same))
     d = _differ(a, A, b, ma, mb, put.gone, see, use, ends, coarse, ref, test, rules, laid, base)
     b0, R, sig, C, (h, w) = d.b0, d.R, d.sig, d.R.shape[-1], use.shape
     # ── 探す

@@ -3,8 +3,8 @@ import cv2
 import numpy as np
 
 
-def figure(seed=0, size=(900, 420), M=None, lean=0.):
-    """平らな色と線の、立った人の形。M は（元の場所 → 絵の場所）の 2×3。8 倍で描いて縮める。線の太さも M の大きさに合わせる"""
+def figure(seed=0, size=(900, 420), M=None, lean=0., strokes=0):
+    """平らな色と線の、立った人の形。strokes は、足す描き線（髪の束・服のしわ・ひだ）の数。M は（元の場所 → 絵の場所）の 2×3。8 倍で描いて縮める。線の太さも M の大きさに合わせる"""
     r = np.random.default_rng(seed)
     h, w = size
     k = 8
@@ -37,6 +37,13 @@ def figure(seed=0, size=(900, 420), M=None, lean=0.):
     shape([(cx - .65 * u, 1.1 * u), (cx - .6 * u, .45 * u), (cx, .2 * u), (cx + .6 * u, .45 * u), (cx + .65 * u, 1.1 * u), (cx + .3 * u, .7 * u), (cx, .85 * u), (cx - .3 * u, .7 * u)], hair)
     for s in (-1, 1):
         oval(cx + s * .24 * u, 1.1 * u, .08 * u, .12 * u, (60, 40, 40))
+    for n in range(strokes):                                                 # 弓なりの線。頭・胴・足に散らす
+        y0, wide_ = ((.35, .5), (2.3, .8), (5., .7))[n % 3]
+        p = np.float64([cx + r.uniform(-1, 1) * wide_ * wide, (y0 + r.uniform(0, (.6, 2., 3.)[n % 3])) * u])
+        way, turn, long = r.uniform(.3, 2.8), r.uniform(-1.2, 1.2), r.uniform(.25, .9) * u
+        s = np.linspace(0, 1, 14)
+        line = p + np.stack([np.cos(way + turn * s), np.sin(way + turn * s)], 1) * (s * long)[:, None]
+        cv2.polylines(img, [put(line)], False, (30, 25, 35), max(1, round(thick * r.uniform(.4, 1.))), cv2.LINE_AA, fine)
     return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
 
 

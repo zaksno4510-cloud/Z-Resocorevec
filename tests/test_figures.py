@@ -5,7 +5,8 @@ import pytest
 
 from figures import corner_error, figure, motion
 from zreso import things as T
-from zreso.align import align
+from zreso.align import FITS, align, fits
+from zreso.compare import compare
 from zreso.ledger import follow, things_in
 from zreso.read import Picture
 
@@ -80,3 +81,28 @@ def test_new_dot_is_still_new_and_filled_legs_are_joined():
     book = follow([put(a), put(b)], ["前", "今"])
     assert sorted(e["state"] for e in book["things"]) == ["ある", "ある", "ある", "くっついた"]
     assert [ev["say"] for e in book["things"] for ev in e["events"]].count(["新しく現れた"]) == 1
+
+
+@pytest.mark.parametrize("seed,turn,scale,far", ((0, 0, .7, False), (1, 0, .6, True), (2, 0, .5, False), (3, 30, .7, False), (0, 0, .5, True)))
+def test_much_smaller_figure(seed, turn, scale, far):
+    """前の版は、目印が合っているのに範囲の外だと捨て、50〜400 px 外して「重ねた」か「動かさない」と言った"""
+    size = (700, 330)
+    M, n = motion(size, turn, scale), np.zeros(size, bool)
+    a, b = (figure(seed, size, m, strokes=40).astype(np.float32) for m in (None, M))
+    laid = align(a, b, n, n, far)
+    assert laid.how == "重ねた" and corner_error(laid, M, size) < 1 and fits(a, b, n, n, laid) > .95
+
+
+def test_another_figure_is_doubted(monkeypatch):
+    """別の人物どうしは、全体の似かたが高くても、形の合う所が少ない。その時は、同じ物の画像かを確かめるように言う"""
+    size, n = (700, 330), np.zeros((700, 330), bool)
+    a, b = (figure(s, size, strokes=40).astype(np.float32) for s in (1002, 1502))
+    laid = align(a, b, n, n)
+    assert laid.agree > .6 and fits(a, b, n, n, laid) < FITS
+    r = np.random.default_rng(3)
+    v = cv2.GaussianBlur(r.normal(0, 1, (160, 200)), (0, 0), 6).astype(np.float32) * 600 + 100
+    x, y = (Picture(v + r.normal(0, 2, v.shape).astype(np.float32)) for _ in range(2))
+    calm = compare(x, y)
+    assert calm["place"]["fits"] > .95 and not any("同じ物の画像か" in q for q in calm["notes"])
+    monkeypatch.setattr("zreso.align.FITS", 1.1)
+    assert "同じ物の画像か" in compare(x, y)["notes"][0]

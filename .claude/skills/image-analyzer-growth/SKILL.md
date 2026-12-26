@@ -125,6 +125,8 @@ python scripts/visa.py run 素材/visa <zreso のあるフォルダ> 調整 --re
 
 淡い影を浮かせる表示は、`python scripts/lifts.py make 素材 --seed 1` → `run 素材`。色が付いた影と、影でない所の色の数を、いっしょに見る（片方だけなら、いくらでも良くできる）。
 
+まわりが白くて細長い物の位置合わせは、`python scripts/figs.py same --seed 1`（縮めた・回した同じ人物）と `other`（別の人物どうし。「重ねた」と言い切らないか）。境の値を変える時は `usual 素材` で、ふつうの正しい組を巻き添えにしないかも見る。
+
 DeepPCB は白黒 2 色で、傷の多くは人が描き足した物。取り方と、言って良い事の範囲は `scripts/boards.py` の頭に書いてある。`last` の組は、最後に一度だけ見る。見た後で直したら、`more` で、まだ見ていない組を足して確かめ直す：
 
 ```bash
