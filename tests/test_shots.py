@@ -5,6 +5,7 @@ import pytest
 
 from zreso.compare import CompareError, compare
 from zreso.read import Picture
+from zreso.say import to
 from zreso.shots import pile
 
 
@@ -39,3 +40,32 @@ def test_different_sizes_are_refused():
     a = shot(1)
     with pytest.raises(CompareError):
         pile([a, Picture(a.stored[:100])])
+
+
+def passing(p, at=(250, 180), value=20):
+    v = p.stored.copy()
+    cv2.circle(v, at, 9, value, -1, cv2.LINE_AA)
+    return Picture(v, name=p.name)
+
+
+@pytest.fixture(scope="module")
+def plain():
+    return pile([shot(k, move=(k * .4, -k * .3)) for k in range(4)])
+
+
+@pytest.mark.parametrize("where", [0, 2])
+def test_a_thing_in_one_shot_only_is_left_out_but_told(where, plain):
+    shots = [shot(k, move=(k * .4, -k * .3)) for k in range(4)]
+    got = pile([passing(p) if k == where else p for k, p in enumerate(shots)])
+    here = np.hypot(*(np.mgrid[:240, :320] - np.array([180, 250])[:, None, None])) < 14
+    assert np.abs(got.stored - plain.stored)[here].max() < 12 and not plain.notes                          # 入れたままなら 25 ほど暗く残る
+    assert len(got.notes) == 1 and any(f"({x}, " in to("ja", got.notes[0]) for x in (249, 250, 251))
+
+
+def test_two_shots_that_disagree_are_averaged_and_told():
+    for got in (pile([shot(1), passing(shot(2))]), pile([shot(1), passing(shot(2)), passing(shot(3)), shot(4)])):
+        assert len(got.notes) == 1 and got.stored[180, 250] < shot(1).stored[180, 250] - 15
+
+
+def test_a_flaw_in_every_shot_is_never_left_out():
+    assert not pile([passing(shot(k, move=(k * .4, 0)), (250 + round(k * .4), 180)) for k in range(4)]).notes

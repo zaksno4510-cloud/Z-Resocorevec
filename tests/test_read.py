@@ -123,3 +123,12 @@ def test_volume_is_sorted_by_place(tmp_path):
     dicom(tmp_path / "d", np.ones((16, 16), np.uint16), spacing=(.5, .5), position=15.)
     with pytest.raises(ReadError, match="抜けた"):
         volume.read(tmp_path)
+
+
+def test_a_png_that_was_once_a_jpeg_is_told(tmp_path):
+    import cv2
+    r = np.random.default_rng(0)
+    v = np.uint8(np.clip(cv2.GaussianBlur(r.normal(0, 60, (200, 260)).astype(np.float32), (0, 0), 3) * 4 + 128, 0, 255))
+    cv2.imwrite(str(tmp_path / "a.png"), v)
+    cv2.imwrite(str(tmp_path / "b.png"), cv2.imdecode(cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 80])[1], 0)[3:, 5:])
+    assert not read(tmp_path / "a.png").notes and len(read(tmp_path / "b.png").notes) == 1

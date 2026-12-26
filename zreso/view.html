@@ -25,7 +25,7 @@ aside{background:var(--panel);border-left:1px solid var(--line);padding:12px 14p
 .ends{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .quiet{color:var(--soft);font-size:13px}.quiet button,.foot button{color:#c4cdd3}.quiet button:hover,.foot button:hover{color:#fff;text-decoration:underline}
 #sum b{font-size:20px;margin-right:12px}
-#unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some{border-color:#f3c93b}
+#unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some,#heed{border-color:#f3c93b}#heed{border:1px solid #f3c93b;border-radius:7px;padding:3px 10px;font-size:13px}#heed[hidden]{display:none}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
 .seg button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}
 .seg button[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}
@@ -75,6 +75,7 @@ dialog th{text-align:right;font-weight:600;color:var(--soft);padding:4px 6px}dia
 <div class="ends quiet"><button id="back" hidden>← 設定に戻る</button><span id="tongue"></span><button id="wide" aria-pressed="false">⇤ 広げる</button><button id="ask">？ ヘルプ</button></div>
 <div id="sum"><b id="many"></b><span class="quiet" id="found"></span></div>
 <div class="ends" id="unseen"><span>比べられなかった範囲</span><b id="miss"></b></div>
+<button id="heed" class="ends" hidden><span></span><span>読む</span></button>
 <div id="judged" class="note" hidden></div>
 <div class="seg" id="show"><button data-v="mark">検出</button><button data-v="skin">色分け</button><button data-v="diff">差</button></div>
 <div id="deep" hidden><div class="ends quiet"><span>断面</span><span id="slno"></span></div><input type="range" id="slice" min="0" value="0" aria-label="断面"><div class="seg" id="looks"></div></div>
@@ -390,6 +391,7 @@ async function to(k) {
 }
 function wear(v) { show = v; for (const b of $('show').children) b.setAttribute('aria-pressed', b.dataset.v === v); paint(); }
 function dialog(...kids) { const E = $('box'), foot = make('div', '', 'go'), b = make('button', t('閉じる')); b.onclick = () => E.close(); foot.append(...kids.pop(), b); E.replaceChildren(...kids, foot); if (!E.open) E.showModal(); }
+const heed = () => D.notes.length ? [make('h2', t('注意 {0} 件', D.notes.length)), ...D.notes.map(n => make('p', n))] : [];
 function total() {                                       // まとめ：人の答えを数えるだけ。合否は決めない
   const left = wait().length, again = items.filter(q => stateOf(q) === 'again'), ways = make('table'), put = (tag, v) => { const tr = make('tr'); tr.append(...v.map(q => make(tag, String(q)))); return tr; }, cols = [...Object.keys(STATES), ''], some = (k, s) => items.filter(q => (!k || q.sort === k) && stateOf(q) === s).length;
   ways.id = 'board'; ways.append(put('th', [t('種類'), ...Object.values(STATES), t('未確認')]));
@@ -405,7 +407,7 @@ function total() {                                       // まとめ：人の�
   if (D.more) row(dl, t('途中で止めた'), t('違う所が多過ぎるので、強い順に取り出して途中で止めました。残りは灰色で見せています。'));
   for (const l of D.limit || []) row(dl, t('直径 {0} px', l.diameter_px), t('差 {0} より弱いと、見つからない事がある', l.least_difference));
   const csv = make('button', t('確認の記録を書き出す')); csv.onclick = record;
-  dialog(...body, make('h2', t('確認の対象に入っていない事')), dl, make('p', t('合格・不合格は決めていません。'), 'note'), [csv]);
+  dialog(...body, make('h2', t('確認の対象に入っていない事')), dl, ...heed(), make('p', t('合格・不合格は決めていません。'), 'note'), [csv]);
 }
 function record() {                                      // 検出の全部を書く。確認していない所は「未確認」のまま残る
   const cell = v => `"${String(v).replace(/"/g, '""')}"`, rows = [[t('番号'), t('検出の番号'), t('種類'), t('変わり方'), t('横 px'), t('縦 px'), t('断面'), t('検出の基準の何倍'), t('見る人の答え')], ...items.flatMap(q => q.rows.map(r => [q.no, r.no, D.sorts[r.sort][0], r.kind, r.at[0], r.at[1], r.deep ? Math.round(r.at[2]) + 1 : '', r.ratio, STATES[done.get(r.no)] || t('未確認')]))];
@@ -487,6 +489,7 @@ stage.addEventListener('wheel', e => {
 }, {passive: false});
 /* はじめの文字 */
 $('cap0').children[0].textContent = D.words[0]; $('cap0').children[1].textContent = D.alone ? '' : D.names[0]; $('cap1').children[0].textContent = t('検出結果'); $('cap1').children[1].textContent = D.names[1];
+$('heed').hidden = !D.notes.length; $('heed').children[0].textContent = t('注意 {0} 件', D.notes.length); $('heed').onclick = () => dialog(...heed(), []);
 $('miss').textContent = missing(); $('unseen').classList.toggle('some', D.seen < .995);
 $('rawbox').hidden = !D.slices[0].old0 || D.alone; $('show').children[1].hidden = !D.slices[0].now_g;
 {

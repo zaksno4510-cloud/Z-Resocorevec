@@ -19,6 +19,7 @@ import numpy as np
 from . import dicom
 from .say import phrase, phrases
 
+SQUARES = .12         # これより大きければ、ます目の跡がある（JPEG でない画像の最大 .05、画質 80 の JPEG は .5 以上）
 FLAT = (".png", ".tif", ".tiff", ".bmp", ".jpg", ".jpeg", ".webp", ".npy", ".dcm")
 ENOUGH = 20              # 画素：いちばん上（下）の値が、これだけ並べば、振り切れとみなす
 
@@ -202,6 +203,20 @@ def _dicom(raw: bytes, page: int | None) -> Picture:
     return Picture(a, got["slope"], got["intercept"], got["unit"], got["spacing"], limits, miss, "色" if a.ndim == 3 else "灰", got["inverted"], notes=got["notes"])
 
 
+def _squares(a: np.ndarray) -> float:
+    """JPEG のます目の跡の強さ：8 px ごとの境だけにある、となりとの段差の飛び出し（縦と横の、小さい方）。元：Zrebytescale（同じ作者、Apache-2.0）の diagnose.py、2026-12-26 版。
+    2 番目に強い列を引くので、4 px ごとの跡は数えない。まっすぐな線に引っ張られないよう、強い方の 3 割は除く"""
+    if min(a.shape[:2]) < 64:
+        return 0.
+    g, out = np.float32(a) if a.ndim == 2 else np.float32(a) @ np.float32((.299, .587, .114)), []
+    for v in (g, g.T):
+        d = np.abs(np.diff(v, axis=1))
+        jump = np.minimum(np.maximum(d[:, 1:-1] - (d[:, :-2] + d[:, 2:]) / 2, 0), 6.).mean(0)
+        by = np.sort([np.sort(jump[k::8])[:max(1, int(len(jump[k::8]) * .7))].mean() for k in range(8)])
+        out.append(float((by[-1] - by[-2]) / np.sqrt(np.median(by) + .05)))
+    return min(out)
+
+
 def _facing(data: bytes) -> int:
     """JPEG に書いてある、写真の向き（1〜8。1 はそのまま）。スマートフォンは、横向きのまま保存して「見せる時は回す」と印を付ける。目次（Exif）だけをたどる"""
     at = 2
@@ -317,5 +332,7 @@ def _flat(path: Path, raw: np.ndarray, data: bytes, page: int | None) -> Picture
             colours = "色"
     if end in (".jpg", ".jpeg", ".webp"):
         notes.append("圧縮で値が変わっている形式。弱い差は、圧縮の跡かもしれない")
+    elif a.dtype == np.uint8 and colours != "色と透け" and _squares(a) > SQUARES:
+        notes.append("8 画素ごとのます目の跡がある（一度 JPEG で保存された画像らしい）。弱い差は、圧縮の跡かもしれない")
     limits = None if a.dtype.kind == "f" else (int(np.iinfo(a.dtype).min), int(np.iinfo(a.dtype).max))
     return Picture(np.ascontiguousarray(a), limits=limits, missing=holes(a), colours=colours, notes=notes)

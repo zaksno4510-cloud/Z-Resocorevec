@@ -1052,5 +1052,10 @@
 "並んだ仲間どうしのばらつき": "variation between the repeated objects",
 "面にもとからある模様": "the natural pattern of the surface",
 "台や布の上の物": "Objects on a table or cloth",
-"物の上だけを見る": "Look only at the object (ignore the background)"
+"物の上だけを見る": "Look only at the object (ignore the background)",
+"続けて撮った画像の {0} 枚目だけ、ほかの写真と違う所が {1} か所ある（位置 {2}）。写り込みとみて、そこは平均に入れていない。その時だけ出た変化かもしれない時は、{0} 枚目だけでも検査する": "Shot {0} alone differs from the others in {1} place(s) (at {2}). Treated as something passing through and left out of the average there. If it could be a real change that appeared only then, inspect shot {0} on its own too",
+"続けて撮った画像どうしが食い違う所が {0} か所ある（位置 {1}）。どれがいつもの姿か決められないので、平均のまま": "The repeated shots disagree in {0} place(s) (at {1}). It is not possible to tell which one is normal, so the plain average is kept",
+"8 画素ごとのます目の跡がある（一度 JPEG で保存された画像らしい）。弱い差は、圧縮の跡かもしれない": "There are traces of an 8-pixel grid (the image seems to have been saved as JPEG at some point). Weak differences may be compression artefacts",
+"注意 {0} 件": "Notes: {0}",
+"読む": "Read"
 }
