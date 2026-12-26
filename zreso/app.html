@@ -287,8 +287,8 @@ function show(q) {
   const page = q.files.find(n => n.endsWith('.html')), pics = q.files.filter(n => n.endsWith('.png'));
   if (page) {                                            // 結果の画面を、同じ場所に重ねる。画像の位置と大きさは変わらない
     let send = Promise.resolve();
-    window.zresoHost = {judged: q.judged, back: home, open: () => api('open', {at: q.at}).catch(e => alert(e.message)), load: async () => (await (await api('marks/' + q.at)).json()).marks,
-      save: (marks, left) => { send = send.then(() => api('marks/' + q.at, {marks, left})).catch(e => alert(e.message)); }, ready: () => { f.style.visibility = 'visible'; f.contentWindow.focus(); }};
+    window.zresoHost = {judged: q.judged, back: home, open: () => api('open', {at: q.at}).catch(e => alert(e.message)), load: async () => (await api('marks/' + q.at)).json(),
+      save: (marks, left, looked) => { send = send.then(() => api('marks/' + q.at, {marks, left, looked})).catch(e => alert(e.message)); }, ready: () => { f.style.visibility = 'visible'; f.contentWindow.focus(); }};
     const f = el('iframe', {id: 'seen', src: at(q, page) + '#' + LANG, title: t('結果')}); f.style.visibility = 'hidden'; document.body.append(f);
     return;
   }

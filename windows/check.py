@@ -55,7 +55,14 @@ def screen(root: Path, out: Path) -> None:
             page.wait_for_function("screen==='out' && document.querySelector('#seen')?.style.visibility==='visible'", timeout=300_000)
             page.wait_for_timeout(800)
             page.screenshot(path=out / "2_結果.png")
-            said = next(f for f in page.frames if "/answers/" in f.url).inner_text("body")
+            seen = next(f for f in page.frames if "/answers/" in f.url)
+            said = seen.inner_text("body")
+            seen.evaluate("choose(null)")
+            whole = seen.evaluate("() => { for (const r of D.rows) done.set(r.no, 'seen'); paint(); tour(); return unseen(); }")          # 検出を全部見た後は、まだ大きく見ていない所へ案内する
+            page.wait_for_timeout(1600)
+            if not 0 < seen.evaluate("unseen()") < whole or "まだ大きく見ていない所へ" not in seen.inner_text("#next"):
+                wrong.append("まだ大きく見ていない所への案内が動かない")
+            page.screenshot(path=out / "3_まだ見ていない所.png")
             page.evaluate("window.zresoHost.back()")
             page.get_by_role("button", name="終わる").click()
             try:

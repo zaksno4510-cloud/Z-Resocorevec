@@ -903,7 +903,6 @@
 "全体": "Fit",
 "全部": "All",
 "全部の画像に入れてください（{0} / {1}）": "Enter it for every image ({0} / {1})",
-"全部確認しました（{0} か所）": "All checked ({0} places)",
 "写っていない・重ならない・白飛びや黒つぶれの所です。画像には斜線が付きます。「変化なし」ではありません。": "Areas not in view, not overlapping, or blown out / crushed. They are hatched in the image. This does not mean “no change”.",
 "写っている物": "What is in the image",
 "出す強さ": "Strength shown",
@@ -1069,5 +1068,14 @@
 "比べて残った差を、影の大きさにならし、その分だけを検査した画像に足します。淡くて広い影が見やすくなります。写っていない物を描き足す事はありません。見やすくするための表示で、検出ではありません。色の付いた所が、影でない事もあります。色の無い所に、影が無いとも限りません。左は、手を加えていない検査した画像です。": "The difference left after comparing is averaged at the size of a shadow, and only that amount is added to the inspected image. Faint, broad shadows become easier to see. Nothing that was not recorded is drawn in. This is a viewing aid, not a detection: a coloured place may not be a shadow, and an uncoloured place is not proof that there is none. The left side is the inspected image, untouched.",
 "明るさを合わせた物": "brightness matched",
 "見る": "View",
-"淡い影かもしれない所 {0} か所": "Possible faint shadows: {0}"
+"淡い影かもしれない所 {0} か所": "Possible faint shadows: {0}",
+"{0} / {1} 枚": "{0} / {1} slices",
+"まだ大きく見ていない所へ": "Go to an area not yet viewed enlarged",
+"全部見ました": "Everything has been viewed",
+"残り {0}": "{0} left",
+"まだ見ていない断面": "Slices not yet viewed",
+"まだ大きく見ていない範囲": "Not yet viewed enlarged",
+"まだ大きく見ていない所": "Areas not yet viewed enlarged",
+"全体の 2 倍以上に拡大して、1 秒以上映した所を「大きく見た所」として覚えます。検出の確認が終わると、「次へ」のボタンが、残りの所へ順に案内します。左の画像の点線の中が、まだの所です。「色分け」と「差」で映した分は数えません。立体では、開いた断面を数えます。映した事を数えるだけで、目が届いたかどうかは分かりません。": "An area counts as viewed once it has been on screen for at least 1 second at 2× the full view or more. When the findings are checked, the “next” button leads you through what is left. The dashed line on the left image encloses the areas not yet viewed. Time spent in “Groups” and “Difference” is not counted. For volumes, opened slices are counted. This records only what was displayed; it cannot tell whether you noticed what was there.",
+"検出は全部確認しました（{0} か所）": "All findings checked ({0})"
 }

@@ -190,10 +190,10 @@ class Desk:
         return {**{k: note.get(k) for k in ("what", "said", "judged", "code", "names", "when")}, "no": None, "state": "done", "at": path.name, "folder": str(path), "files": _files(path)}
 
     def marks(self, at, put: dict | None = None) -> dict:
-        """見た人の答え。put：{marks: [[番号, 答え], …], left}"""
+        """見た人の答え。put：{marks: [[番号, 答え], …], left, looked（大きく見た升目。1 が見た所）}"""
         path = self.folder(at) / MARKS
         if put is not None:
-            put = {"marks": [[int(n), str(s)] for n, s in put["marks"] if s in ("ok", "again", "seen")], "left": int(put["left"])}
+            put = {"marks": [[int(n), str(s)] for n, s in put["marks"] if s in ("ok", "again", "seen")], "left": int(put["left"]), **({"looked": put["looked"]} if re.fullmatch("[01]{1,9999}", str(put.get("looked"))) else {})}
             new = path.with_suffix(".new")
             new.write_text(json.dumps(put), encoding="utf-8")
             new.replace(path)                                 # 書いている途中で消えても、前の答えは残る

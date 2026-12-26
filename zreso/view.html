@@ -134,8 +134,43 @@ const calm = D.calm.map((c, i) => ({ratio: 0, ...c, no: t('灰{0}', i + 1), name
 /* 確認の答え：検出の番号ごとに覚える。アプリの中では結果のフォルダに、単独で開いた時はブラウザに */
 const KEEP = 'zreso ' + JSON.stringify([D.names, D.size, D.rows.map(r => r.at)]), STATES = {ok: t('問題なし'), again: t('要再検査'), seen: t('確認済み')};         // 見る人の答え。ソフトは決めない
 let done = new Map;
-async function recall() { try { done = new Map(HOST ? await HOST.load() : JSON.parse(localStorage.getItem(KEEP) || '[]')); } catch { /* 覚えられない時は、開いている間だけ */ } }
-function keep() { try { HOST ? HOST.save([...done], wait().length) : localStorage.setItem(KEEP, JSON.stringify([...done])); } catch { /* 同上 */ } }
+async function recall() { try { const got = HOST ? await HOST.load() : {marks: JSON.parse(localStorage.getItem(KEEP) || '[]'), looked: localStorage.getItem(KEEP + ' looked')}; done = new Map(got.marks); if ((got.looked || '').length === looked.length) looked = [...got.looked].map(v => v === '1' ? LONG : 0); } catch { /* 覚えられない時は、開いている間だけ */ } }
+function keep() { try { HOST ? HOST.save([...done], wait().length, marked()) : (localStorage.setItem(KEEP, JSON.stringify([...done])), localStorage.setItem(KEEP + ' looked', marked())); } catch { /* 同上 */ } }
+/* 大きく見た所。画像を升目に分け、升目ごとに、映っていた秒数を持つ。目が向いていたかどうかは、ソフトには分からない。立体では、升目の代わりに断面 */
+const LONG = N > 1 ? .25 : 1, TICK = .25, CELL = Math.max(W, H) / 32, COLS = N > 1 ? N : Math.ceil(W / CELL), ROWS = N > 1 ? 1 : Math.ceil(H / CELL);
+let looked = Array(COLS * ROWS).fill(0);
+const marked = () => looked.map(v => v >= LONG ? 1 : 0).join(''), unseen = () => looked.filter(v => v < LONG).length, begun = () => N === 1 && unseen() > 0 && unseen() < looked.length;
+const closeup = () => { const z = fitted().z; return Math.min(36, Math.max(2 * z, Math.min(4 * z, 1 / (devicePixelRatio || 1)))); };      // 「大きく」：全体の 2 倍以上。大きな写真は等倍まで（全体の 4 倍を越えては求めない）
+const share = () => N > 1 ? t('{0} / {1} 枚', unseen(), N) : `${unseen() ? Math.max(1, Math.round(100 * unseen() / looked.length)) : 0} %`;
+let owed = 0;
+function watch() {                                       // 検査した画像が映っている時だけ数える（「色分け」と「差」は、違う絵なので数えない）
+  if (!view || !ids || document.hidden || !document.hasFocus() || $('box').open || show === 'skin' || show === 'diff') return;
+  const before = unseen(), add = i => { looked[i] = Math.min(LONG, looked[i] + TICK); };
+  if (N > 1) add(slice);
+  else if (view.z >= closeup() * .999) for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) {
+    const x = (Math.min(W, (i + 1) * CELL) + i * CELL) / 2 * view.z + view.x, y = (Math.min(H, (j + 1) * CELL) + j * CELL) / 2 * view.z + view.y;
+    if (x > 0 && y > 0 && x < view.r.w && y < view.r.h) add(j * COLS + i);
+  }
+  if (unseen() !== before) { onward(); draw(); clearTimeout(owed); owed = setTimeout(() => { owed = 0; keep(); }, 1000); }
+}
+function tour() {                                        // まだ大きく見ていない所へ、左上から順に
+  const at = looked.findIndex(v => v < LONG); if (at < 0) return;
+  pick = sub = spot = null;
+  if (show === 'skin' || show === 'diff') wear('mark');
+  if (N > 1) { const next = looked.findIndex((v, i) => v < LONG && i > slice); return to(next < 0 ? at : next); }
+  const r = room(), z = closeup(), put = (v, size, all) => size >= all ? (size - all) / 2 * z : -Math.min(v, all - size) * z;
+  view = {z, x: put(at % COLS * CELL, r.w / z, W), y: put(Math.floor(at / COLS) * CELL, r.h / z, H), r};
+  paint();
+}
+function dashes() {                                      // 左の画像に、まだ大きく見ていない所の境を点線で。塗ると、中の物が隠れる
+  if (!begun()) return;
+  const p = new Path2D, no = (i, j) => i >= 0 && j >= 0 && i < COLS && j < ROWS && looked[j * COLS + i] < LONG, X = i => view.x + Math.min(W, i * CELL) * view.z, Y = j => view.y + Math.min(H, j * CELL) * view.z;
+  for (let j = 0; j <= ROWS; j++) for (let i = 0; i <= COLS; i++) {
+    if (no(i, j) !== no(i, j - 1)) { p.moveTo(X(i), Y(j)); p.lineTo(X(i + 1), Y(j)); }
+    if (no(i, j) !== no(i - 1, j)) { p.moveTo(X(i), Y(j)); p.lineTo(X(i), Y(j + 1)); }
+  }
+  pen.save(); pen.lineWidth = 3; pen.strokeStyle = 'rgba(18,21,24,.7)'; pen.stroke(p); pen.lineWidth = 1.5; pen.setLineDash([5, 4]); pen.strokeStyle = '#fff'; pen.stroke(p); pen.restore();
+}
 const stateOf = q => { const s = q.rows.map(r => done.get(r.no)); return s.some(v => !v) ? '' : s.includes('again') ? 'again' : s.every(v => v === s[0]) ? s[0] : 'seen'; };
 const wait = weak => items.filter(q => (weak === undefined || q.weak === weak) && !stateOf(q));
 function check(state) {                                  // まとめた所に答えると、中の検出にも同じ答えが付く。中の一つを選んでいる時は、その一つだけ。同じ答えをもう一度押すと、未確認に戻る
@@ -195,7 +230,7 @@ function draw() {
   if (!view || view.fit) view = fitted();
   else if (view.r.w !== r.w || view.r.h !== r.h) { view.x += (r.w - view.r.w) / 2; view.y += (r.h - view.r.h) / 2; view.r = r; }      // 窓の大きさを変えても、見ている所と拡大はそのまま
   pen.setTransform(k, 0, 0, k, 0, 0); pen.clearRect(0, 0, w, h);
-  for (const i of [0, 1]) { pen.save(); pen.translate(PAD + i * (r.w + GAP), TOP); pen.beginPath(); pen.rect(0, 0, r.w, r.h); pen.clip(); !i ? before() : flip || turn === 1 ? before() : turn && show !== 'lift' ? before(false) : result(); pen.restore(); }
+  for (const i of [0, 1]) { pen.save(); pen.translate(PAD + i * (r.w + GAP), TOP); pen.beginPath(); pen.rect(0, 0, r.w, r.h); pen.clip(); !i ? (before(), dashes()) : flip || turn === 1 ? before() : turn && show !== 'lift' ? before(false) : result(); pen.restore(); }
   caps();
 }
 const place = () => [view.x, view.y, W * view.z, H * view.z], left = () => D.alone || show === 'lift' ? 'now' : 'old';
@@ -279,10 +314,14 @@ function list() {
   $('many').textContent = sure.length ? t('変化 {0} か所', sure.length) : D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした');
   $('found').textContent = [D.rows.filter(r => r.sure).length > sure.length ? t('検出 {0} 件', D.rows.filter(r => r.sure).length) : '', shown.length < sure.length + ($('weak').checked ? weak.length : 0) ? t('表示中 {0}', shown.length) : ''].filter(Boolean).join('　');
   $('weakbox').hidden = !weak.length && !D.faint_all; $('weakmany').textContent = weak.length + (!weak.length && D.faint_all ? '　' + t('薄い差あり') : '') + (wait(true).length ? '　' + t('未確認 {0}', wait(true).length) : '');
-  const first = wait(false), rest = wait(true), [a, b] = $('next').children;
-  $('next').disabled = !first.length && !rest.length; $('next').hidden = $('states').hidden = !items.length;
-  a.textContent = first.length || !rest.length ? t('次の未確認へ') : t('弱い候補を確認する'); b.textContent = first.length || !rest.length ? t('残り {0} / {1}', first.length, sure.length || weak.length) : t('残り {0} / {1}', rest.length, weak.length);
+  onward();
   detail();
+}
+function onward() {                                      // 「次へ」のボタン：未確認 → 弱い候補 → まだ大きく見ていない所
+  const sure = items.filter(q => !q.weak), weak = items.filter(q => q.weak), first = wait(false), rest = wait(true), [a, b] = $('next').children;
+  $('states').hidden = !items.length;
+  if (!first.length && !rest.length) { $('next').disabled = !unseen(); a.textContent = unseen() ? t('まだ大きく見ていない所へ') : t('全部見ました'); b.textContent = unseen() ? t('残り {0}', share()) : ''; return; }
+  $('next').disabled = false; a.textContent = first.length || !rest.length ? t('次の未確認へ') : t('弱い候補を確認する'); b.textContent = first.length || !rest.length ? t('残り {0} / {1}', first.length, sure.length || weak.length) : t('残り {0} / {1}', rest.length, weak.length);
 }
 function detail() {
   const E = $('detail'), dl = make('dl'), u = D.unit ? ' ' + D.unit : '', r = pick && !pick.calm ? sub || pick.lead : pick;
@@ -347,9 +386,9 @@ function touch(x, y) {                                   // 画像の、印の�
   const a = pic.hard ? pic.hard.data[4 * (Math.min(pic.hard.height - 1, y * pic.hard.height / H | 0) * pic.hard.width + Math.min(pic.hard.width - 1, x * pic.hard.width / W | 0)) + 3] : null;
   spot = {x, y, why: ids[4 * (y * W + x) + 2], dull: a === null ? 0 : 1 + 3 * a / 255};
 }
-function forward() {                                     // まだ確認していない所へ。隠していた所にも行く
+function forward() {                                     // まだ確認していない所へ。隠していた所にも行く。無くなったら、まだ大きく見ていない所へ
   const some = wait(false).length ? wait(false) : wait(true), at = items.indexOf(pick), q = some.find(o => items.indexOf(o) > at) || some[0];
-  if (!q) return;
+  if (!q) return tour();
   if (q.weak) $('weak').checked = true;
   choose(q, true, q.rows.some(r => done.has(r.no)) ? q.rows.find(r => !done.has(r.no)) : null);
 }
@@ -415,21 +454,23 @@ function total() {                                       // まとめ：人の�
   ways.id = 'board'; ways.append(put('th', [t('種類'), ...Object.values(STATES), t('未確認')]));
   for (const k of ORDER) if (items.some(q => q.sort === k)) ways.append(put('td', [`${D.sorts[k][1]} ${D.sorts[k][0]}`, ...cols.map(s => some(k, s))]));
   ways.append(put('td', [t('合計'), ...cols.map(s => some('', s))]));
-  const body = [make('h1', !items.length ? D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした') : left ? t('まだ途中です：未確認 {0} か所', left) : t('全部確認しました（{0} か所）', items.length)), make('p', D.names.join(' → '), 'note')];
+  const body = [make('h1', !items.length ? D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした') : left ? t('まだ途中です：未確認 {0} か所', left) : t('検出は全部確認しました（{0} か所）', items.length)), make('p', D.names.join(' → '), 'note')];
   if (items.length) body.push(ways);
   if (again.length) { const box = make('div', '', 'go'); for (const q of again) { const b = make('button', `${D.sorts[q.sort][1]} ${q.no}　${q.name}`); b.onclick = () => { $('box').close(); if (q.weak) $('weak').checked = true; choose(q, true); }; box.append(b); } body.push(make('h2', t('要再検査の所')), box); }
   const dl = make('dl');
   if (D.calm_all) row(dl, t('正常変動の範囲'), t('{0} か所', D.calm_all));
   row(dl, t('比べられなかった範囲'), missing());
+  row(dl, N > 1 ? t('まだ見ていない断面') : t('まだ大きく見ていない範囲'), share());
   if (D.clipped) row(dl, t('白飛び・黒つぶれ'), (100 * D.clipped).toFixed(1) + ' %');
   if (D.more) row(dl, t('途中で止めた'), t('違う所が多過ぎるので、強い順に取り出して途中で止めました。残りは灰色で見せています。'));
   for (const l of D.limit || []) row(dl, t('直径 {0} px', l.diameter_px), t('差 {0} より弱いと、見つからない事がある', l.least_difference));
   const csv = make('button', t('確認の記録を書き出す')); csv.onclick = record;
-  dialog(...body, make('h2', t('確認の対象に入っていない事')), dl, ...heed(), make('p', t('合格・不合格は決めていません。'), 'note'), [csv]);
+  const go = make('button', t('まだ大きく見ていない所へ')); go.onclick = () => { $('box').close(); tour(); };
+  dialog(...body, make('h2', t('確認の対象に入っていない事')), dl, ...heed(), make('p', t('合格・不合格は決めていません。'), 'note'), unseen() ? [go, csv] : [csv]);
 }
 function record() {                                      // 検出の全部を書く。確認していない所は「未確認」のまま残る
   const cell = v => `"${String(v).replace(/"/g, '""')}"`, rows = [[t('番号'), t('検出の番号'), t('種類'), t('変わり方'), t('横 px'), t('縦 px'), t('断面'), t('検出の基準の何倍'), t('見る人の答え')], ...items.flatMap(q => q.rows.map(r => [q.no, r.no, D.sorts[r.sort][0], r.kind, r.at[0], r.at[1], r.deep ? Math.round(r.at[2]) + 1 : '', r.ratio, STATES[done.get(r.no)] || t('未確認')]))];
-  const a = make('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [[D.names.join(' → ')], ...rows].map(q => q.map(cell).join(',')).join('\r\n')], {type: 'text/csv'})); a.download = t('確認の記録.csv'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const a = make('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [[D.names.join(' → '), N > 1 ? t('まだ見ていない断面') : t('まだ大きく見ていない範囲'), share()], ...rows].map(q => q.map(cell).join(',')).join('\r\n')], {type: 'text/csv'})); a.download = t('確認の記録.csv'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function help() {
   const body = [make('h1', t('結果の見方'))];
@@ -439,6 +480,7 @@ function help() {
     [t('浮かせる'), t('比べて残った差を、影の大きさにならし、その分だけを検査した画像に足します。淡くて広い影が見やすくなります。写っていない物を描き足す事はありません。見やすくするための表示で、検出ではありません。色の付いた所が、影でない事もあります。色の無い所に、影が無いとも限りません。左は、手を加えていない検査した画像です。')],
     [t('一覧と番号'), t('同じ所の検出は、一つにまとめて数えます。選ぶと中の検出が開きます。まとめて答えると中の全部に付き、中の一つを選んで答えると、その一つにだけ付きます。書き出した図の番号は「くわしく」の中の「検出の番号」です。')],
     [t('問題なし・要再検査・確認済み'), t('見る人の答えです。ソフトは合否を決めません。答えると次の未確認へ進みます。同じ答えをもう一度押すと、未確認に戻ります。キーボードでは 1・2・3 と、次へ進む N が使えます。')],
+    [t('まだ大きく見ていない所'), t('全体の 2 倍以上に拡大して、1 秒以上映した所を「大きく見た所」として覚えます。検出の確認が終わると、「次へ」のボタンが、残りの所へ順に案内します。左の画像の点線の中が、まだの所です。「色分け」と「差」で映した分は数えません。立体では、開いた断面を数えます。映した事を数えるだけで、目が届いたかどうかは分かりません。')],
     [t('検出・色分け・差'), t('検出：違う所にだけ色を付けます。色分け：同じ質の部分は、離れていても同じ色です。色が変わって見える所は、質や形が変わった所です。差：同じ所を黒くして、違いだけを光らせます。強い違いほど明るくなります。')],
     [t('弱い候補'), t('傷とも、偶然とも言い切れない弱い差です。はじめは隠していますが、消えてはいません。数と未確認の数はいつも出ます。出すと、候補より弱い差も薄い水色で見えます。')],
     [t('比べられなかった範囲'), t('写っていない・重ならない・白飛びや黒つぶれの所です。画像には斜線が付きます。「変化なし」ではありません。')],
@@ -467,6 +509,8 @@ if (HOST) {
   if (HOST.judged) { $('judged').hidden = false; const d = make('details'), [a, ...b] = HOST.judged.trim().split('\n'); d.append(make('summary', a), ...b.map(l => make('p', l, 'note'))); $('judged').append(d); }
 } else for (const k of Object.keys(ALL.say)) if (k !== LANG) { const b = make('button', {ja: '日本語', en: 'English'}[k] || k); b.onclick = () => { location.hash = k; location.reload(); }; $('tongue').append(b); }
 addEventListener('resize', draw);
+setInterval(watch, 1000 * TICK);
+addEventListener('pagehide', () => { if (owed) keep(); });
 let later = 0;
 for (const k of ['pointerup', 'wheel']) $('stage').addEventListener(k, () => { if (near) { clearTimeout(later); later = setTimeout(paint, 150); } });      // 動かし終えたら、見えている所の一覧に
 addEventListener('keydown', e => {

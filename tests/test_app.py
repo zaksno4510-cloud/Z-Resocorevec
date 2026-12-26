@@ -129,6 +129,9 @@ def test_the_sample_answers_and_the_judging_can_be_taken_up_again(door):
     assert door.ask("POST", "/api/marks/" + job["at"], put)[0] == 200
     assert json.loads(door.ask("GET", "/api/marks/" + job["at"])[1]) == {"marks": [[1, "ok"], [2, "again"]], "left": 2}
     assert json.loads(door.ask("GET", "/api/history")[1])[0]["left"] == 2
+    for said, kept in (("0110", {"looked": "0110"}), ("<b>", {}), (None, {})):         # 大きく見た升目。0 と 1 の並びだけを覚える
+        door.ask("POST", "/api/marks/" + job["at"], {**put, "looked": said})
+        assert json.loads(door.ask("GET", "/api/marks/" + job["at"])[1]) == {"marks": [[1, "ok"], [2, "again"]], "left": 2, **kept}
     again = json.loads(door.ask("GET", "/api/past/" + job["at"])[1])
     assert again["files"] == job["files"] and not any(n.startswith(".") for n in again["files"])
     assert door.ask("GET", f"/answers/{job['at']}/.about.json")[0] == 400 and door.ask("GET", "/api/past/..")[0] == 400
