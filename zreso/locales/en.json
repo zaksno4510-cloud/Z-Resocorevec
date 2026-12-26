@@ -1073,9 +1073,16 @@
 "まだ大きく見ていない所へ": "Go to an area not yet viewed enlarged",
 "全部見ました": "Everything has been viewed",
 "残り {0}": "{0} left",
-"まだ見ていない断面": "Slices not yet viewed",
-"まだ大きく見ていない範囲": "Not yet viewed enlarged",
 "まだ大きく見ていない所": "Areas not yet viewed enlarged",
 "全体の 2 倍以上に拡大して、1 秒以上映した所を「大きく見た所」として覚えます。検出の確認が終わると、「次へ」のボタンが、残りの所へ順に案内します。左の画像の点線の中が、まだの所です。「色分け」と「差」で映した分は数えません。立体では、開いた断面を数えます。映した事を数えるだけで、目が届いたかどうかは分かりません。": "An area counts as viewed once it has been on screen for at least 1 second at 2× the full view or more. When the findings are checked, the “next” button leads you through what is left. The dashed line on the left image encloses the areas not yet viewed. Time spent in “Groups” and “Difference” is not counted. For volumes, opened slices are counted. This records only what was displayed; it cannot tell whether you noticed what was there.",
-"検出は全部確認しました（{0} か所）": "All findings checked ({0})"
+"検出箇所の確認が完了しました": "All findings have been checked",
+"検出箇所と画像全体の確認が完了しました": "All findings and the whole image have been checked",
+"検出箇所の確認は完了しましたが、": "The findings have been checked, but ",
+"画像全体の拡大確認は、まだ完了していません。": "the whole image has not yet been viewed enlarged.",
+"未確認範囲の確認へ進む": "Go to the areas not yet viewed",
+"検出箇所の確認": "Findings checked",
+"断面の確認": "Slices viewed",
+"画像全体の拡大確認": "Whole image viewed enlarged",
+"{0} / {1} か所": "{0} / {1}",
+"まだ開いていない断面があります。": "some slices have not been opened yet."
 }

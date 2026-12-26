@@ -27,6 +27,8 @@ aside{background:var(--panel);border-left:1px solid var(--line);padding:12px 14p
 #sum b{font-size:20px;margin-right:12px}
 #unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some,#heed{border-color:#f3c93b}#heed{border:1px solid #f3c93b;border-radius:7px;padding:3px 10px;font-size:13px}#heed[hidden],#faintly[hidden]{display:none}#faintly{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}
 #blink{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}#blink[hidden],#hues[hidden]{display:none}#blink[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}#hues{font-size:13px}#hues i{font-style:normal}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0}.steps div{border:1px solid var(--edge);border-radius:8px;padding:8px 12px;display:grid;gap:2px}.steps span{color:var(--soft);font-size:13px}.steps b{font-size:19px;font-variant-numeric:tabular-nums}.steps i{height:4px;border-radius:2px;background:linear-gradient(#3f9468,#3f9468) 0/calc(100% * var(--part)) 100% no-repeat,var(--edge)}.steps .some{border-color:#f3c93b}
+#box .short{border-left:3px solid #f3c93b;padding-left:10px}#box .go .main{background:var(--pick);color:#14181b;font-weight:700}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
 .seg button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}#show button{padding:6px 1px;font-size:14px;white-space:nowrap}
 .seg button[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}
@@ -449,28 +451,37 @@ function blink(go) {                                      // 右の画像を、0
 }
 function dialog(...kids) { const E = $('box'), foot = make('div', '', 'go'), b = make('button', t('閉じる')); b.onclick = () => E.close(); foot.append(...kids.pop(), b); E.replaceChildren(...kids, foot); if (!E.open) E.showModal(); }
 const heed = () => D.notes.length ? [make('h2', t('注意 {0} 件', D.notes.length)), ...D.notes.map(n => make('p', n))] : [];
+const steps = () => [                                    // 進み具合：検出箇所と、画像全体と、比べられなかった範囲は、別の事
+  ...(items.length ? [[t('検出箇所の確認'), t('{0} / {1} か所', items.length - wait().length, items.length), 1 - wait().length / items.length]] : []),
+  N > 1 ? [t('断面の確認'), t('{0} / {1} 枚', N - unseen(), N), 1 - unseen() / N] : [t('画像全体の拡大確認'), 100 - parseInt(share()) + ' %', 1 - unseen() / looked.length],
+  [t('比べられなかった範囲'), missing()]];
+function progress() {
+  const box = make('div', '', 'steps');
+  for (const [name, v, part] of steps()) { const d = make('div', '', part === undefined ? D.seen < .995 ? 'some' : '' : part < 1 ? 'some' : 'done'); d.append(make('span', name), make('b', v)); if (part !== undefined) { const bar = make('i'); bar.style.setProperty('--part', part); d.append(bar); } box.append(d); }
+  return box;
+}
 function total() {                                       // まとめ：人の答えを数えるだけ。合否は決めない
   const left = wait().length, again = items.filter(q => stateOf(q) === 'again'), ways = make('table'), put = (tag, v) => { const tr = make('tr'); tr.append(...v.map(q => make(tag, String(q)))); return tr; }, cols = [...Object.keys(STATES), ''], some = (k, s) => items.filter(q => (!k || q.sort === k) && stateOf(q) === s).length;
   ways.id = 'board'; ways.append(put('th', [t('種類'), ...Object.values(STATES), t('未確認')]));
   for (const k of ORDER) if (items.some(q => q.sort === k)) ways.append(put('td', [`${D.sorts[k][1]} ${D.sorts[k][0]}`, ...cols.map(s => some(k, s))]));
   ways.append(put('td', [t('合計'), ...cols.map(s => some('', s))]));
-  const body = [make('h1', !items.length ? D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした') : left ? t('まだ途中です：未確認 {0} か所', left) : t('検出は全部確認しました（{0} か所）', items.length)), make('p', D.names.join(' → '), 'note')];
+  const body = [make('h1', !items.length ? D.seen < .995 ? t('比べた範囲に変化なし') : t('変化は見つかりませんでした') : left ? t('まだ途中です：未確認 {0} か所', left) : unseen() ? t('検出箇所の確認が完了しました') : t('検出箇所と画像全体の確認が完了しました')), make('p', D.names.join(' → '), 'note')];
+  body.push(progress());
+  if (!left && unseen()) body.push(make('p', (items.length ? t('検出箇所の確認は完了しましたが、') : '') + (N > 1 ? t('まだ開いていない断面があります。') : t('画像全体の拡大確認は、まだ完了していません。')), 'short'));
   if (items.length) body.push(ways);
   if (again.length) { const box = make('div', '', 'go'); for (const q of again) { const b = make('button', `${D.sorts[q.sort][1]} ${q.no}　${q.name}`); b.onclick = () => { $('box').close(); if (q.weak) $('weak').checked = true; choose(q, true); }; box.append(b); } body.push(make('h2', t('要再検査の所')), box); }
   const dl = make('dl');
   if (D.calm_all) row(dl, t('正常変動の範囲'), t('{0} か所', D.calm_all));
-  row(dl, t('比べられなかった範囲'), missing());
-  row(dl, N > 1 ? t('まだ見ていない断面') : t('まだ大きく見ていない範囲'), share());
   if (D.clipped) row(dl, t('白飛び・黒つぶれ'), (100 * D.clipped).toFixed(1) + ' %');
   if (D.more) row(dl, t('途中で止めた'), t('違う所が多過ぎるので、強い順に取り出して途中で止めました。残りは灰色で見せています。'));
   for (const l of D.limit || []) row(dl, t('直径 {0} px', l.diameter_px), t('差 {0} より弱いと、見つからない事がある', l.least_difference));
   const csv = make('button', t('確認の記録を書き出す')); csv.onclick = record;
-  const go = make('button', t('まだ大きく見ていない所へ')); go.onclick = () => { $('box').close(); tour(); };
-  dialog(...body, make('h2', t('確認の対象に入っていない事')), dl, ...heed(), make('p', t('合格・不合格は決めていません。'), 'note'), unseen() ? [go, csv] : [csv]);
+  const go = make('button', t('未確認範囲の確認へ進む'), left ? '' : 'main'); go.onclick = () => { $('box').close(); tour(); };
+  dialog(...body, ...(dl.children.length ? [make('h2', t('確認の対象に入っていない事')), dl] : []), ...heed(), make('p', t('合格・不合格は決めていません。'), 'note'), unseen() ? [go, csv] : [csv]);
 }
 function record() {                                      // 検出の全部を書く。確認していない所は「未確認」のまま残る
   const cell = v => `"${String(v).replace(/"/g, '""')}"`, rows = [[t('番号'), t('検出の番号'), t('種類'), t('変わり方'), t('横 px'), t('縦 px'), t('断面'), t('検出の基準の何倍'), t('見る人の答え')], ...items.flatMap(q => q.rows.map(r => [q.no, r.no, D.sorts[r.sort][0], r.kind, r.at[0], r.at[1], r.deep ? Math.round(r.at[2]) + 1 : '', r.ratio, STATES[done.get(r.no)] || t('未確認')]))];
-  const a = make('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [[D.names.join(' → '), N > 1 ? t('まだ見ていない断面') : t('まだ大きく見ていない範囲'), share()], ...rows].map(q => q.map(cell).join(',')).join('\r\n')], {type: 'text/csv'})); a.download = t('確認の記録.csv'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const a = make('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [[D.names.join(' → '), ...steps().flatMap(([name, v]) => [name, v])], ...rows].map(q => q.map(cell).join(',')).join('\r\n')], {type: 'text/csv'})); a.download = t('確認の記録.csv'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function help() {
   const body = [make('h1', t('結果の見方'))];
