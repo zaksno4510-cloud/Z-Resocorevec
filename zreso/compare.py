@@ -507,5 +507,5 @@ def _compare(ref, test, rules, leave, far, laid=None, goods=None, sift=None) -> 
             base["notes"].append(phrase("形の無い画像どうしで、全体の値が {0} から {1} に変わっている。照明の違いか、写っている物の違いかは、この画像だけでは分からない", _values(was), _values(now)))
     eased = grey.eased & (marks == 0)
     return {"eased": PC.eased(eased, laid.bend), "verdict": "違う所がある" if out else "違いは見つからない", **base, "changes": out, "maybe": guess, "small": small, "more": more, "threshold": round(K, 2),
-            "_": {"picked": np.float32(picked), "alike": None if goods is None else (alike, len(goods)), "ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased, "bend": laid.bend, "diff": R, "laid": laid, "base": ma.shape,
+            "_": {"picked": np.float32(picked), "alike": None if goods is None else (alike, len(goods)), "ref": A, "see": see, "blind": blind, "numbers": numbers, "leave": leave, "marks": marks, "usual": usual & (marks == 0), "eased": eased, "bend": laid.bend, "diff": R, "own": goods, "laid": laid, "base": ma.shape,
                   "dull": GO.dull(sig, use, down, seeker.down, K, goods, None if goods is None else GO.lines(goods)[1]), "why": np.where(marks > 0, 0, np.where(blind, CA.BLOWN, np.where(~see, CA.UNSEEN, why))).astype(np.uint8), "before": put.before}}

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from . import bundle as BU, cause as CA, groups as GR, say as W
+from . import bundle as BU, cause as CA, groups as GR, lift as LF, say as W
 from .draw import MARK, look
 from .report import DULL, EASED, FAINT, SHADE, SORTS, USUAL, heading, sort_of, sorts, tell_cells, tell_goods, tell_names, tell_views, tell_volume, tell_when, title
 from .size import tell
@@ -78,6 +78,16 @@ def _calm(why, picked, alike=None) -> tuple:
     return out, len(many)
 
 
+def _even(ref, see, light) -> np.ndarray | None:
+    """交互に見る時の、基準の絵：全体の倍と足しだけを、検査した画像に合わせる（そのままだと、露出の違いで全体がちらつく）。場所ごとの直しは入れない。直した所のちらつきまで消えるので"""
+    q = ref.reshape(*see.shape, -1)
+    if not light or len(light) != q.shape[2] or not see.any():
+        return None
+    mid = np.float32([median(q[..., c][see]) for c in range(q.shape[2])])
+    times, plus = (np.float32([t[k] for t in light]) for k in ("times", "plus"))
+    return (mid + plus + times * (q - mid)).reshape(ref.shape).astype(np.float32)
+
+
 def _write(got, names, size, slices, looks, path, calm=((), None), lang="ja", faint=None) -> None:
     rows = []
     for sure, many in ((True, got["changes"]), (False, got["maybe"])):
@@ -97,7 +107,7 @@ def _write(got, names, size, slices, looks, path, calm=((), None), lang="ja", fa
     words = ["左右を返した画像", "元の画像", "向かい側の値", "この側の値"] if got.get("axis") else ["検査した画像", "検査した画像", "まわりから見た手本の値", "今の値"] if got.get("by") else ["良品の平均", "検査した画像", "良品の値", "今の値"] if got.get("normals") else ["前の画像", "検査した画像", "前の値", "今の値"]
     data = {"size": size, "rows": rows, "calm": list(calm[0]), "calm_all": calm[1], "faint_all": faint, "bundles": bundles, "alone": bool(got.get("by")), "sorts": {k: [*v[:3], BRIEF[k]] for k, v in SORTS.items()}, "words": words, "unit": got.get("unit") or "", "place": got.get("place"), "light": got.get("light"), "limit": got.get("limit"), "seen": got.get("seen"), "focus": got.get("focus"), "why": ["", *(CA.WHY[k] for k in sorted(CA.WHY))],
             "clipped": got.get("clipped"), "notes": got["notes"], "names": names, "normals": got.get("normals"), "more": bool(got.get("more")),
-            "colours": {**{GROUP[k]: list(c[::-1]) for k, c in MARK.items()}, **{k: list(v[3][::-1]) for k, v in SORTS.items()}, "usual": list(USUAL[::-1]), "faint": list(FAINT[::-1]), "eased": list(EASED[::-1]), "shade": list(SHADE[::-1]), "dull": list(DULL[::-1])}, "looks": looks}
+            "colours": {**{GROUP[k]: list(c[::-1]) for k, c in MARK.items()}, **{k: list(v[3][::-1]) for k, v in SORTS.items()}, "usual": list(USUAL[::-1]), "faint": list(FAINT[::-1]), "eased": list(EASED[::-1]), "shade": list(SHADE[::-1]), "dull": list(DULL[::-1])}, "looks": looks, "lift": {k: list(c[::-1]) for k, c in (("up", LF.UP), ("down", LF.DOWN), ("hue", LF.HUE))}}
     page = (Path(__file__).parent / "view.html").read_text(encoding="utf-8")
     whole = {"lang": lang, "say": {k: W.to(k, data) for k in W.languages()}, "page": {k: {a: b for a, b in W.words(k).items() if a in page} for k in W.languages()}, "slices": slices}
     Path(path).write_text(page.replace("/*DATA*/null", json.dumps(whole, ensure_ascii=False).replace("</", "<\\/")), encoding="utf-8")
@@ -120,6 +130,11 @@ def save(got: dict, ref, test, path, lang: str = "ja") -> None:
         raw = np.where(see, v.reshape(*see.shape, -1).mean(-1) - x["before"].mean(-1), 0)
         mid = float(median(raw[see])) if see.any() else 0.
         one.update(old0=_png(look(x["before"], lo, hi, test.inverted)), diff0=_png(_glow(np.where(see, raw, mid) - mid, see, far)))
+    even = _even(x["ref"], see, got.get("light"))
+    if even is not None and (even := _png(look(even, lo, hi, test.inverted))) != one["old"]:
+        one["even"] = even
+    if not got.get("by") and not got.get("axis") and (up := LF.layer(x, v, lo, hi, test.inverted)):          # 影を浮かせる。1枚だけ・左右どうしは、効くかどうかを確かめていないので出さない
+        one.update(lift=_png(look(up[0], lo, hi, test.inverted)), lift_c=_png(up[1]))
     _write(got, [ref.name, test.name], [marks.shape[1], marks.shape[0]], [one], ["ふつう"], path, _calm(x["why"], x["picked"], x.get("alike")), lang, int(ndimage.label(x["why"] == CA.FAINT, np.ones((3, 3)))[1]))
 
 

@@ -123,6 +123,8 @@ python scripts/visa.py run 素材/visa <zreso のあるフォルダ> 調整 --re
 
 続けて撮った写真を重ねる `--more` は、`python scripts/shots.py make 素材 --seed 1` → `run 素材`。「横切り」は、一枚だけに写り込んだ物を変化と言った数（0 がよい）。
 
+淡い影を浮かせる表示は、`python scripts/lifts.py make 素材 --seed 1` → `run 素材`。色が付いた影と、影でない所の色の数を、いっしょに見る（片方だけなら、いくらでも良くできる）。
+
 DeepPCB は白黒 2 色で、傷の多くは人が描き足した物。取り方と、言って良い事の範囲は `scripts/boards.py` の頭に書いてある。`last` の組は、最後に一度だけ見る。見た後で直したら、`more` で、まだ見ていない組を足して確かめ直す：
 
 ```bash

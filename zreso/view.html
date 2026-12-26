@@ -26,8 +26,9 @@ aside{background:var(--panel);border-left:1px solid var(--line);padding:12px 14p
 .quiet{color:var(--soft);font-size:13px}.quiet button,.foot button{color:#c4cdd3}.quiet button:hover,.foot button:hover{color:#fff;text-decoration:underline}
 #sum b{font-size:20px;margin-right:12px}
 #unseen{border:1px solid var(--edge);border-radius:7px;padding:3px 10px;font-size:13px}#unseen.some,#heed{border-color:#f3c93b}#heed{border:1px solid #f3c93b;border-radius:7px;padding:3px 10px;font-size:13px}#heed[hidden]{display:none}
+#blink{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}#blink[hidden],#hues[hidden]{display:none}#blink[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}#hues{font-size:13px}#hues i{font-style:normal}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
-.seg button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}
+.seg button,.edge{border:1px solid var(--edge);border-radius:8px;padding:6px 4px;text-align:center;color:#d3dade}#show button{padding:6px 1px;font-size:14px;white-space:nowrap}
 .seg button[aria-pressed=true]{background:var(--pick);color:#14181b;font-weight:700;border-color:var(--pick)}
 label{cursor:pointer}
 #sift{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}
@@ -77,7 +78,9 @@ dialog th{text-align:right;font-weight:600;color:var(--soft);padding:4px 6px}dia
 <div class="ends" id="unseen"><span>比べられなかった範囲</span><b id="miss"></b></div>
 <button id="heed" class="ends" hidden><span></span><span>読む</span></button>
 <div id="judged" class="note" hidden></div>
-<div class="seg" id="show"><button data-v="mark">検出</button><button data-v="skin">色分け</button><button data-v="diff">差</button></div>
+<div class="seg" id="show"><button data-v="mark">検出</button><button data-v="skin">色分け</button><button data-v="diff">差</button><button data-v="lift">浮かせる</button></div>
+<div id="hues" class="quiet" hidden></div>
+<button id="blink" aria-pressed="false">交互に見る</button>
 <div id="deep" hidden><div class="ends quiet"><span>断面</span><span id="slno"></span></div><input type="range" id="slice" min="0" value="0" aria-label="断面"><div class="seg" id="looks"></div></div>
 <label class="ends" id="weakbox"><span><input type="checkbox" id="weak"> 弱い候補も出す</span><span id="weakmany"></span></label>
 <div id="sift"></div>
@@ -143,7 +146,7 @@ function check(state) {                                  // まとめた所に�
   else if (!off && wait().length) forward();             // 答えたら、次の未確認へ
   else { paint(); if (!off) total(); }                    // 最後の一つに答えたら、まとめを出す
 }
-let mode = 'sort', show = 'mark', pic = {}, slice = 0, tone = 0, thick = 178, pick = null, sub = null, spot = null, view = null, ids = null, flip = false, only = '', near = false;
+let mode = 'sort', show = 'mark', pic = {}, slice = 0, tone = 0, thick = 178, pick = null, sub = null, spot = null, view = null, ids = null, flip = false, turn = 0, only = '', near = false;
 const over = document.createElement('canvas');
 let edges = {};                                          // 検出の番号 → 形そのままの輪郭（画素の境）
 over.width = W; over.height = H;
@@ -157,7 +160,7 @@ const here = r => !r.deep || (slice >= r.deep[0] && slice < r.deep[0] + r.deep[1
 
 function paint() {                                       // 色の層を作り直す
   if (!ids) return;
-  const o = over.getContext('2d'), im = o.createImageData(W, H), ok = {}, no = i => ids[4 * i] + 256 * ids[4 * i + 1], skin = show === 'skin', plain = show === 'diff';
+  const o = over.getContext('2d'), im = o.createImageData(W, H), ok = {}, no = i => ids[4 * i] + 256 * ids[4 * i + 1], skin = show === 'skin', plain = show === 'diff' || show === 'lift';
   edges = {};
   for (const q of items) if (seen(q)) for (const r of q.rows) ok[r.no] = r;
   for (let i = 0; i < W * H; i++) {
@@ -191,12 +194,19 @@ function draw() {
   if (!view || view.fit) view = fitted();
   else if (view.r.w !== r.w || view.r.h !== r.h) { view.x += (r.w - view.r.w) / 2; view.y += (r.h - view.r.h) / 2; view.r = r; }      // 窓の大きさを変えても、見ている所と拡大はそのまま
   pen.setTransform(k, 0, 0, k, 0, 0); pen.clearRect(0, 0, w, h);
-  for (const i of [0, 1]) { pen.save(); pen.translate(PAD + i * (r.w + GAP), TOP); pen.beginPath(); pen.rect(0, 0, r.w, r.h); pen.clip(); i && !flip ? result() : before(); pen.restore(); }
+  for (const i of [0, 1]) { pen.save(); pen.translate(PAD + i * (r.w + GAP), TOP); pen.beginPath(); pen.rect(0, 0, r.w, r.h); pen.clip(); !i ? before() : flip || turn === 1 ? before() : turn && show !== 'lift' ? before(false) : result(); pen.restore(); }
+  caps();
 }
-const place = () => [view.x, view.y, W * view.z, H * view.z], left = () => D.alone ? 'now' : 'old';
-function before() {
+const place = () => [view.x, view.y, W * view.z, H * view.z], left = () => D.alone || show === 'lift' ? 'now' : 'old';
+function caps() {                                        // 見出し：今、何を見ているか
+  const [was, now] = D.words, a = show === 'lift' ? now : was, b = flip || turn === 1 ? a : show === 'lift' ? t('淡い影を浮かせた画像') : turn ? now : t('検出結果'), lit = turn === 1 && !flip && b === was && pic.even && !$('raw').checked && show !== 'skin';
+  $('cap0').children[0].textContent = a; $('cap0').children[1].textContent = D.alone ? '' : D.names[show === 'lift' ? 1 : 0];
+  $('cap1').children[0].textContent = b + (lit ? wrap(t('明るさを合わせた物')) : ''); $('cap1').children[1].textContent = D.names[b === was && !D.alone ? 0 : 1];
+}
+function before(old = true) {                            // 印の無い画像。old：左と同じ物　でなければ、検査した画像
+  const one = old ? left() : 'now';
   pen.imageSmoothingEnabled = view.z < 2 && show !== 'skin';
-  pen.drawImage(show === 'skin' && pic[left() + '_g'] || $('raw').checked && pic.old0 && !D.alone && pic.old0 || pic[left()], ...place());
+  pen.drawImage(show === 'skin' && pic[one + '_g'] || one === 'old' && $('raw').checked && pic.old0 || one === 'old' && turn && !flip && pic.even || pic[one], ...place());
   frame();
 }
 function frame() {                                       // 選んだ所の白い枠
@@ -216,7 +226,8 @@ function groups() {                                      // 画像の上で重�
 }
 function result() {
   pen.imageSmoothingEnabled = view.z < 2 && show !== 'skin';
-  pen.drawImage(show === 'skin' ? pic.now_g || pic.now : show === 'diff' ? $('raw').checked && pic.diff0 || pic.diff : pic.now, ...place());
+  pen.drawImage(show === 'skin' ? pic.now_g || pic.now : show === 'diff' ? $('raw').checked && pic.diff0 || pic.diff : show === 'lift' ? pic.lift : pic.now, ...place());
+  if (show === 'lift') { pen.globalAlpha = .65 * thick / 255; pen.drawImage(pic.lift_c, ...place()); pen.globalAlpha = 1; }
   if (show === 'mark' && $('fade').checked) {              // 地の画像：色を抜いて少し沈める。色が付いているのは、違う所だけになる
     pen.save(); pen.beginPath(); pen.rect(...place()); pen.clip(); pen.globalCompositeOperation = 'saturation'; pen.fillStyle = '#808080'; pen.fillRect(...place());
     pen.globalCompositeOperation = 'source-over'; pen.fillStyle = 'rgba(18,21,24,.25)'; pen.fillRect(...place()); pen.restore();
@@ -224,7 +235,7 @@ function result() {
   if (on.dull && pic.dull && show === 'mark') pen.drawImage(pic.dull, ...place());
   pen.drawImage(over, ...place());
   pen.save(); pen.translate(view.x, view.y); pen.scale(view.z, view.z); pen.lineCap = 'square';
-  for (const [c, b] of show === 'diff' ? [['', 1.6]] : [['#16191c', 5], ['#fff', 3.4], ['', 2]]) for (const q of items) if (seen(q)) for (const r of q.rows) if (edges[r.no] && here(r)) {      // 形そのままの縁：暗い線・白い線・種類の色の順に重ね、どんな地の色の上でも見えるように
+  for (const [c, b] of show === 'diff' ? [['', 1.6]] : [['#16191c', 5], ['#fff', 3.4], ['', 2]]) for (const q of items) if (seen(q) && show !== 'lift') for (const r of q.rows) if (edges[r.no] && here(r)) {      // 形そのままの縁：暗い線・白い線・種類の色の順に重ね、どんな地の色の上でも見えるように
     pen.strokeStyle = c || rgb(key(r)); pen.lineWidth = b * (q === pick ? 1.3 : 1) / view.z; pen.stroke(edges[r.no]);
   }
   pen.restore();
@@ -389,7 +400,13 @@ async function to(k) {
   const old = Object.keys(cache);
   if (old.length > 40) for (const n of old) if (Math.abs(n - slice) > 15) delete cache[n];
 }
-function wear(v) { show = v; for (const b of $('show').children) b.setAttribute('aria-pressed', b.dataset.v === v); paint(); }
+function wear(v) { show = v; for (const b of $('show').children) b.setAttribute('aria-pressed', b.dataset.v === v); $('hues').hidden = v !== 'lift'; paint(); }
+let clock = 0;
+function blink(go) {                                      // 右の画像を、0.7 秒ごとに入れ替える。変わった所だけが、ちらついて見える
+  clearInterval(clock); turn = go ? 1 : 0; $('blink').setAttribute('aria-pressed', !!go); $('blink').textContent = go ? t('交互を止める') : t('交互に見る');
+  if (go) clock = setInterval(() => { turn = 3 - turn; draw(); }, 700);
+  draw();
+}
 function dialog(...kids) { const E = $('box'), foot = make('div', '', 'go'), b = make('button', t('閉じる')); b.onclick = () => E.close(); foot.append(...kids.pop(), b); E.replaceChildren(...kids, foot); if (!E.open) E.showModal(); }
 const heed = () => D.notes.length ? [make('h2', t('注意 {0} 件', D.notes.length)), ...D.notes.map(n => make('p', n))] : [];
 function total() {                                       // まとめ：人の答えを数えるだけ。合否は決めない
@@ -417,6 +434,8 @@ function help() {
   const body = [make('h1', t('結果の見方'))];
   for (const [head, text] of [
     [t('左と右'), t('左が前の画像（良品と比べた時は良品の平均、1枚だけの時は印の無い同じ画像）、右が検出結果です。ドラッグで動かし、ホイールで拡大します。左右はいつも一緒に動きます。スペースキーを押している間、右が左の画像に替わります。')],
+    [t('交互に見る'), t('右の画像が、前の画像と検査した画像に、0.7 秒ごとに替わります。全体の明るさを先に合わせるので、変わった所だけが、ちらついて見えます。「浮かせる」の時は、元の画像と浮かせた画像が替わります。もう一度押すと止まります。')],
+    [t('浮かせる'), t('比べて残った差を、影の大きさにならし、その分だけを検査した画像に足します。淡くて広い影が見やすくなります。写っていない物を描き足す事はありません。見やすくするための表示で、検出ではありません。色の付いた所が、影でない事もあります。色の無い所に、影が無いとも限りません。左は、手を加えていない検査した画像です。')],
     [t('一覧と番号'), t('同じ所の検出は、一つにまとめて数えます。選ぶと中の検出が開きます。まとめて答えると中の全部に付き、中の一つを選んで答えると、その一つにだけ付きます。書き出した図の番号は「くわしく」の中の「検出の番号」です。')],
     [t('問題なし・要再検査・確認済み'), t('見る人の答えです。ソフトは合否を決めません。答えると次の未確認へ進みます。同じ答えをもう一度押すと、未確認に戻ります。キーボードでは 1・2・3 と、次へ進む N が使えます。')],
     [t('検出・色分け・差'), t('検出：違う所にだけ色を付けます。色分け：同じ質の部分は、離れていても同じ色です。色が変わって見える所は、質や形が変わった所です。差：同じ所を黒くして、違いだけを光らせます。強い違いほど明るくなります。')],
@@ -431,6 +450,7 @@ function help() {
 const missing = () => { const v = 100 * (1 - D.seen); return (v > 0 && v < .1 ? t('0.1 未満') : v.toFixed(v < 10 && v >= .05 ? 1 : 0)) + ' %'; };
 Object.entries(STATES).forEach(([k, name]) => { const b = make('button', name); b.dataset.s = k; b.onclick = () => check(k); $('states').append(b); });
 $('show').onclick = e => e.target.dataset.v && wear(e.target.dataset.v);
+$('blink').onclick = () => blink(!turn);
 $('mode').onclick = e => { if (e.target.dataset.m) { mode = e.target.dataset.m; legend(); paint(); } };
 $('raw').onchange = $('tidy').onchange = $('fade').onchange = draw;
 $('weak').checked = !!D.alone;                           // 1枚だけの検査は「確か」と言える物が少ないので、弱い候補も初めから出す
@@ -488,10 +508,11 @@ stage.addEventListener('wheel', e => {
   view = {z, x: x - (x - view.x) * z / view.z, y: y - (y - view.y) * z / view.z, r: room()}; draw();
 }, {passive: false});
 /* はじめの文字 */
-$('cap0').children[0].textContent = D.words[0]; $('cap0').children[1].textContent = D.alone ? '' : D.names[0]; $('cap1').children[0].textContent = t('検出結果'); $('cap1').children[1].textContent = D.names[1];
+caps();
 $('heed').hidden = !D.notes.length; $('heed').children[0].textContent = t('注意 {0} 件', D.notes.length); $('heed').onclick = () => dialog(...heed(), []);
 $('miss').textContent = missing(); $('unseen').classList.toggle('some', D.seen < .995);
-$('rawbox').hidden = !D.slices[0].old0 || D.alone; $('show').children[1].hidden = !D.slices[0].now_g;
+$('rawbox').hidden = !D.slices[0].old0 || D.alone; $('show').children[1].hidden = !D.slices[0].now_g; $('show').children[3].hidden = !D.slices[0].lift; $('blink').hidden = D.alone;
+for (const [k, name] of [['up', t('明るい影')], ['down', t('暗い影')], ['hue', t('色だけの違い')]]) { const i = make('i', '■'); i.style.color = `rgb(${D.lift[k]})`; $('hues').append(i, ' ' + name + '　'); }
 {
   const dl = make('dl'), p = D.place, how = $('how');
   if (D.normals) row(dl, t('良品'), t('{0} 枚', D.normals));
