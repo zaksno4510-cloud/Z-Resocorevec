@@ -1,4 +1,5 @@
-# Windows 版を組み、本物の Windows で「開く → 解析 → 結果を見る」まで動かす。手で始めるか、下の所が変わった時だけ
+# Windows 版を組み、本物の Windows で「開く → 解析 → 結果を見る」まで動かす。手で始めるか、下の所が変わった時だけ。
+# main に新しい版（zreso/__init__.py）が上がった時は、確かめに合格した後、その zip をリリースに載せる
 name: Windows
 on:
   workflow_dispatch:
@@ -8,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   windows:
     runs-on: windows-latest
@@ -38,3 +39,32 @@ jobs:
           name: Z-Resocorevec-windows-x64
           path: built/Z-Resocorevec-windows-x64.zip
           compression-level: 0
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:                          # 書き込めるのは、この仕事だけ
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1         # v7.0.1
+        with:
+          persist-credentials: false
+      - name: まだ無い版なら、リリースを作って載せる
+        run: |
+          version=$(sed -n 's/^__version__ = "\([0-9.]*\)"$/\1/p' zreso/__init__.py)
+          test -n "$version"
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' > tags.txt
+          if grep -qxF "v$version" tags.txt; then
+            echo "v$version は、もう載っている。何も変えない"
+            exit 0
+          fi
+          awk -v v="$version" '/^## /{on = ($2 == v); next} on' docs/変更点.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "docs/変更点.md に $version の節が無い"; exit 1; }
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n Z-Resocorevec-windows-x64 -D zip
+          (cd zip && sha256sum Z-Resocorevec-windows-x64.zip) | tee sum.txt
+          printf '\n`Z-Resocorevec-windows-x64.zip` sha256: `%s`\n' "$(cut -d' ' -f1 sum.txt)" >> notes.md
+          gh release create "v$version" zip/Z-Resocorevec-windows-x64.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Z-Resocorevec $version" --notes-file notes.md --latest

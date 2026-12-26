@@ -42,7 +42,7 @@ Built on the fundamental question “What is an image?”, Z-Resocorevec is a ge
 
 ### Windows（入れる作業なし）
 
-zip を展開して `Z-Resocorevec.bat` をダブルクリックすると、ブラウザに画面が開く。64 bit の Windows 10 / 11 用。Python もインターネットも要らない。
+[zip をダウンロード](https://github.com/zaksno4510-cloud/Z-Resocorevec/releases/latest/download/Z-Resocorevec-windows-x64.zip)し、展開して `Z-Resocorevec.bat` をダブルクリックすると、ブラウザに画面が開く。64 bit の Windows 10 / 11 用。Python もインターネットも要らない。
 zip は `python windows/build.py built` で組める（Linux でも組める。約 83 MB）。GitHub の Windows の機械で「開く → 見本を解析 → 結果 → 終わる」まで、毎回自動で確かめている（`.github/workflows/windows.yml`）。署名はまだ無いので、初めて開く時に注意が出る事がある。
 
 ### Python がある機械（Linux・Mac・Windows）
@@ -314,7 +314,7 @@ What it covers:
 | Uncertainty quantification | ± on sizes, position error, and the weakest difference that can be found in this image |
 | Human-in-the-loop, explainable, non-ML image analysis | Layers, colours and reasons for a person to judge |
 
-On 64-bit Windows 10/11, extract the zip and double-click `Z-Resocorevec.bat`; no Python or internet connection is needed. Build the zip with `python windows/build.py built` (about 83 MB). It is not code-signed yet, so Windows may show a warning the first time.
+On 64-bit Windows 10/11, [download the zip](https://github.com/zaksno4510-cloud/Z-Resocorevec/releases/latest/download/Z-Resocorevec-windows-x64.zip), extract it, and double-click `Z-Resocorevec.bat`; no Python or internet connection is needed. Build the zip with `python windows/build.py built` (about 83 MB). It is not code-signed yet, so Windows may show a warning the first time.
 
 Quick start with Python:
 
